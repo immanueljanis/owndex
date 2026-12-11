@@ -593,3 +593,17 @@ test("executeOrder reports the payer signature when Jupiter gives none", async (
     assert.equal((await executeOrder({ requestId, signedTransaction: signed }, deps)).signature, signature);
   }
 });
+
+test("executeOrder rejects a user signature that does not verify, and accepts the real one later", async () => {
+  const { deps, calls } = fake();
+  const { requestId, transaction, signed } = await ordered(deps);
+  const forged = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
+  for (const signature of [new Uint8Array(64).fill(5), forged.signatures[0]]) {
+    forged.signatures[1] = signature;
+    await assert.rejects(executeOrder({ requestId, signedTransaction: b64(forged.serialize()) }, deps), { code: "TX_MISMATCH" });
+  }
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.equal(calls.execute.length, 1);
+});
