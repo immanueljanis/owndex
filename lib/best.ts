@@ -1,7 +1,6 @@
-import { AppError } from "./http.ts";
 import { ATTRIBUTION } from "./cg.ts";
 import type { Version } from "./brand.ts";
-import { USDC_MINT, quote as jupiterQuote } from "./jupiter.ts";
+import { USDC_MINT, quote as jupiterQuote, toRawUsdc } from "./jupiter.ts";
 import type { getMintInfo } from "./solana.ts";
 
 export type BestPick = { mint: string; coinId: string; issuer: string; shares: number; outAmount: string };
@@ -15,17 +14,7 @@ export type BestResult = {
   attribution: typeof ATTRIBUTION;
 };
 
-const MIN_USD = 1;
-const MAX_USD = 10000;
-const USDC_UNITS = 1e6;
 const MAX_PRICE_DRIFT = 0.2;
-
-function toRawUsdc(usd: number): bigint {
-  if (!Number.isFinite(usd)) throw new AppError("INVALID_INPUT", "usd must be a number");
-  if (usd < MIN_USD) throw new AppError("AMOUNT_TOO_SMALL", `usd must be at least ${MIN_USD}`);
-  if (usd > MAX_USD) throw new AppError("INVALID_INPUT", `usd must be at most ${MAX_USD}`);
-  return BigInt(Math.round(usd * USDC_UNITS));
-}
 
 function isNearReference(usd: number, shares: number, refPriceUsd: number): boolean {
   return Math.abs(usd / shares / refPriceUsd - 1) <= MAX_PRICE_DRIFT;
