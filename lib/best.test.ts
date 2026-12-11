@@ -239,3 +239,19 @@ test("getBest passes the error of the brand load on", async () => {
   await assert.rejects(getBest("nope", "5", { getBrand: failing, quote: q.impl, getMintInfo: info.impl }), isAppError("NOT_FOUND"));
   assert.equal(q.calls.length, 0);
 });
+
+test("pickBest and getBest answer BUSY when a quote hits the Jupiter quote budget, and never swallow it", async () => {
+  const q = fakeQuote({ [MINT_A]: 5200000n, [MINT_B]: new AppError("BUSY", "Service is busy, try again later") });
+  const info = fakeMintInfo({ [MINT_A]: { decimals: 8, uiMultiplier: 1 }, [MINT_B]: { decimals: 8, uiMultiplier: 1 } });
+  const versions = [version(MINT_A, "xStocks"), version(MINT_B, "Ondo")];
+  await assert.rejects(pickBest(versions, 5, 96, { quote: q.impl, getMintInfo: info.impl }), isAppError("BUSY"));
+  const brand = fakeBrand(versions);
+  await assert.rejects(getBest("coca-cola", "5", { getBrand: brand.impl, quote: q.impl, getMintInfo: info.impl }), isAppError("BUSY"));
+});
+
+test("pickBest still leaves out a version whose quote throws UPSTREAM_ERROR when another quote answers", async () => {
+  const q = fakeQuote({ [MINT_A]: 5200000n, [MINT_B]: new AppError("UPSTREAM_ERROR", "Jupiter request failed (429)") });
+  const info = fakeMintInfo({ [MINT_A]: { decimals: 8, uiMultiplier: 1 }, [MINT_B]: { decimals: 8, uiMultiplier: 1 } });
+  const result = await pickBest([version(MINT_B, "Ondo"), version(MINT_A, "xStocks")], 5, 96, { quote: q.impl, getMintInfo: info.impl });
+  assert.equal(result.best?.mint, MINT_A);
+});

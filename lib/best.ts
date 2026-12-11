@@ -1,4 +1,5 @@
 import { ATTRIBUTION } from "./cg.ts";
+import { AppError } from "./http.ts";
 import type { Version, getBrand } from "./brand.ts";
 import { USDC_MINT, parseUsd, quote as jupiterQuote, toRawUsdc } from "./jupiter.ts";
 import type { getMintInfo } from "./solana.ts";
@@ -23,6 +24,7 @@ function isNearReference(usd: number, shares: number, refPriceUsd: number): bool
 /**
  * Quotes one version and turns the output amount into shares: raw amount / 10 ** decimals * UI multiplier.
  * No route, a failed quote, a failed mint read or a result that is not a positive number of shares gives null.
+ * A BUSY answer of the Jupiter quote budget is the exception: it passes on, because every later quote would fail too.
  */
 async function toPick(
   version: Version,
@@ -36,7 +38,8 @@ async function toPick(
     const shares = (Number(result.outAmount) / 10 ** decimals) * uiMultiplier;
     if (!Number.isFinite(shares) || shares <= 0) return null;
     return { mint: version.mint, coinId: version.coinId, issuer: version.issuer, shares, outAmount: String(result.outAmount) };
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError && err.code === "BUSY") throw err;
     return null;
   }
 }
@@ -46,6 +49,7 @@ async function toPick(
  * `usd` must be a finite number from 1 to 10000: a smaller amount throws AMOUNT_TOO_SMALL, anything else throws INVALID_INPUT.
  * Only tradable versions are quoted, one after another, because the keyless Jupiter limit is 0.5 requests per second.
  * A version whose quote has no route or fails, or whose mint cannot be read, is left out and never fails the pick.
+ * A BUSY answer of the Jupiter quote budget fails the pick with BUSY.
  * With a positive `refPriceUsd`, a version whose implied price `usd / shares` is more than 20 percent away from it is dropped,
  * because the unit of that token is not one share. `saveUsd` is the extra shares of the best pick over the second best,
  * valued at `refPriceUsd`. It is null with fewer than 2 picks or with no reference price.
