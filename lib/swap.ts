@@ -57,6 +57,7 @@ const LOG_TEXT_LIMIT = 200;
 const SETTLING_MAX = 1000;
 const SETTLE_BATCH = 20;
 const SETTLE_ATTEMPTS = 3;
+const SETTLE_INTERVAL_MS = 5000;
 
 /**
  * Jupiter execute codes that end an order for good, because Jupiter refused the transaction before it was sent or its
@@ -74,7 +75,7 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * orders. The global count passes the global cap only by late landings
  * (`retake`), one per refunded order at most. A pending order holds its cap counts until it leaves `pending`,
  * results live 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
- * pass that runs, or null.
+ * pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
@@ -82,6 +83,7 @@ const results = new Map<string, { value: SwapResult | "expired"; expiresAt: numb
 const inFlight = new Map<string, Promise<SwapResult>>();
 const settling = new Map<string, Settling>();
 let settleRun: Promise<void> | null = null;
+let lastPassAt = Number.NEGATIVE_INFINITY;
 
 function invalid(message: string): AppError {
   return new AppError("INVALID_INPUT", message);
@@ -485,13 +487,16 @@ async function settlePass(deps: SwapDeps): Promise<void> {
 
 /**
  * Starts a settle pass over the orders past their 2 minutes, or returns the pass that already runs, so only one pass
- * runs at a time. Both swap calls start it when they end. It never rejects: a failed pass goes to the server log
- * with its error code, and its orders wait for the next pass.
+ * runs at a time. A new pass starts only 5 seconds or more after the last one started, so a flood of calls costs
+ * one block height read per 5 seconds at most. Both swap calls start it when they end. It never rejects: a failed
+ * pass goes to the server log with its error code, and its orders wait for the next pass.
  */
 export function settleOrders(deps: SwapDeps): Promise<void> {
-  prune(deps.now());
+  const now = deps.now();
+  prune(now);
   if (settleRun) return settleRun;
-  if (settling.size === 0) return Promise.resolve();
+  if (settling.size === 0 || now - lastPassAt < SETTLE_INTERVAL_MS) return Promise.resolve();
+  lastPassAt = now;
   const started: Promise<void> = settlePass(deps)
     .catch((err: unknown) => logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`))
     .finally(() => {
@@ -536,4 +541,5 @@ export function resetSwapState(): void {
   inFlight.clear();
   settling.clear();
   settleRun = null;
+  lastPassAt = Number.NEGATIVE_INFINITY;
 }
