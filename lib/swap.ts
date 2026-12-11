@@ -50,7 +50,8 @@ type SwapResult = { status: ExecuteResult["status"]; signature: string; code: nu
  * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `signedAt` is the `now()` time
  * right after the fee payer signed: the order waits in `pending` until 2 minutes after it, and the dead order check
  * trusts an expired blockhash only from `MIN_DEAD_AGE_MS` after it. `sent` is true once a run called Jupiter's execute
- * for the order, so a later run never sends it again on a lookup that cannot rule out a landing.
+ * for the order, so a later run never sends it again on a lookup that cannot rule out a landing. `jupiterFailed` is
+ * true once Jupiter answered Failed for the order, so no later run sends it again at all.
  */
 type Pending = {
   wallet: string;
@@ -62,6 +63,7 @@ type Pending = {
   capKeys: string[];
   counts: "held" | "kept" | "refunded";
   sent: boolean;
+  jupiterFailed: boolean;
 };
 
 type Settling = { order: Pending; since: number };
@@ -300,6 +302,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     capKeys: keys,
     counts: "held",
     sent: false,
+    jupiterFailed: false,
   });
   return {
     requestId: order.requestId,
@@ -499,12 +502,14 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
  * landed result that a settle pass stored during the run wins over the expired marker and is returned.
  * A failed or processed lookup, before or after the height read, throws OUTCOME_UNKNOWN and keeps the order.
  * With a valid block height, not found goes on to Jupiter, which is safe because the chain lands one signature at most
- * once. A failed lookup goes on to Jupiter only before the first send: after a send, Jupiter could answer a failure
- * for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and keeps the order. `sent` is set right before
- * the Jupiter call. Every Jupiter Failed answer, whatever its code, is an unknown outcome, because a broadcast by the
- * user or an earlier send can land while Jupiter answers a failure: it throws OUTCOME_UNKNOWN and keeps the order, and
- * the next call or a settle pass decides by the lookup and the dead rule. A landed result that a settle pass stored
- * while Jupiter answered wins over Jupiter's answer.
+ * once, but only while Jupiter never answered Failed for the order: after such an answer, a valid height throws
+ * OUTCOME_UNKNOWN with no send, so only the lookup and the dead rule end the order. A resend follows only a send whose
+ * answer never came (a timeout or a transport error). A failed lookup goes on to Jupiter only before the first send:
+ * after a send, Jupiter could answer a failure for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and
+ * keeps the order. `sent` is set right before the Jupiter call. Every Jupiter Failed answer, whatever its code, is an
+ * unknown outcome, because a broadcast by the user or an earlier send can land while Jupiter answers a failure: it
+ * throws OUTCOME_UNKNOWN and keeps the order, and the next call or a settle pass decides by the lookup and the dead
+ * rule. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's answer.
  */
 async function attempt(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const status = (await lookup(order, deps))?.value;
@@ -523,12 +528,16 @@ async function attempt(requestId: string, signedTransaction: string, order: Pend
     expire(requestId, order, deps);
     throw orderExpired();
   }
+  if (order.jupiterFailed) throw outcomeUnknown();
   order.sent = true;
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.signature !== null && result.signature !== order.payerSignature) {
     logSwap(`order ${requestId} got another signature from Jupiter`);
   }
-  if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
+  if (result.status === "Failed") {
+    order.jupiterFailed = true;
+    logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
+  }
   const settled = settledMeanwhile(requestId, order);
   if (settled) return settled;
   if (result.status === "Failed") throw outcomeUnknown();
