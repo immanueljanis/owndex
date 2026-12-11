@@ -22,6 +22,7 @@ test("STATUS maps every error code to its HTTP status", () => {
     ORDER_NOT_FOUND: 404,
     ORDER_EXPIRED: 410,
     TX_MISMATCH: 400,
+    INSUFFICIENT_FUNDS: 400,
     UPSTREAM_ERROR: 502,
     CONFIG_MISSING: 500,
     INTERNAL: 500,
