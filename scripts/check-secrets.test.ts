@@ -1,9 +1,9 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
@@ -16,8 +16,8 @@ function tempDir(t: TestContext): string {
   return dir;
 }
 
-function runScript(cwd: string): { status: number | null; output: string } {
-  const run = spawnSync(process.execPath, [SCRIPT], { cwd, encoding: "utf8" });
+function runScript(cwd: string, script = SCRIPT): { status: number | null; output: string } {
+  const run = spawnSync(process.execPath, [script], { cwd, encoding: "utf8" });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }
 
@@ -54,7 +54,7 @@ test("findSecrets skips a missing path and a directory", (t) => {
   assert.deepEqual(findSecrets([SECRET], [join(dir, "gone.txt"), dir]), []);
 });
 
-test("findSecrets skips a binary file over 5 MB and still reads a large text file", (t) => {
+test("findSecrets reads large and binary files too", (t) => {
   const dir = tempDir(t);
   const size = 5 * 1024 * 1024 + 16;
   const binary = join(dir, "big.bin");
@@ -63,7 +63,7 @@ test("findSecrets skips a binary file over 5 MB and still reads a large text fil
   writeFileSync(binary, Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(SECRET), Buffer.alloc(size)]));
   writeFileSync(text, Buffer.concat([Buffer.alloc(size, "a"), Buffer.from(SECRET)]));
   writeFileSync(small, Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(SECRET)]));
-  assert.deepEqual(findSecrets([SECRET], [binary, text, small]), [text, small]);
+  assert.deepEqual(findSecrets([SECRET], [binary, text, small]), [binary, text, small]);
 });
 
 test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => {
@@ -100,6 +100,23 @@ test("the script exits 1, names the file and never prints the value", (t) => {
   assert.doesNotMatch(run.output, /clean\.txt/);
   assert.ok(!run.output.includes(SECRET));
   assert.ok(!run.output.includes("SECRETVALUE"));
+});
+
+test("the script runs and reports when it is started through a directory link", (t) => {
+  const link = join(tempDir(t), "scripts-link");
+  try {
+    symlinkSync(dirname(SCRIPT), link, "junction");
+  } catch (err) {
+    t.skip(`cannot create a directory link here: ${(err as Error).message}`);
+    return;
+  }
+  const linked = join(link, "check-secrets.ts");
+  const clean = runScript(gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, "clean.txt": "ok\n" }), linked);
+  assert.equal(clean.status, 0);
+  assert.equal(clean.output.trim(), "secrets: 0 matches");
+  const leaky = runScript(gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, "leak.txt": `${SECRET}\n` }), linked);
+  assert.equal(leaky.status, 1);
+  assert.match(leaky.output, /^leak\.txt$/m);
 });
 
 test("the script searches the client build output", (t) => {
