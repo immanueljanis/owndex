@@ -100,10 +100,11 @@ const MIN_DEAD_AGE_MS = 90000;
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and a recovered result enters it only while it holds
- * fewer than 1000 entries. In-flight entries exist only for running executes. `placing` counts, per wallet, the orders
- * between the cap check and the signature, and a wallet key exists only while one runs. `settleRun` is the one settle
- * pass that runs, or null, and `lastPassAt` is the time the last pass started.
+ * results and the expired markers of dead orders for 10 minutes, and a recovered result enters it, under the key
+ * `signature:requestId`, only while it holds fewer than 1000 entries. A requestId never holds `:`, so keys never clash.
+ * In-flight entries exist only for running executes. `placing` counts, per wallet, the orders between the cap check
+ * and the signature, and a wallet key exists only while one runs. `settleRun` is the one settle pass that runs, or
+ * null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
@@ -567,14 +568,20 @@ function feePayerSignature(bytes: Buffer, feePayer: Keypair): string | null {
  * account key 0 throws ORDER_NOT_FOUND with no RPC call. Else the signature is looked up, read-only: landed gives its
  * `landedResult`, stored for 10 minutes while `results` holds fewer than 1000 entries; any other answer (not found,
  * processed, a failed lookup) throws ORDER_NOT_FOUND. It never calls Jupiter and never changes a cap count.
+ * The stored result's key is the signature and the requestId, never the requestId alone, because the requestId is not
+ * part of the transaction: a call with another transaction can then never answer this swap's result, or put another
+ * swap's result in its place.
  */
 async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promise<SwapResult> {
   const signature = feePayerSignature(bytes, deps.feePayer);
   if (signature === null) throw orderNotFound();
+  const key = `${signature}:${requestId}`;
+  const stored = results.get(key)?.value;
+  if (stored !== undefined && stored !== "expired") return stored;
   const status = (await deps.getSignatureStatus(signature).catch(() => undefined))?.value;
   if (!status?.landed) throw orderNotFound();
   const value = landedResult(requestId, signature, status.err);
-  if (results.size < RECOVERED_MAX) results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
+  if (results.size < RECOVERED_MAX) results.set(key, { value, expiresAt: deps.now() + RESULT_TTL_MS });
   return value;
 }
 

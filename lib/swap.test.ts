@@ -494,6 +494,27 @@ test("with no order, a transaction without a valid fee payer signature on accoun
   assert.deepEqual(calls.status, [b.signature]);
 });
 
+test("a recovered result answers only the transaction it was read for, never another one sent with the same requestId", async () => {
+  const reads: string[] = [];
+  const statuses = new Map<string, Status>();
+  const { deps } = fake({
+    getSignatureStatus: async (signature) => {
+      reads.push(signature);
+      return statuses.get(signature) ?? null;
+    },
+  });
+  const mine = await ordered(deps);
+  const other = await ordered(deps, Keypair.generate());
+  statuses.set(mine.signature, { landed: true, err: null });
+  statuses.set(other.signature, { landed: true, err: { InstructionError: [0, "x"] } });
+  resetSwapState();
+  const failed = await executeOrder({ requestId: mine.requestId, signedTransaction: other.signed }, deps);
+  assert.equal(failed.status, "Failed");
+  assert.deepEqual(await executeOrder({ requestId: mine.requestId, signedTransaction: mine.signed }, deps), success(mine.requestId, mine.signature));
+  assert.deepEqual(await executeOrder({ requestId: mine.requestId, signedTransaction: mine.signed }, deps), success(mine.requestId, mine.signature));
+  assert.deepEqual(reads, [other.signature, mine.signature]);
+});
+
 test("recovered results fill at most 1000 places in the result store", async () => {
   const reads: string[] = [];
   const { deps } = fake({
