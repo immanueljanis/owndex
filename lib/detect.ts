@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { claudeClient, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { enforceBudget } from "./rate-limit.ts";
@@ -84,13 +84,13 @@ const PROMPT = [
 ].join(" ");
 
 function clip(value: unknown): string | null {
-  const text = typeof value === "string" ? value.trim().slice(0, MAX_TEXT_LENGTH) : "";
-  return text || null;
+  return (typeof value === "string" ? cleanText(value, MAX_TEXT_LENGTH) : "") || null;
 }
 
 /**
  * Parses the JSON answer of the model. Returns null when it is not JSON or does not match the schema.
- * Text fields are trimmed and cut to 100 characters (empty text becomes null), a negative price becomes null,
+ * Text fields go through `cleanText` (invisible and line break characters removed, trimmed, cut to 100 code points;
+ * empty text becomes null), a negative price becomes null,
  * and the confidence is clamped to [0, 1], because the schema cannot express those limits.
  */
 function toDetection(text: string): Detection | null {

@@ -197,23 +197,33 @@ test("getNews takes title, publishedAt and source from the search result, not fr
   );
 });
 
-test("getNews drops a duplicate url and an item with no reason, removes control characters and cuts text to 200", async () => {
+test("getNews drops a duplicate url and an item with no reason, removes invisible characters and cuts text to 200", async () => {
   const urls = ["https://apnews.com/a", "https://apnews.com/b", "https://apnews.com/c"];
   const long = "x".repeat(300);
   const { client } = fakeClient(
     answer(
-      [result(urls[0], `Line one\nline\u0000two\u0007`), result(urls[1], long), result(urls[2])],
-      [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
+      [result(urls[0], "‮Line one  line​ two\u0007 ", "‎2 days ago\n"), result(urls[1], long), result(urls[2])],
+      [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t​  " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
     ),
   );
   const { items } = await getNews("coca-cola", deps(client));
   assert.deepEqual(
-    items.map(({ url, title, whyItMatters }) => ({ url, title, whyItMatters })),
+    items.map(({ url, title, publishedAt, whyItMatters }) => ({ url, title, publishedAt, whyItMatters })),
     [
-      { url: urls[0], title: "Line one line two", whyItMatters: `Why ${urls[0]} matters.` },
-      { url: urls[1], title: "x".repeat(200), whyItMatters: `Grows ${long}`.slice(0, 200) },
+      { url: urls[0], title: "Line one line two", publishedAt: "2 days ago", whyItMatters: `Why ${urls[0]} matters.` },
+      { url: urls[1], title: "x".repeat(200), publishedAt: "December 9, 2026", whyItMatters: `Grows${long}`.slice(0, 200) },
     ],
   );
+});
+
+test("getNews cuts text by code points, so an emoji at the cut stays whole", async () => {
+  const title = `${"x".repeat(199)}\u{1F600}tail`;
+  const { client } = fakeClient(answer([result(URLS[0], title)], [{ url: URLS[0], whyItMatters: title }]));
+  const [item] = (await getNews("coca-cola", deps(client))).items;
+  for (const text of [item.title, item.whyItMatters]) {
+    assert.equal(text, `${"x".repeat(199)}\u{1F600}`);
+    assert.ok(text.isWellFormed());
+  }
 });
 
 test("getNews ignores a report that is not a list of url and reason pairs, another tool, and a failed search", async () => {

@@ -27,6 +27,15 @@ export function fallbackParams(model: string) {
 }
 
 /**
+ * Cleans text that a model or a web page wrote before it goes into a response. It removes control characters, format
+ * characters (bidi overrides, zero-width characters) and line and paragraph separators, trims, and cuts the text to `max`
+ * code points, so a cut never splits an emoji into a lone surrogate.
+ */
+export function cleanText(text: string, max: number): string {
+  return Array.from(text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim()).slice(0, max).join("");
+}
+
+/**
  * The HTTP status of a failed SDK call for a log line, or "none" for a timeout or a connection error.
  * Only the status is logged, never the upstream body.
  */

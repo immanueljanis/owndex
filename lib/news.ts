@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
-import { claudeClient, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { enforceBudget } from "./rate-limit.ts";
@@ -67,13 +67,6 @@ const PROMPT = [
 ].join(" ");
 
 /**
- * Removes control characters (each run becomes one space), trims, and cuts the text to 200 characters.
- */
-function clean(text: string): string {
-  return text.replace(/\p{Cc}+/gu, " ").trim().slice(0, MAX_TEXT_LENGTH);
-}
-
-/**
  * The hostname of an https URL without a leading `www.`, or null for any other scheme or a URL that does not parse.
  */
 function httpsHost(url: string): string | null {
@@ -108,9 +101,15 @@ function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem
     const { url, whyItMatters } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
-    const why = typeof whyItMatters === "string" ? clean(whyItMatters) : "";
+    const why = typeof whyItMatters === "string" ? cleanText(whyItMatters, MAX_TEXT_LENGTH) : "";
     if (!result || !source || !why || items.some((item) => item.url === result.url)) continue;
-    items.push({ title: clean(result.title), url: result.url, source, publishedAt: clean(result.page_age ?? "") || null, whyItMatters: why });
+    items.push({
+      title: cleanText(result.title, MAX_TEXT_LENGTH),
+      url: result.url,
+      source,
+      publishedAt: cleanText(result.page_age ?? "", MAX_TEXT_LENGTH) || null,
+      whyItMatters: why,
+    });
     if (items.length === MAX_ITEMS) break;
   }
   return items;

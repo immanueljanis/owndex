@@ -185,6 +185,16 @@ test("detectBrand clamps the confidence, cuts long text and drops a bad price", 
   }
 });
 
+test("detectBrand removes invisible and line break characters and cuts text by code points", async () => {
+  const cut = `${"x".repeat(99)}\u{1F600}`;
+  const { client } = fakeClient(
+    answer({ ...KO_ANSWER, brand: "‮Coca​-Cola ", parentCompany: "‎ \u0000", item: `${cut}tail`, ticker: "K⁦O­" }),
+  );
+  const detection = await detectBrand(PNG_IMAGE, { client });
+  assert.deepEqual(detection, { ...KO, brand: "Coca-Cola", parentCompany: null, item: cut, ticker: "KO" });
+  assert.ok(detection.item?.isWellFormed());
+});
+
 test("detectBrand maps an SDK failure to UPSTREAM_ERROR and never logs the upstream text", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const { client } = fakeClient(async () => {
