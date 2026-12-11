@@ -13,6 +13,7 @@ export type ErrorCode =
   | "INSUFFICIENT_FUNDS"
   | "FORBIDDEN"
   | "UPSTREAM_ERROR"
+  | "OUTCOME_UNKNOWN"
   | "BUSY"
   | "CONFIG_MISSING"
   | "INTERNAL";
@@ -32,6 +33,7 @@ export const STATUS: Record<ErrorCode, number> = {
   INSUFFICIENT_FUNDS: 400,
   FORBIDDEN: 403,
   UPSTREAM_ERROR: 502,
+  OUTCOME_UNKNOWN: 409,
   BUSY: 503,
   CONFIG_MISSING: 500,
   INTERNAL: 500,
