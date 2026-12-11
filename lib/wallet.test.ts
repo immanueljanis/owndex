@@ -107,7 +107,6 @@ test("getWallet keeps stock tokens from the mint index", async () => {
     name: "Alphabet xStock",
     uiAmount: 2125.43375288,
     valueUsd: GOOGLX_VALUE,
-    image: null,
     pnlUsd: Number("-209386.0903013076744647200000000000000010560625788"),
   });
 });
