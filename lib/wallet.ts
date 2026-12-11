@@ -3,7 +3,7 @@ import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
 import { USDC_MINT } from "./jupiter.ts";
 import { loadMintIndex } from "./mint-index.ts";
-import { isSolanaAddress, toNumber } from "./parse.ts";
+import { isSolanaAddress, mapLimited, toNumber } from "./parse.ts";
 import { getMintInfo as readMintInfo } from "./solana.ts";
 
 /**
@@ -49,6 +49,8 @@ const WALLET_TTL_MS = 30 * 1000;
 const PNL_PAGE_SIZE = 300;
 const RAW_AMOUNT = /^\d+$/;
 const MAX_DECIMALS = 255;
+const MINT_READ_CONCURRENCY = 4;
+const MINT_READ_FAILED_LOG = "wallet: mint read failed, shares unknown";
 
 type WalletDeps = { fetch?: Fetch; getMintInfo?: typeof readMintInfo };
 
@@ -84,7 +86,10 @@ async function loadShares(mint: string, uiAmount: number, read: typeof readMintI
   try {
     return uiAmount * (await read(mint)).uiMultiplier;
   } catch (err) {
-    if (err instanceof AppError) return null;
+    if (err instanceof AppError) {
+      console.error(MINT_READ_FAILED_LOG);
+      return null;
+    }
     throw err;
   }
 }
@@ -124,9 +129,10 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
     });
   }
   const read = deps.getMintInfo ?? readMintInfo;
-  const holdings: Holding[] = await Promise.all(
-    rows.map(async (row) => ({ ...row, shares: await loadShares(row.mint, row.uiAmount, read) })),
-  );
+  const holdings: Holding[] = await mapLimited(rows, MINT_READ_CONCURRENCY, async (row) => ({
+    ...row,
+    shares: await loadShares(row.mint, row.uiAmount, read),
+  }));
   holdings.sort((a, b) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
   const totalUsd = holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0);
   return { address, holdings, totalUsd, usdc, attribution: ATTRIBUTION };
@@ -139,6 +145,8 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
  * A holding is a balance row whose mint the mint index knows as a stock mint. Rows with a zero balance are dropped,
  * and so is a row without a `balance_raw` of digits only or without `decimals` that is a whole number from 0 to 255.
  * `shares` of each holding comes from `getMintInfo`, the cached mint read that the best pick also uses, and is null when that read fails.
+ * The mint reads run 4 at a time, so a wallet with many stocks cannot start a burst of RPC calls. A failed read logs one fixed line
+ * for the mint, without the mint or any upstream text.
  * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
  * A failed balances call, or a body without a balance list, throws UPSTREAM_ERROR.
  * A failed PnL call keeps every holding and sets each `pnlUsd` to null. It logs nothing.
