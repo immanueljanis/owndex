@@ -255,13 +255,27 @@ async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: Versi
 }
 
 /**
- * The open orders of a wallet: orders being placed, and signed orders in `pending` or the settle list that were never
- * sent to Jupiter. Every order in those two maps holds its counts, because `finish` and `expire` end an order when its
- * counts change. A scan of both maps per order call, at most the day's orders plus 1000.
+ * The signed orders that are not settled yet: every order in `pending` or the settle list. Each one holds its counts,
+ * because `finish` and `expire` end an order when its counts change. A scan of both maps, at most the day's orders
+ * plus 1000.
  */
-function openOrders(wallet: string): number {
-  const signed = [...pending.values(), ...Array.from(settling.values(), (entry) => entry.order)];
-  return (placing.get(wallet) ?? 0) + signed.filter((order) => order.wallet === wallet && !order.sent).length;
+function signedOrders(): Pending[] {
+  return [...pending.values(), ...Array.from(settling.values(), (entry) => entry.order)];
+}
+
+/**
+ * Refuses a new order of a wallet that is not settled. A sent order of the wallet whose outcome is not known yet (sent
+ * to Jupiter, not landed, not dead) throws SWAP_PENDING, because a second order could buy twice. Else the wallet's open
+ * orders, the orders being placed and the signed orders never sent, may number `maxOpenOrders` at most (SPONSOR_LIMIT).
+ */
+function checkWallet(wallet: string, deps: SwapDeps): void {
+  const orders = signedOrders().filter((order) => order.wallet === wallet);
+  if (orders.some((order) => order.sent)) {
+    throw new AppError("SWAP_PENDING", "Your last swap is not settled yet. Wait for it before you order again.");
+  }
+  if ((placing.get(wallet) ?? 0) + orders.length >= deps.maxOpenOrders) {
+    throw new AppError("SPONSOR_LIMIT", "This wallet has too many open orders");
+  }
 }
 
 function placed(wallet: string): void {
@@ -271,14 +285,14 @@ function placed(wallet: string): void {
 }
 
 /**
- * Signs one order and stores it as pending, with the two cap keys it holds. The open-order check, the cap check and
- * the `placing` count run before the first await, and the `placing` count ends in the same step that stores the
+ * Signs one order and stores it as pending, with the two cap keys it holds. The wallet check, the cap check and the
+ * `placing` count run before the first await, and the `placing` count ends in the same step that stores the
  * order, so parallel calls of one wallet cannot pass the open-order limit together.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
-  if (openOrders(input.wallet) >= deps.maxOpenOrders) throw new AppError("SPONSOR_LIMIT", "This wallet has too many open orders");
+  checkWallet(input.wallet, deps);
   const keys = takeCaps(input.wallet, deps);
   placing.set(input.wallet, (placing.get(input.wallet) ?? 0) + 1);
   let signed: { tx: VersionedTransaction; order: Order };
@@ -316,9 +330,10 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
 /**
  * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
  * fee payer pays the network fee and the rent of a new token account.
- * Validation order: wallet and side (INVALID_INPUT), then the open orders (SPONSOR_LIMIT when the wallet already holds
- * `maxOpenOrders`, 2 in production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count
- * the order before the first await, and they are given back when the order fails before the fee payer signs.
+ * Validation order: wallet and side (INVALID_INPUT), then a sent order of the wallet whose outcome is not known yet
+ * (SWAP_PENDING), then the open orders (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in production),
+ * then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order before the first
+ * await, and they are given back when the order fails before the fee payer signs.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
  * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
  * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history by

@@ -26,6 +26,7 @@ test("STATUS maps every error code to its HTTP status", () => {
     FORBIDDEN: 403,
     UPSTREAM_ERROR: 502,
     OUTCOME_UNKNOWN: 409,
+    SWAP_PENDING: 409,
     BUSY: 503,
     CONFIG_MISSING: 500,
     INTERNAL: 500,
