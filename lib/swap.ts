@@ -38,6 +38,7 @@ export type SwapDeps = {
   now(): number;
   dailyCap: number;
   globalDailyCap: number;
+  maxOpenOrders: number;
 };
 
 /**
@@ -98,13 +99,16 @@ const MIN_DEAD_AGE_MS = 90000;
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
  * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running
- * executes. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last pass started.
+ * executes. `placing` counts, per wallet, the orders between the cap check and the signature, and a wallet key exists
+ * only while one runs. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last pass
+ * started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
 const results = new Map<string, { value: SwapResult | "expired"; expiresAt: number }>();
 const inFlight = new Map<string, Promise<SwapResult>>();
 const settling = new Map<string, Settling>();
+const placing = new Map<string, number>();
 let settleRun: Promise<void> | null = null;
 let lastPassAt = Number.NEGATIVE_INFINITY;
 
@@ -246,16 +250,42 @@ async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: Versi
 }
 
 /**
- * Signs one order and stores it as pending, with the two cap keys it holds.
+ * The open orders of a wallet: orders being placed, and signed orders in `pending` or the settle list that were never
+ * sent to Jupiter. Every order in those two maps holds its counts, because `finish` and `expire` end an order when its
+ * counts change. A scan of both maps per order call, at most the day's orders plus 1000.
+ */
+function openOrders(wallet: string): number {
+  const signed = [...pending.values(), ...Array.from(settling.values(), (entry) => entry.order)];
+  return (placing.get(wallet) ?? 0) + signed.filter((order) => order.wallet === wallet && !order.sent).length;
+}
+
+function placed(wallet: string): void {
+  const count = placing.get(wallet) ?? 0;
+  if (count > 1) placing.set(wallet, count - 1);
+  else placing.delete(wallet);
+}
+
+/**
+ * Signs one order and stores it as pending, with the two cap keys it holds. The open-order check, the cap check and
+ * the `placing` count run before the first await, and the `placing` count ends in the same step that stores the
+ * order, so parallel calls of one wallet cannot pass the open-order limit together.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
+  if (openOrders(input.wallet) >= deps.maxOpenOrders) throw new AppError("SPONSOR_LIMIT", "This wallet has too many open orders");
   const keys = takeCaps(input.wallet, deps);
-  const { tx, order } = await signOrder(input, deps).catch((err: unknown) => {
+  placing.set(input.wallet, (placing.get(input.wallet) ?? 0) + 1);
+  let signed: { tx: VersionedTransaction; order: Order };
+  try {
+    signed = await signOrder(input, deps);
+  } catch (err) {
     refund(keys);
     throw err;
-  });
+  } finally {
+    placed(input.wallet);
+  }
+  const { tx, order } = signed;
   const signature = bs58.encode(tx.signatures[0]);
   pending.set(order.requestId, {
     wallet: input.wallet,
@@ -644,6 +674,7 @@ export function realSwapDeps(): SwapDeps {
     now: Date.now,
     dailyCap: 10,
     globalDailyCap: intEnv("SPONSOR_GLOBAL_DAILY_CAP", 200),
+    maxOpenOrders: 2,
   };
 }
 
@@ -657,6 +688,7 @@ export function resetSwapState(): void {
   results.clear();
   inFlight.clear();
   settling.clear();
+  placing.clear();
   settleRun = null;
   lastPassAt = Number.NEGATIVE_INFINITY;
 }

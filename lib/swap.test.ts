@@ -20,6 +20,7 @@ const feePayer = Keypair.generate();
 const user = Keypair.generate();
 const wallet = user.publicKey.toBase58();
 const GUARD_MESSAGE = "Swap transaction failed the fee payer check";
+const OPEN_LIMIT = { code: "SPONSOR_LIMIT", message: "This wallet has too many open orders" };
 const UNKNOWN = { code: "OUTCOME_UNKNOWN", message: "Swap outcome is not known yet. Call execute again with the same requestId." };
 const log = mock.method(console, "error", () => {});
 
@@ -104,6 +105,7 @@ function fake(over: FakeOver = {}, programId = JUPITER) {
     now: () => NOW,
     dailyCap: 10,
     globalDailyCap: 200,
+    maxOpenOrders: Number.POSITIVE_INFINITY,
     ...rest,
   };
   return { deps, calls, orders };
@@ -325,6 +327,55 @@ test("createOrder lets exactly 3 of 4 parallel calls from different wallets thro
   const { deps } = fake({ globalDailyCap: 3 });
   const settled = await Promise.allSettled(Array.from({ length: 4 }, () => createOrder(buy("5", newWallet()), deps)));
   assert.equal(settled.filter((s) => s.status === "fulfilled").length, 3);
+});
+
+test("a wallet holds at most 2 open orders, in pending or the settle list, until one is sent", async () => {
+  let now = NOW;
+  const { deps, calls } = fake({
+    now: () => now,
+    maxOpenOrders: 2,
+    execute: async () => {
+      throw new AppError("UPSTREAM_ERROR", "timeout");
+    },
+  });
+  const a = await ordered(deps);
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
+  assert.equal(calls.getOrder.length, 2);
+  now += 120000;
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 2 });
+  await createOrder(buy("5", newWallet()), deps);
+  await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), UNKNOWN);
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
+  assert.equal(calls.getOrder.length, 4);
+});
+
+test("a wallet's parallel orders count while they are placed, so 2 of 3 pass", async () => {
+  const { deps, calls } = fake({ maxOpenOrders: 2 });
+  const settled = await Promise.allSettled([1, 2, 3].map(() => createOrder(buy(), deps)));
+  assert.deepEqual(
+    settled.map((s) => (s.status === "fulfilled" ? "ok" : s.reason.message)),
+    ["ok", "ok", OPEN_LIMIT.message],
+  );
+  assert.equal(calls.getOrder.length, 2);
+  await createOrder(buy("5", newWallet()), deps);
+});
+
+test("an order that fails before the fee payer signs frees its open slot", async () => {
+  let fail = true;
+  const { deps } = fake({
+    maxOpenOrders: 1,
+    getOrder: async (p) => {
+      if (fail) throw new AppError("NO_ROUTE", "none");
+      return orderFor(p);
+    },
+  });
+  await assert.rejects(createOrder(buy(), deps), { code: "NO_ROUTE" });
+  fail = false;
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
 });
 
 test("createOrder stores nothing when the guard rejects", async () => {
