@@ -1,9 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
-import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
-import { intEnv, optionalEnv, requireEnv } from "./env.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
+import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
-import { enforceBudget } from "./rate-limit.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
 export type NewsItem = { title: string; url: string; source: string; publishedAt: string | null; whyItMatters: string };
@@ -13,9 +12,7 @@ type Block = Anthropic.Beta.BetaContentBlock;
 type SearchResult = Anthropic.Beta.BetaWebSearchResultBlock;
 
 const NEWS_TTL_MS = 6 * 60 * 60 * 1000;
-const DAY_MS = 86_400_000;
 const DEFAULT_NEWS_DAILY_CAP = 200;
-const DEFAULT_AI_DAILY_CAP = 2000;
 const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
 const MAX_TEXT_LENGTH = 200;
@@ -127,16 +124,6 @@ function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem
 }
 
 /**
- * Spends one unit of the `news` budget (`NEWS_DAILY_CAP` per UTC day, default 200), then one of the shared `ai` budget
- * (`AI_DAILY_CAP`, default 2000). The news budget goes first, so once it is used up a news request spends no `ai` unit
- * and cannot starve brand detection. Either budget used up throws BUSY.
- */
-function spendBudget(): void {
-  enforceBudget("news", intEnv("NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP), DAY_MS);
-  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
-}
-
-/**
  * Asks Claude for the news of one company: at most one request plus one `pause_turn` continuation, each after the key
  * check and one budget unit. A continuation sends the paused assistant content back unchanged, with no new user text,
  * and the container of the paused turn when it has one. Any end other than `tool_use` gives no items and logs the stop
@@ -153,7 +140,7 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined): Promise
   let container: string | undefined;
   const results = new Map<string, SearchResult>();
   for (let request = 1; ; request++) {
-    spendBudget();
+    spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
     const response = await client.beta.messages
       .create({
         model,
