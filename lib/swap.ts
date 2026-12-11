@@ -129,11 +129,12 @@ function rawAmount(side: OrderInput["side"], amount: string): bigint {
 }
 
 /**
- * Writes one server log line with the prefix `swap:`, cut to 200 characters after the prefix, so a long upstream
- * text never floods the log. Callers pass reasons and codes only, never a transaction, a key or an env value.
+ * Writes one server log line with the prefix `swap:`. Control characters and line or paragraph separators become
+ * spaces, so upstream text cannot start a forged log line, and the text is cut to 200 characters after the prefix,
+ * so it never floods the log. Callers pass reasons and codes only, never a transaction, a key or an env value.
  */
 function logSwap(text: string): void {
-  console.error(`swap: ${text.slice(0, LOG_TEXT_LIMIT)}`);
+  console.error(`swap: ${text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").slice(0, LOG_TEXT_LIMIT)}`);
 }
 
 /**
