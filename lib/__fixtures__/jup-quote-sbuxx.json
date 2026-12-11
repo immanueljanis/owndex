@@ -1,0 +1,7 @@
+{
+  "status": 400,
+  "body": {
+    "requestId": "01a26381-51ee-728d-9a32-ea1110490c4b",
+    "error": "Failed to get quotes"
+  }
+}
