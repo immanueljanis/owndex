@@ -634,3 +634,14 @@ test("executeOrder joins a running execute even after the order's 2 minutes pass
   assert.deepEqual(await first, { ...SUCCESS, requestId });
   assert.equal(sent, 1);
 });
+
+test("a newline or other control character in upstream text never reaches the log line", async () => {
+  const error = "line one\nswap: forged line\r\u0000\u001b[31m\u2028end";
+  const { deps } = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error }) });
+  const { requestId, signed } = await ordered(deps);
+  await executeOrder({ requestId, signedTransaction: signed }, deps);
+  const lines = logged();
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /[\p{Cc}\p{Zl}\p{Zp}]/u);
+  assert.ok(lines[0].endsWith("line one swap: forged line   [31m end"));
+});
