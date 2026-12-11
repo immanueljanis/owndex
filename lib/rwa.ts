@@ -76,7 +76,7 @@ function matchName(list: RwaEntry[], name: string): RwaEntry | null {
   if (!wanted) return null;
   return (
     best(list.filter((e) => normalizeName(e.name) === wanted)) ??
-    best(list.filter((e) => normalizeName(e.name).startsWith(wanted)))
+    best(list.filter((e) => normalizeName(e.name).startsWith(`${wanted} `)))
   );
 }
 
@@ -84,6 +84,7 @@ function matchName(list: RwaEntry[], name: string): RwaEntry | null {
  * Finds the tokenized stock or ETF of a detected brand, or null.
  * Order: ticker (an exchange prefix such as `NASDAQ:` is dropped), then parent company, then name.
  * For each name an exact normalized match wins over a prefix match.
+ * A prefix match must end at a word boundary: `Meta` matches `Meta Platforms` but not `Metalla Royalty`.
  * Ties go to a symbol without a dot, then the shorter name, then the lower id.
  */
 export function matchBrand(
