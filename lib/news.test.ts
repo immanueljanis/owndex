@@ -216,6 +216,34 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
   );
 });
 
+test("getNews drops a url over 2048 characters and a search result without a string title", async () => {
+  const base = "https://apnews.com/";
+  const tooLong = `${base}${"a".repeat(2049 - base.length)}`;
+  const longest = `${base}${"b".repeat(2048 - base.length)}`;
+  const noTitle = `${base}no-title`;
+  const numberTitle = `${base}number-title`;
+  const numberAge = `${base}number-age`;
+  const results = [
+    result(tooLong),
+    { type: "web_search_result", url: noTitle, page_age: null, encrypted_content: "enc" },
+    { ...result(numberTitle), title: 5 },
+    { type: "web_search_result", url: 5, title: "Number url", page_age: null, encrypted_content: "enc" },
+    result(longest),
+    { ...result(numberAge), page_age: 7 },
+  ];
+  const { client } = fakeClient(answer(results, [tooLong, noTitle, numberTitle, longest, numberAge].map(why)));
+  const { items } = await getNews("coca-cola", deps(client));
+  assert.deepEqual(
+    items.map(({ url, publishedAt }) => ({ url, publishedAt })),
+    [
+      { url: longest, publishedAt: "December 9, 2026" },
+      { url: numberAge, publishedAt: null },
+    ],
+  );
+  assert.equal(tooLong.length, 2049);
+  assert.equal(longest.length, 2048);
+});
+
 test("getNews cuts text by code points, so an emoji at the cut stays whole", async () => {
   const title = `${"x".repeat(199)}\u{1F600}tail`;
   const { client } = fakeClient(answer([result(URLS[0], title)], [{ url: URLS[0], whyItMatters: title }]));
