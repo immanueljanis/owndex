@@ -394,3 +394,17 @@ test("loadMintIndex still throws when the first build fails, with nothing to ser
     (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR",
   );
 });
+
+test("loadMintIndex keeps the mints of the last complete index when a rebuild after 24 hours is partial", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  t.mock.method(console, "error", () => {});
+  try {
+    assert.equal((await loadMintIndex({ fetch: fakeFetch().impl })).has(KOX), true);
+    mock.timers.tick(DAY_MS + 1);
+    const partial = withoutXstocks();
+    assert.equal((await loadMintIndex({ fetch: partial.impl })).get(KOX)?.rwaId, "coca-cola");
+    assert.equal(await isStockMint(KOX, { fetch: partial.impl }), true);
+  } finally {
+    mock.timers.reset();
+  }
+});

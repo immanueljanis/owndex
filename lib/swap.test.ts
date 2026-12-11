@@ -182,7 +182,7 @@ test("createOrder takes a buy amount of 1 to 10000 USD with at most 6 decimals",
 test("createOrder answers a bad buy amount text with the message of parseUsd and keeps INVALID_INPUT", async () => {
   const { deps } = fake();
   for (const amount of ["1e3", "5.1234567", "05", ""]) {
-    await assert.rejects(createOrder(buy(amount), deps), { code: "INVALID_INPUT", message: "usd must be a USD amount with at most 6 decimals" }, amount);
+    await assert.rejects(createOrder(buy(amount), deps), { code: "INVALID_INPUT", message: "amount must be a USD amount with at most 6 decimals" }, amount);
   }
 });
 

@@ -29,9 +29,10 @@ function toRawUsdc(usd: number): bigint {
  * (`0` alone is allowed), then at most 6 decimals after a dot. Any other text, such as `1e1`, `0x10`, `.5`, `5.`, a sign,
  * a space or an empty text, throws INVALID_INPUT. The value then goes through `toRawUsdc`, so its limits apply:
  * under 1 USD throws AMOUNT_TOO_SMALL and over 10000 USD throws INVALID_INPUT.
+ * The error message names `field`, the name of the input in the request body or query.
  */
-export function parseUsd(text: string): bigint {
-  if (!USD_TEXT.test(text)) throw new AppError("INVALID_INPUT", "usd must be a USD amount with at most 6 decimals");
+export function parseUsd(text: string, field = "usd"): bigint {
+  if (!USD_TEXT.test(text)) throw new AppError("INVALID_INPUT", `${field} must be a USD amount with at most 6 decimals`);
   return toRawUsdc(Number(text));
 }
 

@@ -510,3 +510,16 @@ test("getBrand returns a copy, so a caller that changes the answer does not chan
   assert.equal(second.tradable, true);
   assert.equal(second.versions[0].tradable, true);
 });
+
+test("getBrand keeps a failed CoinGecko read for 10 seconds, so an outage sends no request for each load", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const down = fakeFetch(koRoutes({ "/rwas/coca-cola/market_chart": () => new Response("{}", { status: 503 }) }));
+  const quote = fakeQuote(() => goodQuote).impl;
+  for (let i = 0; i < 5; i++) await assert.rejects(getBrand("coca-cola", { fetch: down.impl, quote }), isAppError("UPSTREAM_ERROR"));
+  assert.equal(down.calls.filter((url) => url.includes("/market_chart")).length, 1);
+  assert.equal(down.calls.filter((url) => new URL(url).pathname.endsWith("/rwas/coca-cola")).length, 1);
+  t.mock.timers.setTime(NOW + 10_001);
+  const up = fakeFetch(koRoutes());
+  assert.equal((await getBrand("coca-cola", { fetch: up.impl, quote })).id, "coca-cola");
+  assert.equal(up.calls.filter((url) => url.includes("/market_chart")).length, 1);
+});

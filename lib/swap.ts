@@ -6,7 +6,7 @@ import { intEnv, requireEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, execute, getOrder, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { isStockMint } from "./mint-index.ts";
-import { isSolanaAddress } from "./parse.ts";
+import { isRawAmount, isSolanaAddress } from "./parse.ts";
 import {
   getBalance,
   getBlockHeight,
@@ -78,8 +78,6 @@ type Settling = { order: Pending; since: number };
 
 const PENDING_TTL_MS = 120000;
 const RESULT_TTL_MS = 600000;
-const SELL_AMOUNT = /^[1-9][0-9]*$/;
-const U64_MAX = 18446744073709551615n;
 const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
 const MAX_TX_BYTES = 4096;
 const MAX_TX_BASE64 = Math.ceil(MAX_TX_BYTES / 3) * 4;
@@ -216,9 +214,9 @@ function retake(keys: string[]): void {
  */
 function rawAmount(side: OrderInput["side"], amount: string): bigint {
   if (side === "buy") {
-    return parseUsd(amount);
+    return parseUsd(amount, "amount");
   }
-  if (!SELL_AMOUNT.test(amount) || BigInt(amount) > U64_MAX) throw invalid("amount must be a whole token amount");
+  if (!isRawAmount(amount)) throw invalid("amount must be a whole token amount");
   return BigInt(amount);
 }
 
