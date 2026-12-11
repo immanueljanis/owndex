@@ -9,6 +9,7 @@ const MAX_RESULTS = 8;
 export async function GET(req: Request): Promise<Response> {
   try {
     enforceRateLimit(req, "search");
+    enforceRateLimit(req, "upstream", 30);
     const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
     if (q.length < 1 || q.length > MAX_QUERY_LENGTH) {
       throw new AppError("INVALID_INPUT", `q must be 1 to ${MAX_QUERY_LENGTH} characters`);

@@ -53,6 +53,8 @@ A cap variable that is empty, zero, negative or not a whole number falls back to
 
 Each limit counts requests per client IP address. A request over the limit gets 429 `RATE_LIMITED`.
 
+The routes search, brand, best, wallet, detect, ask and news can reach CoinGecko or Jupiter. They also share one limit of 30 calls per minute per IP address. A call counts against it after the limit of its own route accepts it. Thus one address cannot use the shared CoinGecko and Jupiter budgets alone. The table lists a higher limit for search, brand, best and detect, but for them the effective limit is 30 per minute.
+
 | Method | Path | Returns | Limit per IP |
 | --- | --- | --- | --- |
 | GET | `/api/search?q=` | Up to 8 tokenized stocks and ETFs whose name or symbol matches `q` (1 to 60 characters). | 120 per minute |
