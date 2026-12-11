@@ -1,12 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
 const MIN_VALUE_LENGTH = 8;
-const MAX_BINARY_BYTES = 5 * 1024 * 1024;
-const BINARY_SNIFF_BYTES = 8000;
 const STATIC_DIR = ".next/static";
 
 /**
@@ -43,7 +41,7 @@ export function secretValues(env: Record<string, string | undefined>): string[] 
  * It returns paths only: no value is ever returned, printed or put in an error message.
  * Values shorter than 8 characters are ignored, because a short value matches by chance.
  * A path that is missing or is not a regular file is skipped.
- * A file over 5 MB with a NUL byte in its first 8000 bytes counts as binary and is skipped.
+ * Every regular file is read whole, binary or not, so a large binary cannot hide a value.
  */
 export function findSecrets(values: string[], files: string[]): string[] {
   const needles = [...new Set(values)].filter(isCheckable).map((value) => Buffer.from(value));
@@ -51,7 +49,6 @@ export function findSecrets(values: string[], files: string[]): string[] {
   return files.filter((file) => {
     if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
     const content = readFileSync(file);
-    if (content.length > MAX_BINARY_BYTES && content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return false;
     return needles.some((needle) => content.includes(needle));
   });
 }
@@ -99,4 +96,13 @@ function main(): number {
   return 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+/**
+ * True when Node started this file as the program, also when the path goes through a symlink or a junction.
+ * It compares real paths: a plain path comparison is false for a link, and then the check would skip itself and exit 0.
+ */
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  return entry !== undefined && realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+}
+
+if (isEntryPoint()) process.exitCode = main();
