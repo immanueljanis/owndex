@@ -1,10 +1,11 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
 import { PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
 const SECRET = "SECRETVALUE123";
@@ -106,6 +107,18 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
   assert.ok(PUBLIC_ENV_KEYS.includes("NEWS_DAILY_CAP"));
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_MODEL"));
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_DAILY_CAP"));
+});
+
+const SECRET_KEYS = ["COINGECKO_API_KEY", "ANTHROPIC_API_KEY", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY"];
+
+test("every variable of .env.example is a secret key, a NEXT_PUBLIC_ key or a listed public key", () => {
+  const example = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));
+  const names = Object.keys(example);
+  assert.ok(names.length > 15);
+  const unclassified = names.filter((name) => !SECRET_KEYS.includes(name) && !name.startsWith("NEXT_PUBLIC_") && !PUBLIC_ENV_KEYS.includes(name));
+  assert.deepEqual(unclassified, []);
+  const stale = PUBLIC_ENV_KEYS.filter((name) => !names.includes(name));
+  assert.deepEqual(stale, []);
 });
 
 test("secretValues keeps API keys, the RPC URL and any new key", () => {
