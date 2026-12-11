@@ -1,6 +1,7 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
+import { claudeClient, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { enforceBudget } from "./rate-limit.ts";
@@ -51,7 +52,6 @@ const MAX_BASE64_LENGTH = 2_000_000;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const MIN_CONFIDENCE = 0.5;
 const MAX_TEXT_LENGTH = 100;
-const DEFAULT_MODEL = "claude-opus-5-5";
 const MAX_TOKENS = 4096;
 const REQUEST_TIMEOUT_MS = 30_000;
 const AI_WINDOW_MS = 86_400_000;
@@ -119,9 +119,8 @@ function toDetection(text: string): Detection | null {
 /**
  * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
  * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
- * The answer is constrained by a JSON schema (structured outputs). For a `claude-opus-*` model, server-side fallbacks
- * (`fallbacks: "default"`) retry a declined request on the model Anthropic picks for the refusal category. Other models get
- * no `fallbacks` field: Claude Haiku 5.5 has no server-side fallback, and its docs say not to send the parameter.
+ * The answer is constrained by a JSON schema (structured outputs). Only a `claude-opus-*` model gets server-side fallbacks
+ * (`fallbackParams` in lib/claude.ts).
  * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
@@ -129,22 +128,20 @@ function toDetection(text: string): Detection | null {
  * confidence 0) and logs the stop reason only. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
  * Without `deps.client` the key comes from ANTHROPIC_API_KEY; a missing key throws CONFIG_MISSING before any request.
- * The client does not retry (`maxRetries: 0`), because the `ai` budget in `handleDetect` counts Claude calls: one budget
- * unit pays for exactly one billed attempt, and a retry is a new request that spends a new unit.
- * The client log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request
- * body, which holds the image.
+ * The client comes from `claudeClient` in lib/claude.ts: no retry, because the `ai` budget in `handleDetect` counts one
+ * unit per billed attempt, and log level `warn`, because the SDK logs the request body, which holds the image, at `debug`.
  */
 export async function detectBrand(
   image: DetectImage,
   deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
 ): Promise<Detection> {
-  const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 0, logLevel: "warn" });
+  const client = deps.client ?? claudeClient(REQUEST_TIMEOUT_MS);
   const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages
     .create({
       model,
       max_tokens: MAX_TOKENS,
-      ...(model.startsWith("claude-opus-") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      ...fallbackParams(model),
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       system: PROMPT,
       messages: [
@@ -158,7 +155,7 @@ export async function detectBrand(
       ],
     })
     .catch((err: unknown) => {
-      console.error(`detect: request failed, status ${err instanceof Anthropic.APIError ? (err.status ?? "none") : "none"}`);
+      console.error(`detect: request failed, status ${errorStatus(err)}`);
       throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
     });
   const text =

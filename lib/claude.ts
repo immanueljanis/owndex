@@ -1,0 +1,35 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { requireEnv } from "./env.ts";
+
+/**
+ * The model every Claude feature uses when its own model variable is not set.
+ */
+export const DEFAULT_MODEL = "claude-opus-5-5";
+
+/**
+ * Builds the SDK client for one paid Claude feature, with the key from ANTHROPIC_API_KEY (CONFIG_MISSING when unset).
+ * The client does not retry (`maxRetries: 0`), because the `ai` budget counts Claude calls: one budget unit pays for
+ * exactly one billed attempt, and a retry is a new request that spends a new unit.
+ * The log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request body,
+ * which can hold a user photo.
+ */
+export function claudeClient(timeoutMs: number): Anthropic {
+  return new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: timeoutMs, maxRetries: 0, logLevel: "warn" });
+}
+
+/**
+ * The request fields for server-side fallbacks. For a `claude-opus-*` model, `fallbacks: "default"` retries a declined
+ * request on the model Anthropic picks for the refusal category. Other models get no `betas` and no `fallbacks` field:
+ * Claude Haiku 5.5 has no server-side fallback, and its docs say not to send the parameter.
+ */
+export function fallbackParams(model: string) {
+  return model.startsWith("claude-opus-") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {};
+}
+
+/**
+ * The HTTP status of a failed SDK call for a log line, or "none" for a timeout or a connection error.
+ * Only the status is logged, never the upstream body.
+ */
+export function errorStatus(err: unknown): number | "none" {
+  return err instanceof Anthropic.APIError ? (err.status ?? "none") : "none";
+}

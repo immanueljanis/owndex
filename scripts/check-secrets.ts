@@ -21,6 +21,8 @@ export const PUBLIC_ENV_KEYS = [
   "SPONSOR_GLOBAL_DAILY_CAP",
   "FEE_PAYER_MAX_LOSS_LAMPORTS",
   "BASE_URL",
+  "NEWS_MODEL",
+  "NEWS_DAILY_CAP",
 ];
 
 function isCheckable(value: string | undefined): value is string {
