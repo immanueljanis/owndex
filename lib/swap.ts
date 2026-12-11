@@ -278,9 +278,10 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
 /**
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
- * with no Jupiter call, for 10 minutes. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
+ * with no Jupiter call, for 10 minutes. A call for an order already in flight returns the same promise, even after the
+ * order's 2 minutes passed, like a stored result. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
- * A call for an order already in flight returns the same promise. A landed fee payer signature returns its result
+ * A landed fee payer signature returns its result
  * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED and ends the order when the signature is not found, or UPSTREAM_ERROR when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
@@ -300,11 +301,11 @@ export async function executeOrder(
   prune(deps.now());
   const done = results.get(requestId);
   if (done) return done.value;
+  const running = inFlight.get(requestId);
+  if (running) return running;
   const order = pending.get(requestId);
   if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
   if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
-  const running = inFlight.get(requestId);
-  if (running) return running;
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
   inFlight.set(requestId, started);
   return started;

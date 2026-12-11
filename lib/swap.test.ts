@@ -607,3 +607,29 @@ test("executeOrder rejects a user signature that does not verify, and accepts th
   assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
   assert.equal(calls.execute.length, 1);
 });
+
+test("executeOrder joins a running execute even after the order's 2 minutes passed", async () => {
+  let now = NOW;
+  let sent = 0;
+  let release: (result: ExecuteResult) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    execute: () => {
+      sent += 1;
+      return new Promise<ExecuteResult>((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  const first = executeOrder(input, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent, 1);
+  now += 120000;
+  const second = executeOrder(input, deps);
+  release(SUCCESS);
+  assert.deepEqual(await second, { ...SUCCESS, requestId });
+  assert.deepEqual(await first, { ...SUCCESS, requestId });
+  assert.equal(sent, 1);
+});
