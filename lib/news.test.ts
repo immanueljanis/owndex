@@ -106,9 +106,11 @@ function deps(client: never) {
 
 const URLS = [1, 2, 3, 4, 5].map((n) => `https://www.reuters.com/business/coca-cola-${n}`);
 
-test("getNews keeps at most 3 items", async () => {
+test("getNews keeps at most 3 items", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const { client, calls } = fakeClient(answer(URLS.map((url) => result(url)), URLS.map(why)));
   const { items } = await getNews("coca-cola", deps(client));
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items"]]);
   assert.deepEqual(items, [
     { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.` },
     { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[1]} matters.` },
@@ -134,7 +136,8 @@ test("getNews keeps at most 3 items", async () => {
   assert.match(JSON.stringify(params.messages[0].content), /KO/);
 });
 
-test("getNews drops an item whose url is not in the search results", async () => {
+test("getNews drops an item whose url is not in the search results", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const real = "https://www.reuters.com/business/coca-cola-1";
   const invented = [
     "https://www.reuters.com/business/coca-cola-made-up",
@@ -145,6 +148,7 @@ test("getNews drops an item whose url is not in the search results", async () =>
   const { client } = fakeClient(answer([result(real)], [...invented.map(why), why(real)]));
   const { items } = await getNews("coca-cola", deps(client));
   assert.deepEqual(items.map((item) => item.url), [real]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 1 of 5 reported items"]]);
 });
 
 test("getNews caches per brand for 6 hours", async (t) => {
@@ -172,7 +176,8 @@ test("getNews rejects an id that is not in the RWA list with NOT_FOUND and never
   assert.equal(calls.length, 0);
 });
 
-test("getNews drops a url that is not https", async () => {
+test("getNews drops a url that is not https", async (t) => {
+  t.mock.method(console, "error", () => {});
   const urls = ["http://www.reuters.com/a", "ftp://reuters.com/b", "javascript:alert(1)", "not a url", "https://apnews.com/c"];
   const { client } = fakeClient(answer(urls.map((url) => result(url)), urls.map(why)));
   const { items } = await getNews("coca-cola", deps(client));
@@ -197,7 +202,8 @@ test("getNews takes title, publishedAt and source from the search result, not fr
   );
 });
 
-test("getNews drops a duplicate url and an item with no reason, removes invisible characters and cuts text to 200", async () => {
+test("getNews drops a duplicate url and an item with no reason, removes invisible characters and cuts text to 200", async (t) => {
+  t.mock.method(console, "error", () => {});
   const urls = ["https://apnews.com/a", "https://apnews.com/b", "https://apnews.com/c"];
   const long = "x".repeat(300);
   const { client } = fakeClient(
@@ -216,7 +222,8 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
   );
 });
 
-test("getNews drops a url over 2048 characters and a search result without a string title", async () => {
+test("getNews drops a url over 2048 characters and a search result without a string title", async (t) => {
+  t.mock.method(console, "error", () => {});
   const base = "https://apnews.com/";
   const tooLong = `${base}${"a".repeat(2049 - base.length)}`;
   const longest = `${base}${"b".repeat(2048 - base.length)}`;
@@ -254,7 +261,8 @@ test("getNews cuts text by code points, so an emoji at the cut stays whole", asy
   }
 });
 
-test("getNews ignores a report that is not a list of url and reason pairs, another tool, and a failed search", async () => {
+test("getNews ignores a report that is not a list of url and reason pairs, another tool, and a failed search", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const inputs = [{}, { items: "none" }, { items: [null, 5, "x", { url: 5, whyItMatters: "y" }, { url: URLS[0], whyItMatters: 5 }] }];
   for (const input of inputs) {
     clearCache();
@@ -267,9 +275,26 @@ test("getNews ignores a report that is not a list of url and reason pairs, anoth
   const failed = fakeClient(message("tool_use", [{ type: "web_search_tool_result", tool_use_id: "s", content: { type: "web_search_tool_result_error", error_code: "unavailable" } }, report([why(URLS[0])])]));
   clearCache();
   assert.deepEqual(await getNews("coca-cola", deps(failed.client)), { items: [] });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), [
+    "news: kept 0 of 0 reported items",
+    "news: kept 0 of 0 reported items",
+    "news: kept 0 of 5 reported items",
+    "news: kept 0 of 0 reported items",
+    "news: kept 0 of 1 reported items",
+  ]);
 });
 
-test("getNews continues a pause_turn once, unchanged, and keeps results from both responses", async () => {
+test("getNews logs nothing when it keeps every reported item or the report is empty", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const reply of [answer([result(URLS[0]), result(URLS[1])], [why(URLS[1]), why(URLS[0])]), answer([result(URLS[0])], [])]) {
+    clearCache();
+    await getNews("coca-cola", deps(fakeClient(reply).client));
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("getNews continues a pause_turn once, unchanged, and keeps results from both responses", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   process.env.NEWS_DAILY_CAP = "2";
   const paused = message("pause_turn", searched("srvtoolu_1", [result(URLS[0])]), { id: "container_1" });
   const done = message("tool_use", [...searched("srvtoolu_2", [result(URLS[1])]), report([why(URLS[1]), why(URLS[0]), why(URLS[2])])]);
@@ -283,6 +308,7 @@ test("getNews continues a pause_turn once, unchanged, and keeps results from bot
   assert.deepEqual(calls[1].messages, [calls[0].messages[0], { role: "assistant", content: paused.content }]);
   assert.deepEqual({ ...calls[1], messages: [], container: null }, { ...calls[0], messages: [], container: null });
   await assert.rejects(getNews("starbucks", deps(fakeClient(done).client)), { code: "BUSY" });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 3 reported items"]]);
 });
 
 test("getNews gives no items after a second pause_turn", async (t) => {
