@@ -1,9 +1,9 @@
-import { pickBest } from "@/lib/best.ts";
-import { getBrand } from "@/lib/brand.ts";
-import { json, toResponse } from "@/lib/http.ts";
-import { quote } from "@/lib/jupiter.ts";
-import { enforceRateLimit } from "@/lib/rate-limit.ts";
-import { getMintInfo } from "@/lib/solana.ts";
+import { pickBest } from "../../../../lib/best.ts";
+import { getBrand } from "../../../../lib/brand.ts";
+import { json, toResponse } from "../../../../lib/http.ts";
+import { quote } from "../../../../lib/jupiter.ts";
+import { enforceRateLimit } from "../../../../lib/rate-limit.ts";
+import { getMintInfo } from "../../../../lib/solana.ts";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
