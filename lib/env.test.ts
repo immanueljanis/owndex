@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { AppError } from "./http.ts";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 
@@ -50,4 +53,26 @@ test("optionalEnv returns undefined when unset or empty", (t) => {
   assert.equal(optionalEnv("OWNDEX_TEST_VAR"), undefined);
   process.env.OWNDEX_TEST_VAR = "value";
   assert.equal(optionalEnv("OWNDEX_TEST_VAR"), "value");
+});
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const ENV_FILE = join(ROOT, "lib", "env.ts");
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
+    .map((name) => join(dir, name));
+}
+
+test("no file in lib/ or app/ except lib/env.ts reads process.env", () => {
+  const readsEnv = /\bprocess\s*\.\s*env\b|\bprocess\s*\[\s*["'`]env["'`]\s*\]/;
+  const offenders = [join(ROOT, "lib"), join(ROOT, "app")]
+    .flatMap(sourceFiles)
+    .filter((file) => file !== ENV_FILE && readsEnv.test(readFileSync(file, "utf8")))
+    .map((file) => relative(ROOT, file));
+  assert.deepEqual(offenders, []);
+});
+
+test("lib/env.ts imports server-only", () => {
+  assert.match(readFileSync(ENV_FILE, "utf8"), /^import "server-only";$/m);
 });

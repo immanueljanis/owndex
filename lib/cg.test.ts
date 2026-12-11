@@ -151,3 +151,30 @@ test("cgGet allows 400 upstream calls a minute by default", async (t) => {
   await assert.rejects(cgGet("/a", { n: 400 }, { fetch: impl }), isAppError("BUSY", /busy/i));
   assert.equal(calls.length, 400);
 });
+
+test("concurrent callers that share one cgGet load spend the budget once", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  const opts = { fetch: impl, ttlMs: 60000 };
+  const results = await Promise.all(Array.from({ length: 5 }, () => cgGet("/a", { n: 1 }, opts)));
+  assert.deepEqual(results, Array(5).fill({ ok: true }));
+  assert.equal(calls.length, 1);
+  await cgGet("/a", { n: 2 }, opts);
+  assert.equal(calls.length, 2);
+  await assert.rejects(cgGet("/a", { n: 3 }, opts), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 2);
+});
+
+test("a BUSY rejection is not cached, so the same call works in the next window", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "1";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  await cgGet("/a", { n: 1 }, opts);
+  await assert.rejects(cgGet("/a", { n: 2 }, opts), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 1);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 60000);
+  assert.deepEqual(await cgGet("/a", { n: 2 }, opts), { ok: true });
+  assert.equal(calls.length, 2);
+});
