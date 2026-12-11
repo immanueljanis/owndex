@@ -1,7 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
-import { DAY_MS, SLUG_ID, isSolanaAddress } from "./parse.ts";
+import { DAY_MS, SLUG_ID, isSolanaAddress, mapLimited } from "./parse.ts";
 import { loadRwaList, matchBrand, type RwaEntry } from "./rwa.ts";
 
 export type MintInfo = {
@@ -42,19 +42,6 @@ function toIssuers(body: unknown): Issuer[] {
     }
   }
   return issuers;
-}
-
-async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 
 function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaList: RwaEntry[]): void {
