@@ -404,14 +404,18 @@ function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps)
   return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
 }
 
+/**
+ * The error of an execute whose swap may have landed or can still land. The client must call execute again with the
+ * same requestId and never order again, because a second order could buy twice.
+ */
 function outcomeUnknown(): AppError {
-  return new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+  return new AppError("OUTCOME_UNKNOWN", "Swap outcome is not known yet. Call execute again with the same requestId.");
 }
 
 /**
  * The result a settle pass stored for an order while a run of it waited, or undefined when the order has none. During
  * a run, only a settle pass can end the order with a kept count, and it stores only a landing read from the chain.
- * Thus that result wins over the run's own answer. A kept order whose result is already gone throws UPSTREAM_ERROR.
+ * Thus that result wins over the run's own answer. A kept order whose result is already gone throws OUTCOME_UNKNOWN.
  */
 function settledMeanwhile(requestId: string, order: Pending): SwapResult | undefined {
   if (order.counts !== "kept") return undefined;
@@ -423,24 +427,24 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
 /**
  * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed,
  * not found (null) and failed (`undefined`).
- * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
+ * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws OUTCOME_UNKNOWN
  * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
  * call could answer a definite failure for a swap that then lands.
  * Past `lastValidBlockHeight` (read at finalized commitment), not found next needs `blockhashExpired`: 90 s or more
  * since the signature, and the RPC says at finalized commitment that the message's blockhash is not valid. A younger
- * order, a valid blockhash or a failed check throws UPSTREAM_ERROR and keeps the order, with no Jupiter call, because
+ * order, a valid blockhash or a failed check throws OUTCOME_UNKNOWN and keeps the order, with no Jupiter call, because
  * Jupiter's `lastValidBlockHeight` is not trusted alone. Then the signature is looked up once more,
  * because the swap can land before the blockhash expires, and from then on no block can take it. Not found again ends
  * the order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives
  * its result. A landed result that a settle pass stored during the run wins over the expired marker and is returned.
- * A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
+ * A failed or processed lookup, before or after the height read, throws OUTCOME_UNKNOWN and keeps the order.
  * With a valid block height, not found goes on to Jupiter, which is safe because the chain lands one signature at most
  * once. A failed lookup goes on to Jupiter only before the first send: after a send, Jupiter could answer a definite
- * failure for a swap that the first send landed, so it throws UPSTREAM_ERROR and keeps the order. `sent` is set right
+ * failure for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and keeps the order. `sent` is set right
  * before the Jupiter call. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's answer,
  * also over a definite failure.
  */
-async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
+async function attempt(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const status = await lookup(order, deps);
   if (status?.landed) return landed(requestId, order, status.err, deps);
   if (status?.landed === false || (status === undefined && order.sent)) throw outcomeUnknown();
@@ -463,6 +467,17 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
   if (settled) return settled;
   if (result.status === "Failed" && !FINAL_FAILURE_CODES.has(result.code)) throw outcomeUnknown();
   return finish(requestId, order, result.status, result.signature ?? order.payerSignature, result.code, deps);
+}
+
+/**
+ * Runs `attempt` for one order. Once the order was sent to Jupiter, every error but ORDER_EXPIRED becomes
+ * OUTCOME_UNKNOWN, also a Jupiter call that throws and a failed block height read, because the sent transaction can
+ * still land. Before the first send, a plain RPC failure keeps its UPSTREAM_ERROR.
+ */
+function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
+  return attempt(requestId, signedTransaction, order, deps).catch((err: unknown) => {
+    throw order.sent && !(err instanceof AppError && err.code === "ORDER_EXPIRED") ? outcomeUnknown() : err;
+  });
 }
 
 /**
@@ -498,15 +513,15 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's
  * wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result (code 0, or -1 when it landed with an error) without Jupiter. A
- * processed one throws UPSTREAM_ERROR and keeps the order, also without Jupiter. So does a failed lookup after the
+ * processed one throws OUTCOME_UNKNOWN and keeps the order, also without Jupiter. So does a failed lookup after the
  * order was sent to Jupiter once. Else a block height past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order
  * and gives its cap counts back once when, 90 s or more after the signature, the blockhash reads as not valid at
- * finalized commitment and the signature is then not found. It throws UPSTREAM_ERROR, with no Jupiter call, when the
+ * finalized commitment and the signature is then not found. It throws OUTCOME_UNKNOWN, with no Jupiter call, when the
  * outcome is unknown, also for a `false` blockhash check before 90 s. Jupiter receives the checked bytes, encoded
  * again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
  * for a code in `FINAL_FAILURE_CODES`. Any other Failed answer, and a Jupiter call that throws, leave the outcome
- * unknown: the order stays, no result is stored and UPSTREAM_ERROR is thrown, so the next call goes through the
+ * unknown: the order stays, no result is stored and OUTCOME_UNKNOWN is thrown, so the next call goes through the
  * signature lookup.
  * The result signature is Jupiter's, or the fee payer signature when Jupiter gives none.
  */

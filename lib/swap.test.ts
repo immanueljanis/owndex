@@ -19,6 +19,7 @@ const feePayer = Keypair.generate();
 const user = Keypair.generate();
 const wallet = user.publicKey.toBase58();
 const GUARD_MESSAGE = "Swap transaction failed the fee payer check";
+const UNKNOWN = { code: "OUTCOME_UNKNOWN", message: "Swap outcome is not known yet. Call execute again with the same requestId." };
 const log = mock.method(console, "error", () => {});
 
 type OrderParams = Parameters<SwapDeps["getOrder"]>[0];
@@ -273,7 +274,7 @@ test("createOrder keeps the caps spent after the fee payer signs, even when the 
   });
   const other = Keypair.generate();
   const b = await ordered(second.deps, other);
-  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, second.deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, second.deps), UNKNOWN);
   await assert.rejects(createOrder(buy("5", other.publicKey.toBase58()), second.deps), { code: "SPONSOR_LIMIT" });
   await assert.rejects(createOrder(buy("5", newWallet()), second.deps), { code: "SPONSOR_LIMIT" });
 });
@@ -432,7 +433,7 @@ test("executeOrder keeps an expired order when the lookup after the height read 
     });
     const { requestId, signed } = await ordered(deps);
     now += 90000;
-    await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
+    await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), UNKNOWN);
     assert.equal(lookups, 2);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   }
@@ -452,10 +453,10 @@ test("executeOrder keeps an expired order whose outcome is unknown and reports i
   const { deps, calls } = fake({ getSignatureStatus: (signature) => lookup(signature), getBlockHeight: async () => LAST_VALID + 1 });
   const { requestId, signed, signature } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
-  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   lookup = async () => ({ landed: false, err: null });
-  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   lookup = async () => ({ landed: true, err: null });
   assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
@@ -495,10 +496,36 @@ test("executeOrder lets a retry through when Jupiter gives no result", async () 
     },
   });
   const { requestId, signed } = await ordered(deps);
-  await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), UNKNOWN);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
   assert.equal(runs, 2);
+});
+
+test("a failed block height read answers UPSTREAM_ERROR before the first send and OUTCOME_UNKNOWN after it", async () => {
+  let heightDown = true;
+  let sent = 0;
+  const { deps } = fake({
+    getBlockHeight: async () => {
+      if (heightDown) throw new AppError("UPSTREAM_ERROR", "rpc down");
+      return LAST_VALID - 10;
+    },
+    execute: async () => {
+      sent += 1;
+      throw new AppError("UPSTREAM_ERROR", "timeout");
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR", message: "rpc down" });
+  assert.equal(sent, 0);
+  heightDown = false;
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
+  assert.equal(sent, 1);
+  heightDown = true;
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
+  assert.equal(sent, 1);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
 });
 
 test("swap state drops old cap days, orders after 2 minutes and results after 10 minutes", async () => {
@@ -601,7 +628,7 @@ test("executeOrder keeps a processed order without a Jupiter call while its bloc
   const { deps, calls } = fake({ getSignatureStatus: async () => status });
   const { requestId, signed, signature } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
-  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.equal(calls.execute.length, 0);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   status = { landed: true, err: null };
@@ -623,7 +650,7 @@ test("executeOrder keeps the order when a Jupiter failure leaves the outcome unk
     });
     const { requestId, signed, signature } = await ordered(deps);
     const input = { requestId, signedTransaction: signed };
-    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" }, String(code));
+    await assert.rejects(executeOrder(input, deps), UNKNOWN, String(code));
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
     landed = true;
     assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
@@ -1092,7 +1119,7 @@ test("executeOrder runs an order from the settle list through the same status pa
   const cases: [Status | undefined, string, number, number][] = [
     [{ landed: true, err: null }, "Success", 2, 0],
     [null, "ORDER_EXPIRED", 0, 0],
-    [undefined, "UPSTREAM_ERROR", 2, 1],
+    [undefined, "OUTCOME_UNKNOWN", 2, 1],
   ];
   for (const [status, expected, caps, settling] of cases) {
     resetSwapState();
@@ -1269,7 +1296,7 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
   });
   const { requestId, signed } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
-  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.equal(sent, 1);
   const unknown: SwapDeps["getSignatureStatus"][] = [
     async () => {
@@ -1279,7 +1306,7 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
   ];
   for (const next of unknown) {
     lookup = next;
-    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+    await assert.rejects(executeOrder(input, deps), UNKNOWN);
   }
   assert.equal(sent, 1);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
@@ -1324,7 +1351,7 @@ test("executeOrder calls an order dead only when its blockhash expired too, and 
   ];
   for (const next of unknown) {
     check = next;
-    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+    await assert.rejects(executeOrder(input, deps), UNKNOWN);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   }
   await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
@@ -1381,7 +1408,7 @@ test("executeOrder counts a false blockhash check as unknown until 90 seconds af
   const input = { requestId, signedTransaction: signed };
   for (const age of [0, 89999]) {
     now = NOW + age;
-    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" }, `age ${age}`);
+    await assert.rejects(executeOrder(input, deps), UNKNOWN, `age ${age}`);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
     await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   }
