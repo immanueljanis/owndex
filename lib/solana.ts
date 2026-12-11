@@ -113,8 +113,8 @@ function badStatus(): AppError {
 }
 
 /**
- * Reads the status of one transaction signature (base58) with `getSignatureStatuses`, from the recent status cache only
- * (`searchTransactionHistory: false`). Returns null when the RPC does not know the signature.
+ * Reads the status of one transaction signature (base58) with `getSignatureStatuses` and `searchTransactionHistory: true`,
+ * so an older landed signature is still found. Returns null when the RPC does not know the signature.
  * `landed` is true at `confirmed` or `finalized` and false at `processed`. `err` is the transaction error, null on success.
  * A result that is not exactly one status, or a status without an `err` field, throws UPSTREAM_ERROR.
  * Callers pass a signature the server made, and it travels in the request body, never in the URL.
@@ -123,7 +123,7 @@ export async function getSignatureStatus(
   signature: string,
   deps: { fetch?: Fetch } = {},
 ): Promise<{ landed: boolean; err: unknown } | null> {
-  const result = await rpc<unknown>("getSignatureStatuses", [[signature], { searchTransactionHistory: false }], deps);
+  const result = await rpc<unknown>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], deps);
   const values = isRecord(result) && Array.isArray(result.value) ? result.value : [];
   if (values.length !== 1) throw badStatus();
   const status: unknown = values[0];

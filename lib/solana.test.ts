@@ -297,7 +297,7 @@ test("simulateAccounts maps a malformed result to UPSTREAM_ERROR", async () => {
 
 const SIGNATURE = bs58.encode(new Uint8Array(64).fill(9));
 
-test("getSignatureStatus reads the recent status cache and counts confirmed and finalized as landed", async () => {
+test("getSignatureStatus searches the full history and counts confirmed and finalized as landed", async () => {
   const failure = { InstructionError: [3, { Custom: 6001 }] };
   const cases: [unknown, { landed: boolean; err: unknown } | null][] = [
     [null, null],
@@ -309,7 +309,7 @@ test("getSignatureStatus reads the recent status cache and counts confirmed and 
     const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: [status] }));
     assert.deepEqual(await getSignatureStatus(SIGNATURE, { fetch: impl }), expected);
     assert.equal(sentBody(calls).method, "getSignatureStatuses");
-    assert.deepEqual(sentBody(calls).params, [[SIGNATURE], { searchTransactionHistory: false }]);
+    assert.deepEqual(sentBody(calls).params, [[SIGNATURE], { searchTransactionHistory: true }]);
   }
 });
 
