@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import bs58 from "bs58";
-import { DAY_MS, SLUG_ID, isRecord, isSolanaAddress, toNumber, toText } from "./parse.ts";
+import { DAY_MS, SLUG_ID, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
 
 test("isRecord accepts a plain object only", () => {
   assert.equal(isRecord({}), true);
@@ -41,4 +41,30 @@ test("isSolanaAddress needs base58 text that decodes to exactly 32 bytes", () =>
 
 test("DAY_MS is one day in milliseconds", () => {
   assert.equal(DAY_MS, 86_400_000);
+});
+
+test("mapLimited returns the results in the order of the items and runs at most limit calls at once", async () => {
+  let running = 0;
+  let peak = 0;
+  const results = await mapLimited([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4, async (n) => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 10 - n));
+    running--;
+    return n * 2;
+  });
+  assert.deepEqual(results, [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
+  assert.equal(peak, 4);
+});
+
+test("mapLimited handles an empty list, a limit above the item count and a rejection", async () => {
+  assert.deepEqual(await mapLimited([], 4, async (n: number) => n), []);
+  assert.deepEqual(await mapLimited([1, 2], 10, async (n) => n + 1), [2, 3]);
+  await assert.rejects(
+    mapLimited([1, 2, 3], 2, async (n) => {
+      if (n === 2) throw new Error("boom");
+      return n;
+    }),
+    /boom/,
+  );
 });
