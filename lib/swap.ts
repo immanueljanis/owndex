@@ -295,7 +295,15 @@ function matchesOrder(bytes: Buffer, order: Pending): boolean {
 }
 
 /**
- * Stores the final result for 10 minutes and ends the pending order. The order keeps its cap counts, and a refunded
+ * Ends an order: it leaves `pending` or the settle list.
+ */
+function end(requestId: string): void {
+  pending.delete(requestId);
+  settling.delete(requestId);
+}
+
+/**
+ * Stores the final result for 10 minutes and ends the order. The order keeps its cap counts, and a refunded
  * order takes them again. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
  */
 function finish(
@@ -310,7 +318,7 @@ function finish(
   order.counts = "kept";
   const value = { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
-  pending.delete(requestId);
+  end(requestId);
   return value;
 }
 
@@ -360,7 +368,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     if (again?.landed) return landed(requestId, order, again.err, deps);
     if (again !== null) throw outcomeUnknown();
     refundOnce(order);
-    pending.delete(requestId);
+    end(requestId);
     throw new AppError("ORDER_EXPIRED", "Order has expired");
   }
   const result = await deps.execute({ signedTransaction, requestId });
@@ -372,7 +380,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
 }
 
 /**
- * Checks one execute call and joins or starts the run of its order.
+ * Checks one execute call and joins or starts the run of its order, pending or in the settle list.
  */
 async function submitOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   const { requestId, signedTransaction } = input;
@@ -385,7 +393,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (done) return done.value;
   const running = inFlight.get(requestId);
   if (running) return running;
-  const order = pending.get(requestId);
+  const order = pending.get(requestId) ?? settling.get(requestId)?.order;
   if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
   if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
@@ -397,7 +405,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
  * with no Jupiter call, for 10 minutes. A call for an order already in flight joins that run, even after the
- * order's 2 minutes passed, like a stored result. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
+ * order's 2 minutes passed, like a stored result. An order in the settle list, past its 2 minutes, takes the same checks
+ * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
  * (code 0, or -1 when it landed with an error) without Jupiter. A processed one throws UPSTREAM_ERROR and keeps the

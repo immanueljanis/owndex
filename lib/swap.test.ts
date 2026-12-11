@@ -489,7 +489,7 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "ORDER_NOT_FOUND" });
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
   now += 1;
-  await assert.rejects(executeOrder({ requestId: open.requestId, signedTransaction: open.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "ORDER_NOT_FOUND" });
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 1 });
   now = NOW + 600000;
   await assert.rejects(executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps), { code: "ORDER_NOT_FOUND" });
@@ -1021,4 +1021,39 @@ test("a settle pass that finds a landed swap after execute gave its caps back ta
   assert.equal(swapStateSize().caps, 2);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   assert.equal((await executeOrder(input, deps)).status, "Success");
+});
+
+test("executeOrder runs an order from the settle list through the same status path", async () => {
+  const cases: [Status | undefined, string, number, number][] = [
+    [{ landed: true, err: null }, "Success", 2, 0],
+    [null, "ORDER_EXPIRED", 0, 0],
+    [undefined, "UPSTREAM_ERROR", 2, 1],
+  ];
+  for (const [status, expected, caps, settling] of cases) {
+    resetSwapState();
+    let now = NOW;
+    const { deps, calls } = fake({
+      now: () => now,
+      dailyCap: 1,
+      getBlockHeight: async () => LAST_VALID + 1,
+      getSignatureStatus: async () => {
+        if (status === undefined) throw new AppError("UPSTREAM_ERROR", "rpc down");
+        return status;
+      },
+    });
+    const a = await ordered(deps);
+    now += 120000;
+    const outcome = await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps).then(
+      (result) => result.status,
+      (err: AppError) => err.code,
+    );
+    assert.equal(outcome, expected);
+    assert.equal(calls.execute.length, 0);
+    assert.deepEqual([swapStateSize().caps, swapStateSize().settling], [caps, settling], expected);
+  }
+  resetSwapState();
+  const { deps } = fake({ now: () => NOW + 120000 });
+  const b = await createOrder(buy(), fake().deps);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.transaction }, deps), { code: "TX_MISMATCH" });
+  assert.equal(swapStateSize().settling, 1);
 });
