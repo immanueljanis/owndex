@@ -22,7 +22,6 @@ To test a running server by hand:
 2. In a second terminal, run `node scripts/smoke.ts`. Set `BASE_URL` when the server does not use `http://localhost:3000`.
 3. The script calls the search, brand, best and wallet routes. It checks the status, the `Cache-Control: no-store` header, the CoinGecko attribution and one expected value per route. It exits with code 1 when a check fails. It sends no swap request.
 4. The Coca-Cola check needs a live Jupiter quote. Set `JUPITER_API_KEY` in the `.env` of the server for shared runs, because Jupiter without a key allows 0.5 requests per second.
-5. On a Node older than 24.2 the script prints a fixed message and exits with code 1.
 
 ## Environment
 
@@ -154,7 +153,7 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - One wallet may order 10 sponsored swaps per UTC day.
 - All wallets together may order `SPONSOR_GLOBAL_DAILY_CAP` swaps per UTC day (default 200).
 - A signed order keeps its slots until it settles. A swap that lands keeps them.
-- An order that never lands gives its slots back. The server calls an order dead only when all four rules hold.
+- An order that never lands gives its slots back when the server calls it dead. The server calls an order dead only when all four rules hold.
   1. At least 90 seconds passed since the fee wallet signed it.
   2. The finalized block height passed the last valid block height of the order.
   3. The RPC says at finalized commitment that the blockhash is not valid.
@@ -178,13 +177,14 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 **Known limits.**
 
 - Caps, pending orders and caches live in process memory. A restart resets them. Run one server process.
-- A lagging RPC node can answer "not found" for a landed signature. The order then looks dead for a moment. Production uses one provider node in `SOLANA_RPC_URL` for this reason.
+- A lagging RPC node can answer "not found" for a landed signature. The server then calls the order dead, gives its slots back and answers `ORDER_EXPIRED` for 10 minutes, although the swap landed. Production uses one provider node in `SOLANA_RPC_URL` for this reason.
+- Three cases keep the slots although the swap never landed. The first is a definite Jupiter failure. The second is an outcome that is still unknown 10 minutes after the order entered the settle list. The third is the oldest order, which the server drops when the settle list holds 1000 orders.
 - A user can close the token account that the fee wallet funded and keep its rent. The global daily cap bounds this loss.
 
 ## Security
 
 - Keys stay on the server. Every read of an environment variable in the server code goes through `lib/env.ts`. That file imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
-- `npm run check` reads every `.env` value of 8 or more characters, except the `NEXT_PUBLIC_*` keys and a short list of public keys. It searches the files that git tracks or would add, `.next/static` and `.next/server/app` for them. It fails when it finds one, and it prints file paths only.
+- `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys and a short list of public keys. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every route has a per-IP limit. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
 - A request that a browser sends from another site gets 403 `FORBIDDEN`. When `APP_ORIGIN` is set, a request with another `Origin` header also gets 403.
 - CoinGecko and Claude calls have a budget for the whole server. Sponsored swaps have a daily cap. RPC and Jupiter calls have only the per-IP limits.
