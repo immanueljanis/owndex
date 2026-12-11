@@ -189,6 +189,16 @@ test("checkStructure rejects Associated Token RecoverNested and unknown instruct
   }
 });
 
+test("checkStructure rejects a second instruction funded by the fee payer", () => {
+  const tx = build([budget, ataCreate(feePayer, taker), ataCreate(feePayer, stranger), swap()]);
+  assertRejected(checkStructure(tx, parties), /more than one instruction lists the fee payer/);
+});
+
+test("checkStructure rejects a durable nonce advance", () => {
+  const nonce = SystemProgram.nonceAdvance({ noncePubkey: stranger, authorizedPubkey: taker });
+  assertRejected(checkStructure(build([nonce, budget, swap()]), parties), /durable nonce/);
+});
+
 test("checkStructure reads an account index past the static keys as not the fee payer", () => {
   const tx = build([budget, ataCreate(feePayer, taker), swap()]);
   tx.message.compiledInstructions[1].accountKeyIndexes[3] = tx.message.staticAccountKeys.length + 7;
