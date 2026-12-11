@@ -17,7 +17,7 @@ const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
  * The one home of the buy limits: under 1 USD throws AMOUNT_TOO_SMALL; over 10000 USD or not a finite number throws
  * INVALID_INPUT.
  */
-export function toRawUsdc(usd: number): bigint {
+function toRawUsdc(usd: number): bigint {
   if (!Number.isFinite(usd)) throw new AppError("INVALID_INPUT", "usd must be a number");
   if (usd < MIN_USD) throw new AppError("AMOUNT_TOO_SMALL", `usd must be at least ${MIN_USD}`);
   if (usd > MAX_USD) throw new AppError("INVALID_INPUT", `usd must be at most ${MAX_USD}`);
