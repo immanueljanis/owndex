@@ -14,7 +14,7 @@ const MEMO = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const DAY_MS = 86400000;
 const NOW = Date.UTC(2026, 11, 11, 12);
 const LAST_VALID = 1000;
-const SUCCESS: ExecuteResult = { status: "Success", signature: "5ig", code: 0, error: null };
+const SUCCESS: ExecuteResult = { status: "Success", signature: null, code: 0, error: null };
 const feePayer = Keypair.generate();
 const user = Keypair.generate();
 const wallet = user.publicKey.toBase58();
@@ -36,6 +36,14 @@ function unsignedTx(taker: string, programId = JUPITER): string {
   });
   const message = new TransactionMessage({ payerKey: feePayer.publicKey, recentBlockhash: PublicKey.default.toBase58(), instructions: [ix] });
   return b64(new VersionedTransaction(message.compileToV0Message()).serialize());
+}
+
+function payerSignatureOf(transaction: string): string {
+  return bs58.encode(VersionedTransaction.deserialize(Buffer.from(transaction, "base64")).signatures[0]);
+}
+
+function success(requestId: string, signature: string) {
+  return { status: "Success", signature, code: 0, error: null, requestId };
 }
 
 function orderFor(p: OrderParams, programId = JUPITER): Order {
@@ -61,7 +69,7 @@ function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
     },
     execute: async (p) => {
       calls.execute.push(p);
-      return SUCCESS;
+      return { ...SUCCESS, signature: payerSignatureOf(p.signedTransaction) };
     },
     feePayer,
     checkStructure,
@@ -450,8 +458,8 @@ test("executeOrder keeps an expired order when the lookup after the height read 
 
 test("executeOrder still sends an order at its last valid block height", async () => {
   const { deps, calls } = fake({ getBlockHeight: async () => LAST_VALID });
-  const { requestId, signed } = await ordered(deps);
-  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  const { requestId, signed, signature } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), success(requestId, signature));
   assert.equal(calls.execute.length, 1);
 });
 
@@ -474,10 +482,10 @@ test("executeOrder keeps an expired order whose outcome is unknown and reports i
 
 test("executeOrder calls Jupiter once for a repeated requestId", async () => {
   const { deps, calls } = fake();
-  const { requestId, signed } = await ordered(deps);
+  const { requestId, signed, signature } = await ordered(deps);
   const first = await executeOrder({ requestId, signedTransaction: signed }, deps);
   const second = await executeOrder({ requestId, signedTransaction: signed }, deps);
-  assert.deepEqual(first, { ...SUCCESS, requestId });
+  assert.deepEqual(first, success(requestId, signature));
   assert.deepEqual(second, first);
   assert.deepEqual(calls.execute, [{ signedTransaction: signed, requestId }]);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 0 });
@@ -485,12 +493,12 @@ test("executeOrder calls Jupiter once for a repeated requestId", async () => {
 
 test("executeOrder calls Jupiter once for parallel calls", async () => {
   const { deps, calls } = fake();
-  const { requestId, signed } = await ordered(deps);
+  const { requestId, signed, signature } = await ordered(deps);
   const [a, b] = await Promise.all([
     executeOrder({ requestId, signedTransaction: signed }, deps),
     executeOrder({ requestId, signedTransaction: signed }, deps),
   ]);
-  assert.deepEqual(a, { ...SUCCESS, requestId });
+  assert.deepEqual(a, success(requestId, signature));
   assert.deepEqual(b, a);
   assert.equal(calls.execute.length, 1);
 });
@@ -504,10 +512,10 @@ test("executeOrder lets a retry through when Jupiter gives no result", async () 
       return SUCCESS;
     },
   });
-  const { requestId, signed } = await ordered(deps);
+  const { requestId, signed, signature } = await ordered(deps);
   await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), UNKNOWN);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
-  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), success(requestId, signature));
   assert.equal(runs, 2);
 });
 
@@ -620,8 +628,8 @@ test("executeOrder looks up the payer signature and calls Jupiter when it is not
   for (const getSignatureStatus of lookups) {
     resetSwapState();
     const { deps, calls } = fake({ getSignatureStatus });
-    const { requestId, signed } = await ordered(deps);
-    assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+    const { requestId, signed, signature } = await ordered(deps);
+    assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), success(requestId, signature));
     assert.equal(calls.execute.length, 1);
   }
   const { deps, calls } = fake();
@@ -695,19 +703,25 @@ test("a Jupiter -1005 whose signature never lands ends by the dead rule with ORD
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
 
-test("executeOrder reports the payer signature when Jupiter gives none", async () => {
-  const answers: ExecuteResult[] = [{ status: "Success", signature: null, code: 0, error: null }];
-  for (const answer of answers) {
+test("executeOrder always answers the order's payer signature and logs a different one from Jupiter", async () => {
+  for (const jupiter of [null, "same", "5ig1111111111111111111111111111111111111111111111111111111111111111111"]) {
     resetSwapState();
-    const { deps } = fake({ execute: async () => answer });
+    log.mock.resetCalls();
+    const { deps } = fake({
+      execute: async (p) => ({ ...SUCCESS, signature: jupiter === "same" ? payerSignatureOf(p.signedTransaction) : jupiter }),
+    });
     const { requestId, signed, signature } = await ordered(deps);
-    assert.equal((await executeOrder({ requestId, signedTransaction: signed }, deps)).signature, signature);
+    const input = { requestId, signedTransaction: signed };
+    assert.deepEqual(await executeOrder(input, deps), success(requestId, signature), String(jupiter));
+    assert.deepEqual(await executeOrder(input, deps), success(requestId, signature), String(jupiter));
+    const expected = jupiter === null || jupiter === "same" ? [] : [`swap: order ${requestId} got another signature from Jupiter`];
+    assert.deepEqual(logged(), expected, String(jupiter));
   }
 });
 
 test("executeOrder rejects a user signature that does not verify, and accepts the real one later", async () => {
   const { deps, calls } = fake();
-  const { requestId, transaction, signed } = await ordered(deps);
+  const { requestId, transaction, signed, signature: payerSignature } = await ordered(deps);
   const forged = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
   for (const signature of [new Uint8Array(64).fill(5), forged.signatures[0]]) {
     forged.signatures[1] = signature;
@@ -715,7 +729,7 @@ test("executeOrder rejects a user signature that does not verify, and accepts th
   }
   assert.equal(calls.execute.length, 0);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
-  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), success(requestId, payerSignature));
   assert.equal(calls.execute.length, 1);
 });
 
@@ -732,7 +746,7 @@ test("executeOrder joins a running execute even after the order's 2 minutes pass
       });
     },
   });
-  const { requestId, signed } = await ordered(deps);
+  const { requestId, signed, signature } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
   const first = executeOrder(input, deps);
   await new Promise((resolve) => setImmediate(resolve));
@@ -740,8 +754,8 @@ test("executeOrder joins a running execute even after the order's 2 minutes pass
   now += 120000;
   const second = executeOrder(input, deps);
   release(SUCCESS);
-  assert.deepEqual(await second, { ...SUCCESS, requestId });
-  assert.deepEqual(await first, { ...SUCCESS, requestId });
+  assert.deepEqual(await second, success(requestId, signature));
+  assert.deepEqual(await first, success(requestId, signature));
   assert.equal(sent, 1);
 });
 
@@ -940,7 +954,7 @@ test("a settle pass never refunds an order whose execute has a final result", as
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(lookups, 2);
   releaseExecute(SUCCESS);
-  assert.deepEqual(await running, { ...SUCCESS, requestId: a.requestId });
+  assert.deepEqual(await running, success(a.requestId, a.signature));
   releaseLookup(null);
   await pass;
   assert.equal(swapStateSize().caps, 2);
@@ -1093,8 +1107,8 @@ test("a swap that lands after a settle pass gave its caps back takes them again"
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
   const joined = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
   releaseExecute(SUCCESS);
-  assert.deepEqual(await running, { ...SUCCESS, requestId: a.requestId });
-  assert.deepEqual(await joined, { ...SUCCESS, requestId: a.requestId });
+  assert.deepEqual(await running, success(a.requestId, a.signature));
+  assert.deepEqual(await joined, success(a.requestId, a.signature));
   assert.equal(swapStateSize().caps, 2);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
@@ -1309,7 +1323,7 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
       return SUCCESS;
     },
   });
-  const { requestId, signed } = await ordered(deps);
+  const { requestId, signed, signature } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
   await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.equal(sent, 1);
@@ -1326,7 +1340,7 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
   assert.equal(sent, 1);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
   lookup = async () => null;
-  assert.deepEqual(await executeOrder(input, deps), { ...SUCCESS, requestId });
+  assert.deepEqual(await executeOrder(input, deps), success(requestId, signature));
   assert.equal(sent, 2);
 });
 

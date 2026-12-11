@@ -30,7 +30,10 @@ export type SwapDeps = {
   globalDailyCap: number;
 };
 
-type SwapResult = ExecuteResult & { requestId: string };
+/**
+ * `signature` is always the fee payer signature of the order, which is also the transaction id.
+ */
+type SwapResult = { status: ExecuteResult["status"]; signature: string; code: number; error: string | null; requestId: string };
 
 /**
  * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `signedAt` is the `now()` time
@@ -345,19 +348,19 @@ function expire(requestId: string, order: Pending, deps: SwapDeps): void {
 /**
  * Stores the final result of a landed swap (a landing read from the chain, or a Jupiter Success) for 10 minutes and
  * ends the order. The order keeps its cap counts, and a refunded order takes them again, because its slots are spent.
- * `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
+ * The signature is the order's fee payer signature. `error` is a fixed server text for a failed swap and null for a
+ * success, never an upstream string.
  */
 function finish(
   requestId: string,
   order: Pending,
   status: ExecuteResult["status"],
-  signature: string | null,
   code: number,
   deps: SwapDeps,
 ): SwapResult {
   if (order.counts === "refunded") retake(order.capKeys);
   order.counts = "kept";
-  const value = { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
+  const value = { status, signature: order.payerSignature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
   end(requestId);
   return value;
@@ -391,7 +394,7 @@ function blockhashExpired(order: Pending, deps: SwapDeps): Promise<boolean> {
 function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps): SwapResult {
   const ok = err === null;
   if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
-  return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
+  return finish(requestId, order, ok ? "Success" : "Failed", ok ? 0 : LANDED_FAILED_CODE, deps);
 }
 
 /**
@@ -454,11 +457,14 @@ async function attempt(requestId: string, signedTransaction: string, order: Pend
   }
   order.sent = true;
   const result = await deps.execute({ signedTransaction, requestId });
+  if (result.signature !== null && result.signature !== order.payerSignature) {
+    logSwap(`order ${requestId} got another signature from Jupiter`);
+  }
   if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
   const settled = settledMeanwhile(requestId, order);
   if (settled) return settled;
   if (result.status === "Failed") throw outcomeUnknown();
-  return finish(requestId, order, result.status, result.signature ?? order.payerSignature, result.code, deps);
+  return finish(requestId, order, result.status, result.code, deps);
 }
 
 /**
@@ -514,7 +520,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * Jupiter's error text goes to the server log only. Every Failed answer, and a Jupiter call that throws, leave the
  * outcome unknown: the order stays, no result is stored and OUTCOME_UNKNOWN is thrown, so the next call goes through
  * the signature lookup. Once the order was sent, every error but ORDER_EXPIRED is OUTCOME_UNKNOWN.
- * The result signature is Jupiter's, or the fee payer signature when Jupiter gives none.
+ * The result signature is always the order's fee payer signature. A different signature from Jupiter goes to the
+ * server log as one fixed line, and the order's value stays.
  */
 export function executeOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   return settleAfter(submitOrder(input, deps), deps);
