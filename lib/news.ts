@@ -184,9 +184,13 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined): Promise
  * Returns up to 3 recent news items about the company of an RWA list id, each with a link and one line on why it matters.
  * An id that is not in the cached RWA list throws NOT_FOUND before any Claude call, so cache keys come only from that list.
  * Cost model: a cache miss makes one Claude call with up to 3 paid web searches. A `pause_turn` adds at most one
- * continuation call, and `max_uses` counts per call, so the worst case is 2 calls and 6 searches. Each call spends one
- * `news` and one `ai` budget unit. The answer, an empty list included, is cached for 6 hours per brand; concurrent misses
- * for one brand share one call; a failure is not cached. A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls no Claude.
+ * continuation call, and `max_uses` counts per call, so without fallbacks the worst case is 2 calls and 6 searches.
+ * Each call spends one `news` and one `ai` budget unit. For an Opus model, a server-side fallback retries a declined call
+ * on another model inside the same call, and so inside the same budget unit, and that model can search again.
+ * When the continuation finds a budget used up, it throws BUSY and the paid first call is lost: nothing is cached, and
+ * the next miss starts again from the first call.
+ * The answer, an empty list included, is cached for 6 hours per brand; concurrent misses for one brand share one call;
+ * a failure is not cached. A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls no Claude.
  * Links come only from the web search results of the same turn, never from model text, so the model cannot invent a link.
  * Without `deps.client` the key comes from ANTHROPIC_API_KEY. The key is checked before any budget unit is spent, also with
  * a fake client, so a missing key throws CONFIG_MISSING and spends nothing.
