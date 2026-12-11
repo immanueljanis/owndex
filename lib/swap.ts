@@ -366,7 +366,7 @@ function outcomeUnknown(): AppError {
  * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
  * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
  * call could answer a definite failure for a swap that then lands.
- * Past `lastValidBlockHeight` (read at the RPC default commitment, finalized), not found is looked up once more, after
+ * Past `lastValidBlockHeight` (read at finalized commitment), not found is looked up once more, after
  * the height read, because the swap can land between the first lookup and the height read. Not found again ends the
  * order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives its
  * result. A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
@@ -507,7 +507,8 @@ export function settleOrders(deps: SwapDeps): Promise<void> {
 /**
  * Wires `SwapDeps` to the real modules, once per request, for both swap routes: the fee payer from
  * `FEE_PAYER_SECRET_KEY` (CONFIG_MISSING when absent), 10 orders per wallet per UTC day, `SPONSOR_GLOBAL_DAILY_CAP`
- * (default 200) for all wallets, and a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order.
+ * (default 200) for all wallets, a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order, and the
+ * block height at finalized commitment, the commitment the expiry rule needs.
  */
 export function realSwapDeps(): SwapDeps {
   const feePayer = loadFeePayer();
@@ -520,7 +521,7 @@ export function realSwapDeps(): SwapDeps {
     checkStructure,
     checkLoss: (tx) =>
       checkPayerLoss(tx, { feePayer: feePayer.publicKey, maxLossLamports }, { getBalance, simulate: simulateAccounts }),
-    getBlockHeight: () => rpc<number>("getBlockHeight", []),
+    getBlockHeight: () => rpc<number>("getBlockHeight", [{ commitment: "finalized" }]),
     getSignatureStatus,
     now: Date.now,
     dailyCap: 10,
