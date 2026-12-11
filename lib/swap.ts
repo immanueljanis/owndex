@@ -33,8 +33,10 @@ export type SwapDeps = {
 type SwapResult = ExecuteResult & { requestId: string };
 
 /**
- * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `sent` is true once a run
- * called Jupiter's execute for the order, so a later run never sends it again on a lookup that cannot rule out a landing.
+ * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `signedAt` is the `now()` time
+ * right after the fee payer signed: the order waits in `pending` until 2 minutes after it, and the dead order check
+ * trusts an expired blockhash only from `MIN_DEAD_AGE_MS` after it. `sent` is true once a run called Jupiter's execute
+ * for the order, so a later run never sends it again on a lookup that cannot rule out a landing.
  */
 type Pending = {
   wallet: string;
@@ -42,7 +44,7 @@ type Pending = {
   payerSignature: string;
   blockhash: string;
   lastValidBlockHeight: number;
-  expiresAt: number;
+  signedAt: number;
   capKeys: string[];
   counts: "held" | "kept" | "refunded";
   sent: boolean;
@@ -67,6 +69,17 @@ const SETTLE_GIVE_UP_MS = 600000;
 const SETTLE_INTERVAL_MS = 5000;
 
 /**
+ * The least time from the fee payer signature to a blockhash check whose `false` counts as expired. `isBlockhashValid`
+ * also answers `false` for a blockhash that the RPC node's finalized bank does not hold yet: a blockhash newer than
+ * that bank, or a node behind the node that gave Jupiter the blockhash. On the public mainnet RPC, a new blockhash read
+ * `false` at finalized commitment in 7 of 8 trials, for about 0.4 s, and then `true`. Jupiter reads the blockhash
+ * before the fee payer signs, so 90 s after the signature the blockhash is at least 90 s old, and a `false` means "too
+ * new" only on a node whose finalized bank is more than 90 s old. The wait costs little: a blockhash lives 150 blocks,
+ * at least about 60 s, and an order moves to the settle list 120 s after the signature.
+ */
+const MIN_DEAD_AGE_MS = 90000;
+
+/**
  * Jupiter execute codes that end an order for good, because Jupiter refused the transaction before it was sent or its
  * blockhash expired: -2 invalid signed transaction, -3 invalid message bytes, -1002 invalid transaction, -1003 transaction
  * not fully signed, -1005 transaction expired before it landed. Every other Failed code leaves the outcome unknown,
@@ -80,8 +93,8 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
- * pass that runs, or null, and `lastPassAt` is the time the last pass started.
+ * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running
+ * executes. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
@@ -106,7 +119,7 @@ function utcDay(now: number): string {
 function prune(now: number): void {
   const today = `:${utcDay(now)}`;
   for (const key of caps.keys()) if (!key.endsWith(today)) caps.delete(key);
-  for (const [id, entry] of pending) if (entry.expiresAt <= now) startSettling(id, entry, now);
+  for (const [id, entry] of pending) if (entry.signedAt + PENDING_TTL_MS <= now) startSettling(id, entry, now);
   for (const [id, entry] of results) if (entry.expiresAt <= now) results.delete(id);
 }
 
@@ -245,7 +258,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     payerSignature: signature,
     blockhash: tx.message.recentBlockhash,
     lastValidBlockHeight: order.lastValidBlockHeight,
-    expiresAt: deps.now() + PENDING_TTL_MS,
+    signedAt: deps.now(),
     capKeys: keys,
     counts: "held",
     sent: false,
@@ -264,16 +277,21 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * fee payer pays the network fee and the rent of a new token account.
  * Validation order: wallet and side (INVALID_INPUT), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount.
  * The caps count the order before the first await, and they are given back when the order fails before the fee payer signs.
- * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, the RPC
- * says at finalized commitment that the message's blockhash expired, and after that check the fee payer signature is
- * not found in the full history. Thus a wrong `lastValidBlockHeight` from Jupiter cannot cause a refund by itself.
+ * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
+ * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
+ * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history.
+ * Before 90 s, a `false` blockhash check is an unknown outcome, because it can also mean that the blockhash is newer
+ * than the node's finalized bank. Thus, while the RPC node's finalized bank is less than 90 s old, neither a wrong
+ * `lastValidBlockHeight` from Jupiter nor a too new blockhash makes an order that can still land count as dead.
  * A dead order gives both counts back once, through `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order,
  * a final result, an outcome still unknown 10 minutes after the order entered the settle list, or a full settle list
  * keep the counts. A failed blockhash check is an unknown outcome.
  * A refunded order whose swap lands after all takes its counts again, without the limit check.
- * Known limits: a lagging status node could still answer "not found" for a landed signature, and the order is then
- * called dead. A definite Jupiter failure keeps the counts, although the swap never landed; only the wallet owner can
- * reach that path, because execute needs the wallet's signature.
+ * Known limits: a lagging RPC node could still answer "not found" for a landed signature, or `false` 90 s after the
+ * signature for a blockhash that its finalized bank does not hold yet, and the order is then called dead. Production
+ * must set `SOLANA_RPC_URL` to one provider RPC node, not the public load-balanced endpoint, whose calls can reach
+ * different nodes. A definite Jupiter failure keeps the counts, although the swap never landed; only the wallet owner
+ * can reach that path, because execute needs the wallet's signature.
  * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
  * funded and keep its rent.
  * The signed order waits 2 minutes for `executeOrder` and then moves to the settle list. A guard rejection has a fixed
@@ -363,10 +381,13 @@ function lookup(order: Pending, deps: SwapDeps): Promise<{ landed: boolean; err:
 }
 
 /**
- * True only when the RPC says that the order's blockhash expired at finalized commitment, so the transaction can never
- * land in a later block. A valid blockhash and a check that fails both give false, never a throw.
+ * True only when the order was signed `MIN_DEAD_AGE_MS` (90 s) or more before `now()` and the RPC then says at
+ * finalized commitment that the order's blockhash is not valid, so the transaction can never land in a later block.
+ * A younger order gives false with no RPC call, because a `false` for a young blockhash can also mean "not known yet".
+ * A valid blockhash and a check that fails also give false, never a throw. Thus every caller treats false as unknown.
  */
 function blockhashExpired(order: Pending, deps: SwapDeps): Promise<boolean> {
+  if (deps.now() - order.signedAt < MIN_DEAD_AGE_MS) return Promise.resolve(false);
   return deps.isBlockhashValid(order.blockhash).then(
     (valid) => valid === false,
     () => false,
@@ -405,9 +426,10 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
  * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
  * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
  * call could answer a definite failure for a swap that then lands.
- * Past `lastValidBlockHeight` (read at finalized commitment), not found next needs the RPC to say that the message's
- * blockhash expired at finalized commitment; a valid blockhash or a failed check throws UPSTREAM_ERROR and keeps the
- * order, because Jupiter's `lastValidBlockHeight` is not trusted alone. Then the signature is looked up once more,
+ * Past `lastValidBlockHeight` (read at finalized commitment), not found next needs `blockhashExpired`: 90 s or more
+ * since the signature, and the RPC says at finalized commitment that the message's blockhash is not valid. A younger
+ * order, a valid blockhash or a failed check throws UPSTREAM_ERROR and keeps the order, with no Jupiter call, because
+ * Jupiter's `lastValidBlockHeight` is not trusted alone. Then the signature is looked up once more,
  * because the swap can land before the blockhash expires, and from then on no block can take it. Not found again ends
  * the order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives
  * its result. A landed result that a settle pass stored during the run wins over the expired marker and is returned.
@@ -471,17 +493,21 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
  * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
  * A call for an order already in flight joins that run, even after the order's 2 minutes passed or a settle pass
- * found it dead, because the run can still land. An order in the settle list, past its 2 minutes, takes the same checks
- * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
- * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
- * A landed fee payer signature returns its result
- * (code 0, or -1 when it landed with an error) without Jupiter. A processed one throws UPSTREAM_ERROR and keeps the
- * order, also without Jupiter. So does a failed lookup after the order was sent to Jupiter once. Else a block height
- * past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order and gives its cap counts back once when the blockhash
- * expired at finalized commitment and the signature is then not found, or UPSTREAM_ERROR when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
+ * found it dead, because the run can still land. An order in the settle list, past its 2 minutes, takes the same
+ * checks and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does
+ * not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's
+ * wallet throws TX_MISMATCH.
+ * A landed fee payer signature returns its result (code 0, or -1 when it landed with an error) without Jupiter. A
+ * processed one throws UPSTREAM_ERROR and keeps the order, also without Jupiter. So does a failed lookup after the
+ * order was sent to Jupiter once. Else a block height past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order
+ * and gives its cap counts back once when, 90 s or more after the signature, the blockhash reads as not valid at
+ * finalized commitment and the signature is then not found. It throws UPSTREAM_ERROR, with no Jupiter call, when the
+ * outcome is unknown, also for a `false` blockhash check before 90 s. Jupiter receives the checked bytes, encoded
+ * again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
- * for a code in `FINAL_FAILURE_CODES`. Any other Failed answer, and a Jupiter call that throws, leave the outcome unknown:
- * the order stays, no result is stored and UPSTREAM_ERROR is thrown, so the next call goes through the signature lookup.
+ * for a code in `FINAL_FAILURE_CODES`. Any other Failed answer, and a Jupiter call that throws, leave the outcome
+ * unknown: the order stays, no result is stored and UPSTREAM_ERROR is thrown, so the next call goes through the
+ * signature lookup.
  * The result signature is Jupiter's, or the fee payer signature when Jupiter gives none.
  */
 export function executeOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
@@ -501,13 +527,14 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
 
 /**
  * Settles one order of the settle list. While the block height is still valid, it waits without a lookup. Past it,
- * the blockhash check comes first, and only an expired blockhash leads to the lookup, so the lookup sees every block
- * that can hold the transaction. Landed stores its result and keeps the counts, also when execute ended the order
- * meanwhile (a refunded order takes its counts again, a kept one stays kept and its result follows the chain). Not
- * found gives the counts back once. An unknown outcome (a valid blockhash, a failed blockhash check, a failed lookup
- * or a processed status) waits for a later pass, and when it is still unknown
- * 10 minutes after the order entered the list, the order leaves with its counts kept. `now` is the time the pass
- * started. Apart from a landing, an order that left the list meanwhile (ended or dropped) stays as it is.
+ * the blockhash check (`blockhashExpired`) comes first, and only an expired blockhash leads to the lookup, so the
+ * lookup sees every block that can hold the transaction. Landed stores its result and keeps the counts, also when
+ * execute ended the order meanwhile (a refunded order takes its counts again, a kept one stays kept and its result
+ * follows the chain). Not found gives the counts back once. An unknown outcome (an order signed less than 90 s ago,
+ * which a pass sees only after the clock stepped back, a valid blockhash, a failed blockhash check, a failed lookup or
+ * a processed status) waits for a later pass, and when it is still unknown 10 minutes after the order entered the
+ * list, the order leaves with its counts kept. `now` is the time the pass started. Apart from a landing, an order that
+ * left the list meanwhile (ended or dropped) stays as it is.
  */
 async function settleOne(id: string, entry: Settling, height: number, now: number, deps: SwapDeps): Promise<void> {
   if (height <= entry.order.lastValidBlockHeight) return;

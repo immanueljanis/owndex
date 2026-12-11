@@ -372,9 +372,11 @@ test("executeOrder rejects a transaction the user did not sign", async () => {
 });
 
 test("executeOrder ends an expired order that never landed, then answers ORDER_EXPIRED with no RPC call", async () => {
+  let now = NOW;
   let height = Number.NaN;
   let heightReads = 0;
   const { deps, calls } = fake({
+    now: () => now,
     getBlockHeight: async () => {
       heightReads += 1;
       return height;
@@ -383,6 +385,7 @@ test("executeOrder ends an expired order that never landed, then answers ORDER_E
   const { requestId, signed } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
   await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  now += 90000;
   height = LAST_VALID + 1;
   await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
@@ -393,9 +396,16 @@ test("executeOrder ends an expired order that never landed, then answers ORDER_E
 });
 
 test("executeOrder reports a swap that lands between the first lookup and the expired height read", async () => {
+  let now = NOW;
   const statuses: Status[] = [null, { landed: true, err: null }];
-  const { deps, calls } = fake({ dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: async () => statuses.shift() ?? null });
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: async () => statuses.shift() ?? null,
+  });
   const { requestId, signed, signature } = await ordered(deps);
+  now += 90000;
   assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { status: "Success", signature, code: 0, error: null, requestId });
   assert.equal(calls.execute.length, 0);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
@@ -410,8 +420,10 @@ test("executeOrder keeps an expired order when the lookup after the height read 
   ];
   for (const second of seconds) {
     resetSwapState();
+    let now = NOW;
     let lookups = 0;
     const { deps } = fake({
+      now: () => now,
       getBlockHeight: async () => LAST_VALID + 1,
       getSignatureStatus: (signature) => {
         lookups += 1;
@@ -419,6 +431,7 @@ test("executeOrder keeps an expired order when the lookup after the height read 
       },
     });
     const { requestId, signed } = await ordered(deps);
+    now += 90000;
     await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
     assert.equal(lookups, 2);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
@@ -818,8 +831,10 @@ test("settling waits while the block height is still valid, without a lookup", a
 });
 
 test("an order that expires through execute gives the caps back", async () => {
-  const { deps } = fake({ dailyCap: 1, globalDailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
+  let now = NOW;
+  const { deps } = fake({ now: () => now, dailyCap: 1, globalDailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
   const { requestId, signed } = await ordered(deps);
+  now += 90000;
   await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "ORDER_EXPIRED" });
   await createOrder(buy("5", newWallet()), deps);
 });
@@ -1114,6 +1129,7 @@ test("a repeat execute of an order found dead answers ORDER_EXPIRED for 10 minut
   const a = await ordered(deps);
   const b = await ordered(deps);
   const inputs = [a, b].map((order) => ({ requestId: order.requestId, signedTransaction: order.signed }));
+  now += 90000;
   await assert.rejects(executeOrder(inputs[0], deps), { code: "ORDER_EXPIRED" });
   now += 120000;
   await settleOrders(deps);
@@ -1277,9 +1293,11 @@ function blockhashOf(transaction: string): string {
 }
 
 test("executeOrder calls an order dead only when its blockhash expired too, and checks it before the last lookup", async () => {
+  let now = NOW;
   let check: SwapDeps["isBlockhashValid"] = async () => true;
   const events: string[] = [];
   const { deps, calls } = fake({
+    now: () => now,
     dailyCap: 1,
     globalDailyCap: 1,
     getBlockHeight: async () => {
@@ -1297,6 +1315,7 @@ test("executeOrder calls an order dead only when its blockhash expired too, and 
   });
   const a = await ordered(deps);
   const input = { requestId: a.requestId, signedTransaction: a.signed };
+  now += 90000;
   const unknown: SwapDeps["isBlockhashValid"][] = [
     async () => true,
     async () => {
@@ -1348,6 +1367,51 @@ test("settling never refunds an order whose blockhash is still valid or whose bl
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
   assert.equal(calls.status.length, 1);
   assert.deepEqual(checked, Array(3).fill(blockhashOf(a.transaction)));
+});
+
+test("executeOrder counts a false blockhash check as unknown until 90 seconds after signing", async () => {
+  let now = NOW;
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getOrder: async (p) => ({ ...orderFor(p), lastValidBlockHeight: 0 }),
+    getBlockHeight: async () => LAST_VALID - 140,
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  for (const age of [0, 89999]) {
+    now = NOW + age;
+    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" }, `age ${age}`);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  }
+  now = NOW + 90000;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.equal(calls.execute.length, 0);
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("a settle pass keeps an order younger than 90 seconds in the list on a false blockhash check", async () => {
+  let now = NOW;
+  let height = LAST_VALID;
+  const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => height });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  height = LAST_VALID + 1;
+  now = NOW + 85000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  assert.equal(calls.status.length, 0);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  now = NOW + 90000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  assert.equal(calls.status.length, 1);
 });
 
 test("realSwapDeps reads the block height and checks the blockhash at finalized commitment", async () => {
