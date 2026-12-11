@@ -1230,6 +1230,38 @@ test("a settle pass starts again after the clock steps back", async () => {
   assert.equal(heightReads, 3);
 });
 
+test("after one send to Jupiter, a failed or processed lookup never sends the order again, and not found does", async () => {
+  let lookup: SwapDeps["getSignatureStatus"] = async () => null;
+  let sent = 0;
+  const { deps } = fake({
+    getSignatureStatus: (signature) => lookup(signature),
+    execute: async () => {
+      sent += 1;
+      if (sent === 1) throw new AppError("UPSTREAM_ERROR", "timeout");
+      return SUCCESS;
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.equal(sent, 1);
+  const unknown: SwapDeps["getSignatureStatus"][] = [
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+    async () => ({ landed: false, err: null }),
+  ];
+  for (const next of unknown) {
+    lookup = next;
+    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  }
+  assert.equal(sent, 1);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  lookup = async () => null;
+  assert.deepEqual(await executeOrder(input, deps), { ...SUCCESS, requestId });
+  assert.equal(sent, 2);
+});
+
 test("realSwapDeps reads the block height at finalized commitment", async () => {
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);

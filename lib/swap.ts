@@ -31,6 +31,10 @@ export type SwapDeps = {
 
 type SwapResult = ExecuteResult & { requestId: string };
 
+/**
+ * `sent` is true once a run called Jupiter's execute for the order, so a later run never sends it again on a lookup
+ * that cannot rule out a landing.
+ */
 type Pending = {
   wallet: string;
   message: string;
@@ -39,6 +43,7 @@ type Pending = {
   expiresAt: number;
   capKeys: string[];
   counts: "held" | "kept" | "refunded";
+  sent: boolean;
 };
 
 type Settling = { order: Pending; since: number };
@@ -240,6 +245,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     expiresAt: deps.now() + PENDING_TTL_MS,
     capKeys: keys,
     counts: "held",
+    sent: false,
   });
   return {
     requestId: order.requestId,
@@ -388,14 +394,16 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
  * order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives its
  * result. A landed result that a settle pass stored during the run wins over the expired marker and is returned.
  * A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
- * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
- * one signature at most once. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's
- * answer, also over a definite failure.
+ * With a valid block height, not found goes on to Jupiter, which is safe because the chain lands one signature at most
+ * once. A failed lookup goes on to Jupiter only before the first send: after a send, Jupiter could answer a definite
+ * failure for a swap that the first send landed, so it throws UPSTREAM_ERROR and keeps the order. `sent` is set right
+ * before the Jupiter call. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's answer,
+ * also over a definite failure.
  */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const status = await lookup(order, deps);
   if (status?.landed) return landed(requestId, order, status.err, deps);
-  if (status?.landed === false) throw outcomeUnknown();
+  if (status?.landed === false || (status === undefined && order.sent)) throw outcomeUnknown();
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) {
@@ -408,6 +416,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     expire(requestId, order, deps);
     throw orderExpired();
   }
+  order.sent = true;
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
   const settled = settledMeanwhile(requestId, order);
@@ -449,7 +458,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
  * (code 0, or -1 when it landed with an error) without Jupiter. A processed one throws UPSTREAM_ERROR and keeps the
- * order, also without Jupiter. Else a block height past `lastValidBlockHeight` throws
+ * order, also without Jupiter. So does a failed lookup after the order was sent to Jupiter once. Else a block height
+ * past `lastValidBlockHeight` throws
  * ORDER_EXPIRED, ends the order and gives its cap counts back once when the signature is not found, or UPSTREAM_ERROR
  * when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
