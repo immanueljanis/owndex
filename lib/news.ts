@@ -5,6 +5,7 @@ import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, sp
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
+import { DAY_MS } from "./parse.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
 /**
@@ -36,7 +37,7 @@ type SearchResult = Anthropic.Beta.BetaWebSearchResultBlock;
 
 const NEWS_TTL_MS = 6 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 10 * 60 * 1000;
-const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const WINDOW_MS = 30 * DAY_MS;
 const MAX_COIN_IDS = 3;
 const MAX_RELATED_COINS = 3;
 const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;

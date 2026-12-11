@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { intEnv, requireEnv } from "./env.ts";
+import { DAY_MS } from "./parse.ts";
 import { enforceBudget } from "./rate-limit.ts";
 
 /**
@@ -7,7 +8,6 @@ import { enforceBudget } from "./rate-limit.ts";
  */
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
-const DAY_MS = 86_400_000;
 const DEFAULT_AI_DAILY_CAP = 2000;
 
 /**

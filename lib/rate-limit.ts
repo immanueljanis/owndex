@@ -124,7 +124,7 @@ export function enforceUpstreamLimit(req: Request): void {
 
 /**
  * Caps the total calls of all clients to one paid upstream: `cap` calls per `windowMs` for the whole process.
- * Windows are aligned to the Unix epoch, so a window of 86400000 ms resets at UTC midnight and one of 60000 ms at the start of each minute.
+ * Windows are aligned to the Unix epoch, so a window of one day (`DAY_MS`) resets at UTC midnight and one of 60000 ms at the start of each minute.
  * Throws BUSY, which a route maps to a 503 body through `toResponse`.
  */
 export function enforceBudget(name: string, cap: number, windowMs: number): void {
