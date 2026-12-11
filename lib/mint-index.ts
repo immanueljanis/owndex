@@ -75,6 +75,35 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
   }
 }
 
+let lastComplete: Map<string, MintInfo> | null = null;
+
+/**
+ * Forgets the last complete index that `loadMintIndex` keeps for a failed rebuild. A test calls it next to `clearCache`.
+ */
+export function clearMintIndex(): void {
+  lastComplete = null;
+}
+
+async function buildIndex(deps: { fetch?: Fetch }): Promise<{ index: Map<string, MintInfo>; partial: boolean }> {
+  const [issuerBody, rwaList] = await Promise.all([
+    cgGet<unknown>("/rwas/issuers/list", {}, { fetch: deps.fetch }),
+    loadRwaList(deps),
+  ]);
+  const issuers = toIssuers(issuerBody);
+  const bodies = await mapLimited(issuers, CONCURRENCY, async (issuer) => {
+    try {
+      return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch, ttlMs: ISSUER_TTL_MS });
+    } catch (err) {
+      if (err instanceof AppError && err.code !== "BUSY") return null;
+      throw err;
+    }
+  });
+  const index = new Map<string, MintInfo>();
+  issuers.forEach((issuer, i) => addTokens(index, issuer, bodies[i], rwaList));
+  if (index.size === 0) throw new AppError("UPSTREAM_ERROR", "CoinGecko issuer lists held no Solana mint");
+  return { index, partial: bodies.includes(null) };
+}
+
 /**
  * Builds the index of every Solana mint of a tokenized stock, from every RWA issuer, keyed by mint.
  * It reads the issuer list, then each issuer with 4 requests at a time.
@@ -89,26 +118,21 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
  * A complete index is cached for 24 hours.
  * An index built while at least one issuer request failed is cached for 10 minutes only,
  * so a short outage of one issuer does not hide its mints for a day.
+ * The last complete index is kept in memory. When a rebuild fails for any reason, a BUSY answer or an outage included, and a complete
+ * index exists, that index is returned and cached for 10 minutes, and the failure is logged as one fixed line with its error code.
+ * So buy and sell keep working through a short CoinGecko failure at the moment the 24 hours end. With no complete index the failure is thrown.
  */
 export async function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<string, MintInfo>> {
   const { index } = await cached("mint:index", (r) => (r.partial ? PARTIAL_INDEX_TTL_MS : INDEX_TTL_MS), async () => {
-    const [issuerBody, rwaList] = await Promise.all([
-      cgGet<unknown>("/rwas/issuers/list", {}, { fetch: deps.fetch }),
-      loadRwaList(deps),
-    ]);
-    const issuers = toIssuers(issuerBody);
-    const bodies = await mapLimited(issuers, CONCURRENCY, async (issuer) => {
-      try {
-        return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch, ttlMs: ISSUER_TTL_MS });
-      } catch (err) {
-        if (err instanceof AppError && err.code !== "BUSY") return null;
-        throw err;
-      }
-    });
-    const index = new Map<string, MintInfo>();
-    issuers.forEach((issuer, i) => addTokens(index, issuer, bodies[i], rwaList));
-    if (index.size === 0) throw new AppError("UPSTREAM_ERROR", "CoinGecko issuer lists held no Solana mint");
-    return { index, partial: bodies.includes(null) };
+    try {
+      const built = await buildIndex(deps);
+      if (!built.partial) lastComplete = built.index;
+      return built;
+    } catch (err) {
+      if (lastComplete === null) throw err;
+      console.error(`mint index: rebuild failed (${err instanceof AppError ? err.code : "unknown"}), serving the last complete index`);
+      return { index: lastComplete, partial: true };
+    }
   });
   return index;
 }

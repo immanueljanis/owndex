@@ -126,6 +126,7 @@ The mint index lists every Solana mint of every tokenized stock. The wallet rout
 - An index that lacks an issuer, because its request failed, is cached for 10 minutes.
 - A `BUSY` answer of the CoinGecko budget fails the build and caches nothing, so a refused issuer never makes a partial index.
 - An index with no mint is not cached and gives `UPSTREAM_ERROR`.
+- The server keeps the last complete index in memory. When a rebuild fails (a `BUSY` answer or an outage) while that index exists, the server serves it and tries again after 10 minutes. Thus buy, sell and the wallet keep working through a short CoinGecko failure at the end of the 24 hours. Without a complete index, the failure goes to the caller.
 
 How the data is used:
 
