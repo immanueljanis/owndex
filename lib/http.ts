@@ -1,3 +1,5 @@
+import { isRecord } from "./parse.ts";
+
 export type ErrorCode =
   | "INVALID_INPUT"
   | "NOT_FOUND"
@@ -104,7 +106,7 @@ export async function readJson(req: Request, maxBytes = MAX_BODY_BYTES): Promise
  */
 export async function readStringFields<K extends string>(req: Request, fields: readonly K[]): Promise<Record<K, string>> {
   const body = await readJson(req);
-  const record: Record<string, unknown> = typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body } : {};
+  const record: Record<string, unknown> = isRecord(body) ? { ...body } : {};
   if (!fields.every((field) => typeof record[field] === "string")) {
     throw new AppError("INVALID_INPUT", `Body needs the string fields ${fields.join(", ")}`);
   }

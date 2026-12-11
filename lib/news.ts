@@ -5,7 +5,7 @@ import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, sp
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
-import { DAY_MS } from "./parse.ts";
+import { DAY_MS, isRecord } from "./parse.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
 /**
@@ -133,7 +133,7 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
   const reported = Array.isArray(input?.items) ? input.items : null;
   const items: NewsItem[] = [];
   for (const raw of reported ?? []) {
-    const { url, whyItMatters } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const { url, whyItMatters } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
     const why = typeof whyItMatters === "string" ? cleanText(whyItMatters, MAX_TEXT_LENGTH) : "";
@@ -216,7 +216,7 @@ function failureStatus(err: unknown): string {
  * and its source name (its hostname when the name is empty) and has no `whyItMatters`.
  */
 function toCoinGeckoItem(raw: unknown, isInsight: boolean, now: number): NewsItem | null {
-  const { title, description, url, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const { title, description, url, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
   const text = (value: unknown) => (typeof value === "string" ? cleanText(value, MAX_TEXT_LENGTH) : "");
   const time = typeof postedAt === "string" ? Date.parse(postedAt) : NaN;
   const link = !isInsight && typeof url === "string" && url.length <= MAX_URL_LENGTH ? url : null;
