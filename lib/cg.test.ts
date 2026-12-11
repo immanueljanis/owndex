@@ -3,15 +3,19 @@ import assert from "node:assert/strict";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
+import { clearRateLimits } from "./rate-limit.ts";
 
 const savedKey = process.env.COINGECKO_API_KEY;
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
+  delete process.env.CG_MINUTE_CAP;
   clearCache();
+  clearRateLimits();
 });
 
 after(() => {
+  delete process.env.CG_MINUTE_CAP;
   if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
   else process.env.COINGECKO_API_KEY = savedKey;
 });
@@ -110,4 +114,31 @@ test("cgGet caches by full url only when ttlMs is set", async () => {
   await cgGet("/b", {}, { fetch: impl });
   await cgGet("/b", {}, { fetch: impl });
   assert.equal(calls.length, 4);
+});
+
+test("cgGet stops at the CoinGecko budget", async () => {
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  await cgGet("/a", { n: 1 }, { fetch: impl });
+  await cgGet("/a", { n: 2 }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 3 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet spends the budget once for a cached url and not at all for a hit", async () => {
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 5; i++) await cgGet("/a", { n: 1 }, { fetch: impl, ttlMs: 60000 });
+  await cgGet("/a", { n: 2 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 2);
+  await assert.rejects(cgGet("/a", { n: 3 }, { fetch: impl, ttlMs: 60000 }), isAppError("BUSY", /busy/i));
+  await cgGet("/a", { n: 1 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet allows 400 upstream calls a minute by default", async () => {
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 400; i++) await cgGet("/a", { n: i }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 400 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 400);
 });

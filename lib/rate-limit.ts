@@ -1,3 +1,4 @@
+import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 
 const MAX_KEYS = 10000;
@@ -32,6 +33,10 @@ export function rateLimitSize(): number {
   return windows.size;
 }
 
+export function clearRateLimits(): void {
+  windows.clear();
+}
+
 /**
  * Reads the client address that the reverse proxy appended to `x-forwarded-for`.
  * The app runs behind exactly one proxy, which adds the real peer address at the end.
@@ -44,9 +49,32 @@ export function clientIp(req: Request): string {
 }
 
 /**
- * Applies the per-address limit of the public read routes: 120 calls per 60 seconds for each route name and client address.
+ * True for a request that a browser sent from another site.
+ * `sec-fetch-site: cross-site` is set by the browser and a page cannot change it.
+ * When `APP_ORIGIN` is set, an `Origin` header that differs from it also counts, including the value "null".
+ * A request with neither header (curl, a server script) is not cross-site here and goes on to the address limit.
+ */
+function isCrossSite(req: Request): boolean {
+  if (req.headers.get("sec-fetch-site") === "cross-site") return true;
+  const allowed = optionalEnv("APP_ORIGIN")?.replace(/\/+$/, "");
+  const origin = req.headers.get("origin");
+  return allowed !== undefined && origin !== null && origin !== allowed;
+}
+
+/**
+ * Guards a public route. A cross-site browser request throws FORBIDDEN before it can spend any address limit.
+ * Then it applies the per-address limit: `limit` calls per 60 seconds (default 120) for each route name and client address.
  * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
  */
-export function enforceRateLimit(req: Request, route: string): void {
-  if (!rateLimit(`${route}:${clientIp(req)}`, 120, 60000, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
+export function enforceRateLimit(req: Request, route: string, limit = 120): void {
+  if (isCrossSite(req)) throw new AppError("FORBIDDEN", "Cross-site request refused");
+  if (!rateLimit(`${route}:${clientIp(req)}`, limit, 60000, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
+}
+
+/**
+ * Caps the total calls of all clients to one paid upstream: `cap` calls per `windowMs` for the whole process.
+ * Throws BUSY, which a route maps to a 503 body through `toResponse`.
+ */
+export function enforceBudget(name: string, cap: number, windowMs: number): void {
+  if (!rateLimit(`budget:${name}`, cap, windowMs, Date.now())) throw new AppError("BUSY", "Service is busy, try again later");
 }
