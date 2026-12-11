@@ -6,7 +6,9 @@ import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import bs58 from "bs58";
 import { AppError } from "./http.ts";
+import { Keypair } from "@solana/web3.js";
 import { clearMintIndex, loadMintIndex } from "./mint-index.ts";
+import { createOrder, resetSwapState, type SwapDeps } from "./swap.ts";
 import { getWallet as getWalletLive } from "./wallet.ts";
 
 function fixture(name: string): any {
@@ -240,7 +242,7 @@ test("getWallet gives the raw amount that a sell of the whole position sends, an
 });
 
 test("getWallet drops a stock row whose raw amount is missing or not a whole number", async () => {
-  for (const bad of [undefined, null, "", "12.5", "-5", "1e8", "0x10", " 5", "5 ", 500000000, "abc"]) {
+  for (const bad of [undefined, null, "", "12.5", "-5", "1e8", "0x10", " 5", "5 ", 500000000, "abc", "0", "007", "18446744073709551616", "99999999999999999999"]) {
     const balances = balancesWith((rows) => [...rows, koxRow({ balance_raw: bad })]);
     const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
     assert.equal(view.holdings.some((h) => h.mint === KOX), false, String(bad));
@@ -380,4 +382,69 @@ test("getWallet logs nothing when every mint read works", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   await getWallet(WALLET, { fetch: fakeFetch().impl });
   assert.equal(log.mock.callCount(), 0);
+});
+
+test("getWallet logs one line with the count of stock rows that it drops for a bad raw amount or bad decimals", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { mints, extraTokens, balances } = manyStocks(3);
+  const dropped = balancesWith(() => [
+    ...balances.data.attributes.balances,
+    koxRow({ balance_raw: "0" }),
+    koxRow({ decimals: 300 }),
+    { ...koxRow({}), address: USDC_MINT, balance_raw: undefined },
+    koxRow({ address: "11111111111111111111111111111111", balance_raw: "x" }),
+    koxRow({ balance_raw: "5", balance: "0" }),
+  ]);
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances: dropped, extraTokens }).impl });
+  assert.equal(view.holdings.length, 4 + mints.length);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: dropped 2 stock balance rows with a bad raw amount or decimals"]]);
+});
+
+test("getWallet logs nothing about dropped rows when every stock row is whole", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  await getWallet(WALLET, { fetch: fakeFetch().impl });
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("the raw amount of a holding passes the sell amount rule of a swap order, and a row that the wallet drops fails it", async () => {
+  const { mints, extraTokens, balances } = manyStocks(2);
+  const edge = balancesWith(() =>
+    balances.data.attributes.balances.map((row: any) => {
+      if (row.address === mints[0]) return { ...row, balance_raw: "1", balance: "0.00000001" };
+      if (row.address === mints[1]) return { ...row, balance_raw: "18446744073709551615", balance: "184467440737.09551615" };
+      return row;
+    }),
+  );
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances: edge, extraTokens }).impl });
+  assert.equal(view.holdings.length, 6);
+  const seen: bigint[] = [];
+  const deps = {
+    isStockMint: async () => true,
+    getOrder: async (p: { amount: bigint }) => {
+      seen.push(p.amount);
+      throw new AppError("NO_ROUTE", "stop after the amount check");
+    },
+    feePayer: Keypair.generate(),
+    dailyCap: 1000,
+    globalDailyCap: 1000,
+    maxOpenOrders: Number.POSITIVE_INFINITY,
+    now: () => Date.now(),
+    startedAt: 0,
+  } as unknown as SwapDeps;
+  resetSwapState();
+  for (const holding of view.holdings) {
+    await assert.rejects(createOrder({ wallet: OTHER_WALLET, side: "sell", mint: holding.mint, amount: holding.rawAmount }, deps), { code: "NO_ROUTE" }, holding.rawAmount);
+  }
+  assert.deepEqual(seen, view.holdings.map((h) => BigInt(h.rawAmount)));
+  const refused = ["0", "007", "18446744073709551616", "1.5", "-1", "1e3"];
+  for (const raw of refused) {
+    const rows = balancesWith((all) => [...all, koxRow({ balance_raw: raw })]);
+    const dropped = await getWallet(WALLET, { fetch: fakeFetch({ balances: rows }).impl });
+    assert.equal(dropped.holdings.some((h) => h.mint === KOX), false, raw);
+    await assert.rejects(createOrder({ wallet: OTHER_WALLET, side: "sell", mint: KOX, amount: raw }, deps), { code: "INVALID_INPUT" }, raw);
+    clearCache();
+    clearMintIndex();
+  }
+  assert.equal(seen.length, view.holdings.length);
+  resetSwapState();
 });

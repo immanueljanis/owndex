@@ -2,6 +2,9 @@ import bs58 from "bs58";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+const RAW_AMOUNT = /^[1-9][0-9]*$/;
+const U64_MAX = 18446744073709551615n;
+
 /**
  * An id that goes into a request path: 1 to 100 characters of a-z, 0-9 and dash. It is the shape of a brand id and of an issuer id.
  */
@@ -60,4 +63,13 @@ export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) 
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
+}
+
+/**
+ * The one rule for a raw token amount, the whole number of the smallest token units as text: digits only, from 1, with no leading zero,
+ * and at most the u64 maximum. A wallet holding gives its `rawAmount` to a "Sell 100%" order only when it passes this rule,
+ * which is the rule of the sell amount of a swap order.
+ */
+export function isRawAmount(value: unknown): value is string {
+  return typeof value === "string" && RAW_AMOUNT.test(value) && BigInt(value) <= U64_MAX;
 }
