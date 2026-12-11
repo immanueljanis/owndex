@@ -7,6 +7,9 @@ import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, type ExecuteResult, type Order } from "./jupiter.ts";
 import { createOrder, executeOrder, realSwapDeps, resetSwapState, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
+import { clearRateLimits } from "./rate-limit.ts";
+import { POST as orderRoute } from "../app/api/swap/order/route.ts";
+import { POST as executeRoute } from "../app/api/swap/execute/route.ts";
 
 const MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const JUPITER = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
@@ -1700,6 +1703,7 @@ test("executeOrder counts a false blockhash check as unknown until 90 seconds af
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
     await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   }
+  assert.equal(calls.blockhash.length, 0);
   now = NOW + 90000;
   await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
@@ -1774,6 +1778,86 @@ test("realSwapDeps reads the block height and checks the blockhash at finalized 
   } finally {
     fetchMock.mock.restore();
   }
+});
+
+test("realSwapDeps caps a wallet at 10 orders, all wallets at 200 by default, a wallet at 2 open orders, and a fee payer loss at 5000000 lamports", async () => {
+  const key = Keypair.generate();
+  let loss = 0;
+  const fetchMock = mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    const value = body.method === "getBalance" ? 10000000 : { err: null, accounts: [{ lamports: 10000000 - loss }] };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { context: { slot: 1 }, value } }));
+  });
+  const env = {
+    FEE_PAYER_SECRET_KEY: bs58.encode(key.secretKey),
+    SOLANA_RPC_URL: RPC_URL,
+    SPONSOR_GLOBAL_DAILY_CAP: undefined,
+    FEE_PAYER_MAX_LOSS_LAMPORTS: undefined,
+  };
+  try {
+    await withEnv(env, async () => {
+      const deps = realSwapDeps();
+      assert.deepEqual([deps.dailyCap, deps.globalDailyCap, deps.maxOpenOrders], [10, 200, 2]);
+      const message = new TransactionMessage({ payerKey: key.publicKey, recentBlockhash: PublicKey.default.toBase58(), instructions: [] });
+      const tx = new VersionedTransaction(message.compileToV0Message());
+      loss = 5000001;
+      assert.equal((await deps.checkLoss(tx)).ok, false);
+      loss = 5000000;
+      assert.deepEqual(await deps.checkLoss(tx), { ok: true });
+    });
+    assert.equal(fetchMock.mock.callCount(), 4);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+function routeCall(path: string, ip: string, body: string, headers: Record<string, string> = {}): Request {
+  return new Request(`http://localhost/api/swap/${path}`, { method: "POST", headers: { "x-forwarded-for": ip, ...headers }, body });
+}
+
+async function errorOf(response: Response): Promise<[number, string]> {
+  const body = await response.json();
+  return [response.status, body.error.code];
+}
+
+test("the order route allows 20 calls an hour per address and refuses a cross-site call and a malformed body", async () => {
+  clearRateLimits();
+  for (let i = 0; i < 20; i++) assert.deepEqual(await errorOf(await orderRoute(routeCall("order", "203.0.113.1", "{}"))), [400, "INVALID_INPUT"]);
+  assert.deepEqual(await errorOf(await orderRoute(routeCall("order", "203.0.113.1", "{}"))), [429, "RATE_LIMITED"]);
+  const crossSite = routeCall("order", "203.0.113.2", "{}", { "sec-fetch-site": "cross-site" });
+  assert.deepEqual(await errorOf(await orderRoute(crossSite)), [403, "FORBIDDEN"]);
+  assert.deepEqual(await errorOf(await orderRoute(routeCall("order", "203.0.113.3", "not json"))), [400, "INVALID_INPUT"]);
+});
+
+test("the swap routes map an AppError to its status and code", async () => {
+  clearRateLimits();
+  const fetchMock = mock.method(globalThis, "fetch", async () => {
+    throw new Error("no network in this test");
+  });
+  const order = JSON.stringify({ wallet: "abc", side: "buy", mint: MINT, amount: "5" });
+  const execute = JSON.stringify({ requestId: randomUUID(), signedTransaction: "AAAA" });
+  const key = bs58.encode(Keypair.generate().secretKey);
+  try {
+    await withEnv({ FEE_PAYER_SECRET_KEY: key, SOLANA_RPC_URL: undefined }, async () => {
+      assert.deepEqual(await errorOf(await orderRoute(routeCall("order", "203.0.113.4", order))), [500, "CONFIG_MISSING"]);
+      assert.deepEqual(await errorOf(await executeRoute(routeCall("execute", "203.0.113.4", execute))), [500, "CONFIG_MISSING"]);
+    });
+    await withEnv({ FEE_PAYER_SECRET_KEY: key, SOLANA_RPC_URL: RPC_URL }, async () => {
+      assert.deepEqual(await errorOf(await orderRoute(routeCall("order", "203.0.113.4", order))), [400, "INVALID_INPUT"]);
+      assert.deepEqual(await errorOf(await executeRoute(routeCall("execute", "203.0.113.4", execute))), [404, "ORDER_NOT_FOUND"]);
+    });
+    assert.equal(fetchMock.mock.callCount(), 0);
+  } finally {
+    fetchMock.mock.restore();
+  }
+});
+
+test("the execute route refuses a cross-site call and a malformed body", async () => {
+  clearRateLimits();
+  const crossSite = routeCall("execute", "203.0.113.5", "{}", { "sec-fetch-site": "cross-site" });
+  assert.deepEqual(await errorOf(await executeRoute(crossSite)), [403, "FORBIDDEN"]);
+  assert.deepEqual(await errorOf(await executeRoute(routeCall("execute", "203.0.113.5", "not json"))), [400, "INVALID_INPUT"]);
+  assert.deepEqual(await errorOf(await executeRoute(routeCall("execute", "203.0.113.5", "{}"))), [400, "INVALID_INPUT"]);
 });
 
 test("realSwapDeps answers CONFIG_MISSING without SOLANA_RPC_URL, so the swap routes never use the public endpoint", async () => {

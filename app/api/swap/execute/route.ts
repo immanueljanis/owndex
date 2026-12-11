@@ -1,9 +1,11 @@
-import { json, readStringFields, toResponse } from "@/lib/http.ts";
-import { enforceRateLimit } from "@/lib/rate-limit.ts";
-import { executeOrder, realSwapDeps } from "@/lib/swap.ts";
+import { json, readStringFields, toResponse } from "../../../../lib/http.ts";
+import { enforceRateLimit } from "../../../../lib/rate-limit.ts";
+import { executeOrder, realSwapDeps } from "../../../../lib/swap.ts";
 
 /**
  * Body: `{ requestId, signedTransaction }`, both strings.
+ * Imports use relative paths, not `@/lib`, because lib/swap.test.ts loads this route under `node --test`, which cannot
+ * resolve the alias.
  */
 export async function POST(req: Request): Promise<Response> {
   try {
