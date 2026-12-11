@@ -109,7 +109,7 @@ Every response body that holds CoinGecko data carries `"attribution": "Data by C
 | Route | CoinGecko endpoints | Cache time |
 | --- | --- | --- |
 | `/api/search` | `/rwas/list` | 24 hours. The search runs in memory on the cached list. |
-| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand. |
+| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand, or 10 seconds when a Jupiter quote threw or the holders call failed. |
 | `/api/best/{id}` | The same calls as `/api/brand/{id}`. Jupiter quotes give the shares of the best pick. The CoinGecko price of the brand is the reference for the unit check and the saving. | 60 seconds for the brand data |
 | `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below. The Solana RPC mint read of each held stock gives `shares`. | 30 seconds per address. The mint read 1 hour per mint. |
 | `/api/detect` | `/rwas/list` to match the detected brand, then the brand calls above for the price and the `tradable` flag | The list 24 hours. The brand data 60 seconds. |
@@ -132,6 +132,7 @@ How the data is used:
 - Pool size, price per version and holders come from the onchain endpoints. A version with a pool is one with a reserve above 0.
 - Jupiter decides `tradable`. A version is tradable only when a Jupiter quote for 1 USDC returns an output. The brand is tradable when one version is.
 - A stock with a pool but no Jupiter route has `tradable: false` and keeps its liquidity level from the pool.
+- A Jupiter quote that fails (a 429 or a 5xx) also gives `tradable: false`. The server then keeps that brand for 10 seconds, not 60, so the next load probes Jupiter again soon.
 - A stock with no pool has liquidity level `none` and `tradable: false`. The server sends no Jupiter request for it.
 - Wallet holdings come from the balances and PnL endpoints. A failed PnL call keeps the holdings and sets each `pnlUsd` to `null`. A balance row without a `balance_raw` of digits only, or without whole `decimals` from 0 to 255, is not a holding. `shares` of a holding comes from the cached mint read of `/api/best`, so it adds no new RPC path.
 
@@ -210,6 +211,12 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - A wallet holds at most 2 open orders. An open order is signed by the fee wallet and not yet settled. A third order answers `SPONSOR_LIMIT`.
 - The order route does not prove that the caller owns the wallet. Thus a third party can place 2 open orders for any wallet and block its orders for about 2 minutes. The wallet proof comes with the login of the app.
 - A user can close the token account that the fee wallet funded and keep its rent. The global daily cap bounds this loss.
+
+## Deploy
+
+- Run one server process, and stop the old process before the new process starts. See the known limits above.
+- Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+- Put no CDN or other proxy in front of the proxy of the app. The per-IP limits read the last entry of `x-forwarded-for`. A second proxy puts its own address last, so all clients then share one address and one limit.
 
 ## Security
 
