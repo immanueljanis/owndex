@@ -95,6 +95,7 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
     DETECT_MODEL: "claude-sonnet-5-5",
     APP_ORIGIN: "https://owndex.app",
     FEE_PAYER_MAX_LOSS_LAMPORTS: "5000000",
+    BASE_URL: "http://localhost:3000",
   };
   assert.deepEqual(secretValues(env), []);
   assert.ok(PUBLIC_ENV_KEYS.includes("DETECT_MODEL"));
