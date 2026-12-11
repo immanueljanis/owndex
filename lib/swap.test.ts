@@ -520,10 +520,9 @@ test("executeOrder reports a landed swap even after its block height passed", as
   assert.equal(calls.execute.length, 0);
 });
 
-test("executeOrder looks up the payer signature and calls Jupiter when it is unknown, unconfirmed or the lookup fails", async () => {
+test("executeOrder looks up the payer signature and calls Jupiter when it is not found or the lookup fails", async () => {
   const lookups: SwapDeps["getSignatureStatus"][] = [
     async () => null,
-    async () => ({ landed: false, err: null }),
     async () => {
       throw new AppError("UPSTREAM_ERROR", "rpc down");
     },
@@ -539,6 +538,19 @@ test("executeOrder looks up the payer signature and calls Jupiter when it is unk
   const { requestId, signed, signature } = await ordered(deps);
   await executeOrder({ requestId, signedTransaction: signed }, deps);
   assert.deepEqual(calls.status, [signature]);
+});
+
+test("executeOrder keeps a processed order without a Jupiter call while its block height is valid", async () => {
+  let status: { landed: boolean; err: unknown } | null = { landed: false, err: null };
+  const { deps, calls } = fake({ getSignatureStatus: async () => status });
+  const { requestId, signed, signature } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  status = { landed: true, err: null };
+  assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
 });
 
 test("executeOrder keeps the order when a Jupiter failure leaves the outcome unknown", async () => {
