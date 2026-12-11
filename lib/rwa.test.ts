@@ -143,3 +143,28 @@ test("searchRwa puts a symbol match first, then name prefixes, then names that c
   );
   assert.equal(searchRwa(list, "a", 3).length, 3);
 });
+
+test("loadRwaList keeps a failed or invalid list answer for 10 seconds, then asks again", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const down: string[] = [];
+  const failing: Fetch = async (input) => {
+    down.push(String(input));
+    return new Response("{}", { status: 503 });
+  };
+  for (let i = 0; i < 5; i++) {
+    await assert.rejects(loadRwaList({ fetch: failing }), (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR");
+  }
+  assert.equal(down.length, 1);
+  t.mock.timers.setTime(1_000_000 + 10_001);
+  const up = listFetch();
+  assert.equal((await loadRwaList({ fetch: up.impl })).length, 13);
+  assert.equal(up.calls.length, 1);
+
+  clearCache();
+  const invalid = listFetch('{"error":"x"}');
+  await assert.rejects(loadRwaList({ fetch: invalid.impl }));
+  await assert.rejects(loadRwaList({ fetch: invalid.impl }));
+  assert.equal(invalid.calls.length, 1);
+  t.mock.timers.setTime(1_000_000 + 20_002);
+  assert.equal((await loadRwaList({ fetch: listFetch().impl })).length, 13);
+});
