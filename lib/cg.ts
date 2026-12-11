@@ -1,0 +1,49 @@
+import { AppError } from "./http.ts";
+import { cached } from "./cache.ts";
+import { requireEnv } from "./env.ts";
+
+export type Fetch = typeof fetch;
+
+export const ATTRIBUTION = "Data by CoinGecko";
+
+const BASE_URL = "https://pro-api.coingecko.com/api/v3";
+const TIMEOUT_MS = 8000;
+
+async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await doFetch(url, { headers: { "x-cg-pro-api-key": key }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed");
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new AppError(res.status === 404 ? "NOT_FOUND" : "UPSTREAM_ERROR", `CoinGecko request failed (${res.status})`);
+  }
+  try {
+    return (await res.json()) as T;
+  } catch {
+    throw new AppError("UPSTREAM_ERROR", "CoinGecko response was not valid JSON");
+  }
+}
+
+/**
+ * Sends one GET to the CoinGecko Pro API and returns the parsed JSON body.
+ * The key goes only in the `x-cg-pro-api-key` header, never in the URL.
+ * The URL always ends in a query string, because the API answers 404 to a bare path.
+ * A 404 maps to NOT_FOUND. Any other failure, a timeout or a body that is not JSON maps to UPSTREAM_ERROR.
+ * Error messages are fixed text: they never carry the upstream body or the URL.
+ * With `ttlMs` the result is cached by full URL, so callers must pass a bounded set of URLs.
+ */
+export async function cgGet<T>(
+  path: string,
+  params: Record<string, string | number | boolean> = {},
+  opts: { fetch?: Fetch; ttlMs?: number } = {},
+): Promise<T> {
+  const key = requireEnv("COINGECKO_API_KEY");
+  const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  const url = `${BASE_URL}${path}?${query}`;
+  const doFetch = opts.fetch ?? fetch;
+  if (opts.ttlMs === undefined) return request<T>(url, doFetch, key);
+  return cached(url, opts.ttlMs, () => request<T>(url, doFetch, key));
+}
