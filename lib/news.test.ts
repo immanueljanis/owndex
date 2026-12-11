@@ -202,8 +202,8 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
   const long = "x".repeat(300);
   const { client } = fakeClient(
     answer(
-      [result(urls[0], "‮Line one  line​ two\u0007 ", "‎2 days ago\n"), result(urls[1], long), result(urls[2])],
-      [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t​  " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
+      [result(urls[0], "\u202eLine one\u2028 line\u200b two\u0007\u2029", "\u200e2 days ago\n"), result(urls[1], long), result(urls[2])],
+      [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t\u200b\u2028 " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
     ),
   );
   const { items } = await getNews("coca-cola", deps(client));
