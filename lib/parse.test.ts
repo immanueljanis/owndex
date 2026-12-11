@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import bs58 from "bs58";
-import { DAY_MS, SLUG_ID, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
+import { DAY_MS, SLUG_ID, isRawAmount, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
 
 test("isRecord accepts a plain object only", () => {
   assert.equal(isRecord({}), true);
@@ -67,4 +67,11 @@ test("mapLimited handles an empty list, a limit above the item count and a rejec
     }),
     /boom/,
   );
+});
+
+test("isRawAmount accepts a whole token amount from 1 to the u64 maximum, with no leading zero", () => {
+  for (const good of ["1", "9", "10", "212543375288", "18446744073709551615"]) assert.equal(isRawAmount(good), true, good);
+  const bad = ["0", "00", "01", "007", "-1", "+1", "1.5", "1e3", "0x10", " 1", "1 ", "", "18446744073709551616", "99999999999999999999999", "abc", "١٢"];
+  for (const text of bad) assert.equal(isRawAmount(text), false, JSON.stringify(text));
+  for (const other of [1, 5n, null, undefined, {}, []]) assert.equal(isRawAmount(other), false);
 });
