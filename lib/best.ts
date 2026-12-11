@@ -1,7 +1,7 @@
 import { ATTRIBUTION } from "./cg.ts";
 import { AppError } from "./http.ts";
 import type { Version, getBrand } from "./brand.ts";
-import { USDC_MINT, parseUsd, quote as jupiterQuote, toRawUsdc } from "./jupiter.ts";
+import { USDC_MINT, USDC_UNITS, parseUsd, quote as jupiterQuote } from "./jupiter.ts";
 import type { getMintInfo } from "./solana.ts";
 
 export type BestPick = { mint: string; coinId: string; issuer: string; shares: number; outAmount: string };
@@ -45,8 +45,8 @@ async function toPick(
 }
 
 /**
- * Picks the Solana version of a stock that gives the most shares for `usd`, which is the lowest price per share.
- * `usd` must be a finite number from 1 to 10000: a smaller amount throws AMOUNT_TOO_SMALL, anything else throws INVALID_INPUT.
+ * Picks the Solana version of a stock that gives the most shares for `amount` raw USDC, which is the lowest price per share.
+ * `amount` comes from `parseUsd`, which owns the limits of 1 to 10000 USD, so `pickBest` checks nothing.
  * Only tradable versions are quoted, one after another, because the keyless Jupiter limit is 0.5 requests per second.
  * A version whose quote has no route or fails, or whose mint cannot be read, is left out and never fails the pick.
  * A BUSY answer of the Jupiter quote budget fails the pick with BUSY.
@@ -57,11 +57,11 @@ async function toPick(
  */
 export async function pickBest(
   versions: Version[],
-  usd: number,
+  amount: bigint,
   refPriceUsd: number | null,
   deps: { quote: typeof jupiterQuote; getMintInfo: typeof getMintInfo },
 ): Promise<BestResult> {
-  const amount = toRawUsdc(usd);
+  const usd = Number(amount) / USDC_UNITS;
   const ref = refPriceUsd !== null && Number.isFinite(refPriceUsd) && refPriceUsd > 0 ? refPriceUsd : null;
   const picks: BestPick[] = [];
   for (const version of versions) {
@@ -84,15 +84,16 @@ export async function pickBest(
 
 /**
  * Loads one brand and picks its best version for the USD amount `usdText`, the text of the `usd` query value.
- * The text is checked with `parseUsd` first, so a bad amount throws INVALID_INPUT or AMOUNT_TOO_SMALL before the brand
- * load and before any quote or mint read. Then `getBrand` loads the brand (its errors pass on) and `pickBest` picks.
+ * The text is parsed with `parseUsd` first, so a bad amount throws INVALID_INPUT or AMOUNT_TOO_SMALL before the brand
+ * load and before any quote or mint read. Then `getBrand` loads the brand (its errors pass on) and `pickBest` picks
+ * with the parsed amount, so the amount is checked once.
  */
 export async function getBest(
   id: string,
   usdText: string,
   deps: { getBrand: typeof getBrand; quote: typeof jupiterQuote; getMintInfo: typeof getMintInfo },
 ): Promise<BestResult> {
-  parseUsd(usdText);
+  const amount = parseUsd(usdText);
   const brand = await deps.getBrand(id);
-  return pickBest(brand.versions, Number(usdText), brand.price.usd, deps);
+  return pickBest(brand.versions, amount, brand.price.usd, deps);
 }
