@@ -1248,7 +1248,7 @@ test("a settle pass reads the block height once and looks up at most 20 orders",
   assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [2, 25, 0]);
 });
 
-test("a settle pass takes its 20 from the orders past their height and drops a far-future order after 10 minutes", async () => {
+test("a settle pass takes its 20 from the orders past their height and drops a far-future order after 10 minutes, never while the height read fails", async () => {
   let now = NOW;
   let lastValid = 10 ** 9;
   let heightDown = false;
@@ -1275,13 +1275,65 @@ test("a settle pass takes its 20 from the orders past their height and drops a f
   now += 5000;
   heightDown = true;
   await settleOrders(deps);
-  assert.equal(swapStateSize().settling, 0);
+  assert.equal(swapStateSize().settling, 20);
   assert.deepEqual(logged(), ["swap: settle pass failed: UPSTREAM_ERROR"]);
+  heightDown = false;
+  now += 5000;
+  await settleOrders(deps);
+  assert.equal(swapStateSize().settling, 0);
   assert.deepEqual([calls.blockhash.length, calls.status.length], [1, 1]);
   deps.dailyCap = 20;
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   deps.dailyCap = 21;
   await createOrder(buy(), deps);
+});
+
+test("a ready order still unknown at its first check is checked again after 10 quiet minutes, and refunded when dead, never dropped unchecked", async () => {
+  let now = NOW;
+  let valid = true;
+  let checks = 0;
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    isBlockhashValid: async () => {
+      checks += 1;
+      return valid;
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(checks, 1);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  valid = false;
+  now += 600000;
+  await settleOrders(deps);
+  assert.deepEqual([checks, calls.status.length], [2, 1]);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await createOrder(buy(), deps);
+});
+
+test("a ready order still unknown at its check after 10 minutes leaves the list with its counts kept", async () => {
+  let now = NOW;
+  let checks = 0;
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    isBlockhashValid: async () => {
+      checks += 1;
+      return true;
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  now += 600000;
+  await settleOrders(deps);
+  assert.equal(checks, 2);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
 
 test("only one settle pass runs at a time", async () => {
