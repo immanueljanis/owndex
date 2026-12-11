@@ -433,10 +433,10 @@ function detectRequest(payload: string, forwardedFor: string): Request {
   return new Request("http://localhost/api/detect", { method: "POST", headers: { "x-forwarded-for": forwardedFor }, body: payload });
 }
 
-test("POST /api/detect rate limits one address to 30 calls a minute, the shared upstream limit under its own 60", async () => {
+test("POST /api/detect rate limits one address to 60 calls a minute", async () => {
   const statuses: number[] = [];
-  for (let i = 0; i < 30; i++) statuses.push((await POST(detectRequest("{}", `198.51.100.${i}, 203.0.113.7`))).status);
-  assert.deepEqual(statuses, Array(30).fill(400));
+  for (let i = 0; i < 60; i++) statuses.push((await POST(detectRequest("{}", `198.51.100.${i}, 203.0.113.7`))).status);
+  assert.deepEqual(statuses, Array(60).fill(400));
   const limited = await POST(detectRequest("{}", "198.51.100.99, 203.0.113.7"));
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).error.code, "RATE_LIMITED");
@@ -448,8 +448,8 @@ test("POST /api/detect allows one address 200 calls a day", async (t) => {
   t.after(() => clearRateLimits());
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
   const statuses: number[] = [];
-  for (let minute = 0; minute < 8; minute++) {
-    for (let i = 0; i < 25; i++) statuses.push((await POST(detectRequest("{}", "203.0.113.20"))).status);
+  for (let minute = 0; minute < 4; minute++) {
+    for (let i = 0; i < 50; i++) statuses.push((await POST(detectRequest("{}", "203.0.113.20"))).status);
     t.mock.timers.tick(60_000);
   }
   assert.deepEqual(statuses, Array(200).fill(400));

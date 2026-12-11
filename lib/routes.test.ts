@@ -69,13 +69,13 @@ function post(path: string, headers: Record<string, string>): Request {
 }
 
 const ROUTES: RouteCase[] = [
-  { name: "search", ownLimit: 120, upstream: true, expected: 400, call: (h) => search(get("/api/search?q=", h)) },
+  { name: "search", ownLimit: 120, upstream: false, expected: 400, call: (h) => search(get("/api/search?q=", h)) },
   { name: "brand", ownLimit: 120, upstream: true, expected: 400, call: (h) => brand(get("/api/brand/BAD", h), paramsOf({ id: "BAD" })) },
   { name: "best", ownLimit: 120, upstream: true, expected: 400, call: (h) => best(get("/api/best/BAD?usd=5", h), paramsOf({ id: "BAD" })) },
   { name: "wallet", ownLimit: 30, upstream: true, expected: 400, call: (h) => wallet(get("/api/wallet/abc", h), paramsOf({ address: "abc" })) },
-  { name: "detect", ownLimit: 60, upstream: true, expected: 400, call: (h) => detect(post("/api/detect", h)) },
+  { name: "detect", ownLimit: 60, upstream: false, expected: 400, call: (h) => detect(post("/api/detect", h)) },
   { name: "ask", ownLimit: 20, upstream: true, expected: 400, call: (h) => ask(post("/api/ask", h)) },
-  { name: "news", ownLimit: 30, upstream: false, expected: 404, call: (h) => news(get("/api/news/no-such-brand", h), paramsOf({ id: "no-such-brand" })) },
+  { name: "news", ownLimit: 30, upstream: true, expected: 404, call: (h) => news(get("/api/news/no-such-brand", h), paramsOf({ id: "no-such-brand" })) },
   { name: "swap order", ownLimit: 20, upstream: false, expected: 400, call: (h) => swapOrder(post("/api/swap/order", h)) },
   { name: "swap execute", ownLimit: 120, upstream: false, expected: 400, call: (h) => swapExecute(post("/api/swap/execute", h)) },
 ];
@@ -142,12 +142,12 @@ test("the routes that can reach CoinGecko or Jupiter share one limit of 30 calls
 
 test("a call that its own route limit refuses spends no unit of the shared upstream limit", async () => {
   const askRoute = UPSTREAM_ROUTES.find((route) => route.name === "ask")!;
-  const searchRoute = UPSTREAM_ROUTES.find((route) => route.name === "search")!;
+  const brandRoute = UPSTREAM_ROUTES.find((route) => route.name === "brand")!;
   for (let i = 0; i < askRoute.ownLimit; i++) assert.equal((await askRoute.call(from("203.0.113.7"))).status, 400);
   for (let i = 0; i < 10; i++) assert.equal((await askRoute.call(from("203.0.113.7"))).status, 429);
   for (let i = 0; i < UPSTREAM_LIMIT - askRoute.ownLimit; i++) {
-    assert.equal((await searchRoute.call(from("203.0.113.7"))).status, 400);
+    assert.equal((await brandRoute.call(from("203.0.113.7"))).status, 400);
   }
-  assert.equal((await searchRoute.call(from("203.0.113.7"))).status, 429);
+  assert.equal((await brandRoute.call(from("203.0.113.7"))).status, 429);
   assert.equal(networkCalls, 0);
 });
