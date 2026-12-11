@@ -70,14 +70,15 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
  * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
- * one day number at most the global count plus one. The global count passes the global cap only by late landings
+ * one day number at most the global count plus one. `results` holds final results and the expired markers of dead
+ * orders. The global count passes the global cap only by late landings
  * (`retake`), one per refunded order at most. A pending order holds its cap counts until it leaves `pending`,
  * results live 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
  * pass that runs, or null.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
-const results = new Map<string, { value: SwapResult; expiresAt: number }>();
+const results = new Map<string, { value: SwapResult | "expired"; expiresAt: number }>();
 const inFlight = new Map<string, Promise<SwapResult>>();
 const settling = new Map<string, Settling>();
 let settleRun: Promise<void> | null = null;
@@ -302,6 +303,20 @@ function end(requestId: string): void {
   settling.delete(requestId);
 }
 
+function orderExpired(): AppError {
+  return new AppError("ORDER_EXPIRED", "Order has expired");
+}
+
+/**
+ * Ends a dead order: gives its counts back once and keeps an expired marker for 10 minutes, so a repeat execute
+ * answers ORDER_EXPIRED, not ORDER_NOT_FOUND.
+ */
+function expire(requestId: string, order: Pending, deps: SwapDeps): void {
+  refundOnce(order);
+  results.set(requestId, { value: "expired", expiresAt: deps.now() + RESULT_TTL_MS });
+  end(requestId);
+}
+
 /**
  * Stores the final result for 10 minutes and ends the order. The order keeps its cap counts, and a refunded
  * order takes them again. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
@@ -367,9 +382,8 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     const again = await lookup(order, deps);
     if (again?.landed) return landed(requestId, order, again.err, deps);
     if (again !== null) throw outcomeUnknown();
-    refundOnce(order);
-    end(requestId);
-    throw new AppError("ORDER_EXPIRED", "Order has expired");
+    expire(requestId, order, deps);
+    throw orderExpired();
   }
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.status === "Failed") {
@@ -390,6 +404,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (bytes.length > MAX_TX_BYTES) throw invalid("signedTransaction is too large");
   prune(deps.now());
   const done = results.get(requestId);
+  if (done?.value === "expired") throw orderExpired();
   if (done) return done.value;
   const running = inFlight.get(requestId);
   if (running) return running;
@@ -404,7 +419,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
 /**
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
- * with no Jupiter call, for 10 minutes. A call for an order already in flight joins that run, even after the
+ * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way. A call for an order already in flight joins that run, even after the
  * order's 2 minutes passed, like a stored result. An order in the settle list, past its 2 minutes, takes the same checks
  * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
@@ -449,7 +464,7 @@ async function settleOne(id: string, entry: Settling, height: number, deps: Swap
     if (status?.landed) landed(id, order, status.err, deps);
     else {
       if (settling.get(id) !== entry) return;
-      if (status === null) refundOnce(order);
+      if (status === null) expire(id, order, deps);
       else {
         entry.attempts += 1;
         if (entry.attempts < SETTLE_ATTEMPTS) return;
