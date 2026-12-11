@@ -238,23 +238,34 @@ function newestFirst(a: NewsItem, b: NewsItem): number {
  * returned newest first. Each read is one `cgGet` call on the CoinGecko budget, with no cache of its own.
  * A coin id that CoinGecko does not know (404) is skipped. Any other failure, of the mint index or of one read, logs one
  * line with the status only and gives no items for that part, so web search can fill the free slots.
+ * The result says whether any such failure happened (`failed`) and holds the first BUSY answer of the CoinGecko budget (`busy`), if any.
  */
-async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]> {
+async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: NewsItem[]; failed: boolean; busy: AppError | null }> {
   const get = deps.cgGet ?? realCgGet;
+  let failed = false;
+  let busy: AppError | null = null;
+  const note = (err: unknown) => {
+    failed = true;
+    if (err instanceof AppError && err.code === "BUSY") busy ??= err;
+  };
   let coinIds: string[];
   try {
     const index = await (deps.loadMintIndex ?? realLoadMintIndex)();
     coinIds = [...new Set([...index.values()].filter((info) => info.rwaId === rwaId).map((info) => info.coinId))].slice(0, MAX_COIN_IDS);
   } catch (err) {
+    note(err);
     console.error(`news: CoinGecko version list failed, status ${failureStatus(err)}`);
-    return [];
+    return { items: [], failed, busy };
   }
   const read = async (path: "/insights" | "/news", coinId: string): Promise<unknown[]> => {
     try {
       const body = await get(path, { coin_id: coinId });
       return Array.isArray(body) ? body : [];
     } catch (err) {
-      if (!(err instanceof AppError && err.code === "NOT_FOUND")) console.error(`news: CoinGecko ${path} failed, status ${failureStatus(err)}`);
+      if (!(err instanceof AppError && err.code === "NOT_FOUND")) {
+        note(err);
+        console.error(`news: CoinGecko ${path} failed, status ${failureStatus(err)}`);
+      }
       return [];
     }
   };
@@ -272,7 +283,7 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]
     picked.push(item);
     if (picked.length === MAX_ITEMS) break;
   }
-  return picked.sort(newestFirst);
+  return { items: picked.sort(newestFirst), failed, busy };
 }
 
 /**
@@ -280,12 +291,18 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]
  * for the missing count, without a link that a CoinGecko item already has. A Claude failure (CONFIG_MISSING, BUSY or
  * UPSTREAM_ERROR) with CoinGecko items returns those items, logs the error code, and marks the answer partial. Without
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
+ * A failed CoinGecko read also marks the answer partial, so the failure does not stay for 6 hours.
+ * A BUSY answer of the CoinGecko budget skips Claude, because a call that spends paid web searches should not make up for a budget
+ * that is used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
-  const fromCoinGecko = await coinGeckoItems(entry.id, deps);
+  const { items: fromCoinGecko, failed, busy } = await coinGeckoItems(entry.id, deps);
   let web: NewsItem[] = [];
-  let partial = false;
-  if (fromCoinGecko.length < MAX_ITEMS) {
+  let partial = failed;
+  if (busy !== null) {
+    if (fromCoinGecko.length === 0) throw busy;
+    console.error("news: web search skipped, CoinGecko BUSY");
+  } else if (fromCoinGecko.length < MAX_ITEMS) {
     try {
       web = await fetchNews(entry, deps.client, MAX_ITEMS - fromCoinGecko.length, new Set(fromCoinGecko.map((item) => item.url)));
     } catch (err) {
@@ -311,8 +328,8 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * budget unit, and that model can search again. When the continuation finds a budget used up, it throws BUSY and the paid
  * first call is lost.
  * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a Claude
- * failure is cached for 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand
- * share one load.
+ * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
+ * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
  * Web links come only from the web search results of the same turn, never from model text, so the model cannot invent a
  * link. Without `deps.client` the key comes from ANTHROPIC_API_KEY. The key is checked before any budget unit is spent,
  * also with a fake client, so a missing key throws CONFIG_MISSING and spends nothing.

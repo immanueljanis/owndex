@@ -450,6 +450,126 @@ test("getNews logs a failed mint index and asks Claude for all 3 items", async (
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: CoinGecko version list failed, status 503"]]);
 });
 
+const TEN_MINUTES = 10 * 60 * 1000;
+const SIX_HOURS = 6 * 60 * 60 * 1000;
+
+test("getNews caches an answer for 10 minutes, not 6 hours, when a CoinGecko read failed, and asks again after that", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  t.mock.method(console, "error", () => {});
+  const cg = fakeCg({ "/news coca-cola-xstock": new AppError("UPSTREAM_ERROR", "CoinGecko request failed (500)") });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const first = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(first.items.map((item) => item.from), ["web"]);
+  t.mock.timers.tick(TEN_MINUTES - 1);
+  assert.deepEqual(await getNews("coca-cola", deps(client, cg.cgGet)), first);
+  assert.equal(calls.length, 1);
+  assert.equal(cg.calls.length, 2);
+  t.mock.timers.tick(1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(calls.length, 2);
+  assert.equal(cg.calls.length, 4);
+});
+
+test("getNews caches a full answer of 3 CoinGecko items for 10 minutes when one other CoinGecko read failed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  t.mock.method(console, "error", () => {});
+  const index = mintIndex([
+    ["coca-cola", "coca-cola-xstock"],
+    ["coca-cola", "coca-cola-ondo"],
+  ]);
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [insight("One", 1), insight("Two", 2), insight("Three", 3)],
+    "/news coca-cola-ondo": new AppError("UPSTREAM_ERROR", "CoinGecko request failed (500)"),
+  });
+  const { client, calls } = fakeClient(answer([], []));
+  assert.equal((await getNews("coca-cola", deps(client, cg.cgGet, index))).items.length, 3);
+  t.mock.timers.tick(TEN_MINUTES);
+  await getNews("coca-cola", deps(client, cg.cgGet, index));
+  assert.equal(cg.calls.length, 8);
+  assert.equal(calls.length, 0);
+});
+
+test("getNews caches a failed mint index answer for 10 minutes, not 6 hours", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  t.mock.method(console, "error", () => {});
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const failing = {
+    ...deps(client),
+    loadMintIndex: async (): Promise<Map<string, MintInfo>> => {
+      throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed (503)");
+    },
+  };
+  await getNews("coca-cola", failing);
+  t.mock.timers.tick(TEN_MINUTES - 1);
+  await getNews("coca-cola", failing);
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  await getNews("coca-cola", failing);
+  assert.equal(calls.length, 2);
+});
+
+test("getNews still caches an answer for 6 hours when CoinGecko only does not know a coin id", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": new AppError("NOT_FOUND", "CoinGecko request failed (404)"),
+    "/news coca-cola-xstock": new AppError("NOT_FOUND", "CoinGecko request failed (404)"),
+  });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  t.mock.timers.tick(SIX_HOURS - 1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(calls.length, 2);
+});
+
+test("getNews makes no Claude call when CoinGecko answers BUSY, and throws BUSY without CoinGecko items", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const busy = new AppError("BUSY", "Service is busy, try again later");
+  const cg = fakeCg({ "/insights coca-cola-xstock": busy, "/news coca-cola-xstock": busy });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  await assert.rejects(getNews("coca-cola", deps(client, cg.cgGet)), { code: "BUSY" });
+  await assert.rejects(getNews("coca-cola", deps(client, cg.cgGet)), { code: "BUSY" });
+  assert.equal(calls.length, 0);
+  assert.equal(cg.calls.length, 4);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), [
+    "news: CoinGecko /insights failed, status BUSY",
+    "news: CoinGecko /news failed, status BUSY",
+    "news: CoinGecko /insights failed, status BUSY",
+    "news: CoinGecko /news failed, status BUSY",
+  ]);
+  const unavailable = {
+    ...deps(client, cg.cgGet),
+    loadMintIndex: async (): Promise<Map<string, MintInfo>> => {
+      throw busy;
+    },
+  };
+  await assert.rejects(getNews("starbucks", unavailable), { code: "BUSY" });
+  assert.equal(calls.length, 0);
+});
+
+test("getNews returns the CoinGecko items without a Claude call when another CoinGecko read answers BUSY, and caches them 10 minutes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const log = t.mock.method(console, "error", () => {});
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [insight("Only insight", 1)],
+    "/news coca-cola-xstock": new AppError("BUSY", "Service is busy, try again later"),
+  });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const answered = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(answered.items.map((item) => item.title), ["Only insight"]);
+  assert.equal(answered.attribution, ATTRIBUTION);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ["news: CoinGecko /news failed, status BUSY", "news: web search skipped, CoinGecko BUSY"]);
+  t.mock.timers.tick(TEN_MINUTES - 1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(cg.calls.length, 2);
+  t.mock.timers.tick(1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(cg.calls.length, 4);
+});
+
 test("getNews drops an item whose url is not in the search results", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const real = "https://www.reuters.com/business/coca-cola-1";
