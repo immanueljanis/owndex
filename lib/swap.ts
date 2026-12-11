@@ -72,7 +72,7 @@ const SETTLE_INTERVAL_MS = 5000;
  * The least time from the fee payer signature to a blockhash check whose `false` counts as expired. `isBlockhashValid`
  * also answers `false` for a blockhash that the RPC node's finalized bank does not hold yet: a blockhash newer than
  * that bank, or a node behind the node that gave Jupiter the blockhash. On the public mainnet RPC, a new blockhash read
- * `false` at finalized commitment for about 0.4 s and then `true`, in 4 of 4 trials. Jupiter reads the blockhash
+ * `false` at finalized commitment in 7 of 8 trials, for about 0.4 s, and then `true`. Jupiter reads the blockhash
  * before the fee payer signs, so 90 s after the signature the blockhash is at least 90 s old, and a `false` means "too
  * new" only on a node whose finalized bank is more than 90 s old. The wait costs little: a blockhash lives 150 blocks,
  * at least about 60 s, and an order moves to the settle list 120 s after the signature.
