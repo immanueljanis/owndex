@@ -1,4 +1,4 @@
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
+import type { MintInfo } from "./mint-index.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
 import { getNews } from "./news.ts";
 import { GET } from "../app/api/news/[id]/route.ts";
@@ -14,8 +15,58 @@ const DAY_MS = 86_400_000;
 const LIST: RwaEntry[] = [
   { id: "coca-cola", symbol: "KO", name: "Coca-Cola", assetType: "stock" },
   { id: "starbucks", symbol: "SBUX", name: "Starbucks", assetType: "stock" },
+  { id: "nvidia", symbol: "NVDA", name: "NVIDIA", assetType: "stock" },
 ];
-const rwaList = readFileSync(new URL("./__fixtures__/rwas-list.json", import.meta.url), "utf8");
+const ATTRIBUTION = "Data by CoinGecko";
+
+function fixtureText(name: string): string {
+  return readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");
+}
+
+const rwaList = fixtureText("rwas-list.json");
+
+/**
+ * A mint index with one entry per pair of RWA id and coin id, as `loadMintIndex` returns it.
+ */
+function mintIndex(pairs: Array<[string | null, string]>): Map<string, MintInfo> {
+  return new Map(
+    pairs.map(([rwaId, coinId], i) => [`mint${i}`, { mint: `mint${i}`, coinId, symbol: "X", name: coinId, issuerId: "x", issuerName: "X", rwaId }]),
+  );
+}
+
+const INDEX = mintIndex([
+  ["coca-cola", "coca-cola-xstock"],
+  ["starbucks", "starbucks-xstock"],
+  ["nvidia", "nvidia-xstock"],
+]);
+
+/**
+ * A fake `cgGet` for `/insights` and `/news`. `replies` maps "<path> <coin_id>" to a body or an error to throw;
+ * any other call gets an empty list. `calls` records each "<path> <coin_id>".
+ */
+function fakeCg(replies: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  const cgGet = async (path: string, params: Record<string, string>) => {
+    const key = `${path} ${params.coin_id}`;
+    calls.push(key);
+    const reply = replies[key] ?? [];
+    if (reply instanceof Error) throw reply;
+    return reply;
+  };
+  return { cgGet, calls };
+}
+
+function daysAgo(days: number): string {
+  return new Date(Date.now() - days * DAY_MS).toISOString();
+}
+
+function insight(title: string, days: number, description = `What ${title} means.`) {
+  return { title, description, related_coin_ids: ["coca-cola-xstock"], posted_at: daysAgo(days) };
+}
+
+function cgNews(title: string, url: string, days: number, sourceName = "Tree News") {
+  return { title, url, image: "https://assets.coingecko.com/a.png", author: "a", posted_at: daysAgo(days), type: "news", source_name: sourceName, related_coin_ids: ["coca-cola-xstock"] };
+}
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
@@ -105,8 +156,12 @@ function fakeClient(...replies: unknown[]) {
   return { client: client as never, calls };
 }
 
-function deps(client: never) {
-  return { client, loadRwaList: async () => LIST };
+/**
+ * The deps of `getNews` for a test: the fake client, the test RWA list and mint index, and a fake `cgGet` that by default
+ * finds no CoinGecko item, so Claude is asked for all 3 items.
+ */
+function deps(client: never, cg: ReturnType<typeof fakeCg>["cgGet"] = fakeCg().cgGet, index: Map<string, MintInfo> = INDEX) {
+  return { client, loadRwaList: async () => LIST, loadMintIndex: async () => index, cgGet: cg };
 }
 
 const URLS = [1, 2, 3, 4, 5].map((n) => `https://www.reuters.com/business/coca-cola-${n}`);
@@ -114,13 +169,18 @@ const URLS = [1, 2, 3, 4, 5].map((n) => `https://www.reuters.com/business/coca-c
 test("getNews keeps at most 3 items", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const { client, calls } = fakeClient(answer(URLS.map((url) => result(url)), URLS.map(why)));
-  const { items } = await getNews("coca-cola", deps(client));
+  const cg = fakeCg();
+  const answered = await getNews("coca-cola", deps(client, cg.cgGet));
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items"]]);
-  assert.deepEqual(items, [
-    { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.` },
-    { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[1]} matters.` },
-    { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[2]} matters.` },
-  ]);
+  assert.deepEqual(answered, {
+    items: [
+      { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+      { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[1]} matters.`, from: "web" },
+      { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[2]} matters.`, from: "web" },
+    ],
+  });
+  assert.deepEqual(cg.calls.sort(), ["/insights coca-cola-xstock", "/news coca-cola-xstock"]);
+  assert.match(JSON.stringify(calls[0].messages[0].content), /up to 3 news items/);
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "claude-opus-5-5");
@@ -139,6 +199,255 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.equal(params.messages[0].role, "user");
   assert.match(JSON.stringify(params.messages[0].content), /Coca-Cola/);
   assert.match(JSON.stringify(params.messages[0].content), /KO/);
+});
+
+test("getNews answers from 3 CoinGecko items with no Claude call, no key and no budget, and caches them 6 hours", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const log = t.mock.method(console, "error", () => {});
+  delete process.env.ANTHROPIC_API_KEY;
+  process.env.NEWS_DAILY_CAP = "1";
+  process.env.AI_DAILY_CAP = "1";
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [insight("Insight one", 1), insight("Insight two", 2)],
+    "/news coca-cola-xstock": [cgNews("News one", "https://www.kucoin.com/a", 3)],
+  });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const answered = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(answered, {
+    items: [
+      { title: "Insight one", url: null, source: "CoinGecko", publishedAt: daysAgo(1), whyItMatters: "What Insight one means.", from: "coingecko" },
+      { title: "Insight two", url: null, source: "CoinGecko", publishedAt: daysAgo(2), whyItMatters: "What Insight two means.", from: "coingecko" },
+      { title: "News one", url: "https://www.kucoin.com/a", source: "Tree News", publishedAt: daysAgo(3), whyItMatters: null, from: "coingecko" },
+    ],
+    attribution: ATTRIBUTION,
+  });
+  assert.equal(calls.length, 0);
+  assert.equal(log.mock.callCount(), 0);
+  assert.doesNotThrow(() => enforceBudget("news", 1, DAY_MS));
+  assert.doesNotThrow(() => enforceBudget("ai", 1, DAY_MS));
+  t.mock.timers.tick(6 * 60 * 60 * 1000 - 1);
+  assert.deepEqual(await getNews("coca-cola", deps(client, cg.cgGet)), answered);
+  assert.equal(cg.calls.length, 2);
+  t.mock.timers.tick(1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(cg.calls.length, 4);
+});
+
+test("getNews asks Claude only for the missing items and skips a link that CoinGecko already gave", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const known = "https://www.kucoin.com/announcement/ko";
+  const cg = fakeCg({ "/news coca-cola-xstock": [cgNews("Listing news", known, 1), cgNews("Listing news, second copy", known, 2)] });
+  const { client, calls } = fakeClient(answer([result(known), ...URLS.slice(0, 3).map((url) => result(url))], [why(known), ...URLS.slice(0, 3).map(why)]));
+  const answered = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(
+    answered.items.map(({ url, from }) => ({ url, from })),
+    [
+      { url: known, from: "coingecko" },
+      { url: URLS[0], from: "web" },
+      { url: URLS[1], from: "web" },
+    ],
+  );
+  assert.equal(answered.attribution, ATTRIBUTION);
+  assert.equal(calls.length, 1);
+  assert.match(JSON.stringify(calls[0].messages[0].content), /up to 2 news items/);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 4 reported items"]]);
+});
+
+test("getNews returns the CoinGecko items without ANTHROPIC_API_KEY and caches them 10 minutes only", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const log = t.mock.method(console, "error", () => {});
+  delete process.env.ANTHROPIC_API_KEY;
+  const cg = fakeCg({ "/insights coca-cola-xstock": [insight("Only insight", 1)] });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const answered = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(answered.items.map((item) => item.title), ["Only insight"]);
+  assert.equal(answered.attribution, ATTRIBUTION);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: web search skipped, CONFIG_MISSING"]]);
+  t.mock.timers.tick(10 * 60 * 1000 - 1);
+  await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.equal(cg.calls.length, 2);
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  t.mock.timers.tick(1);
+  const filled = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(filled.items.map((item) => item.from), ["coingecko", "web"]);
+  assert.equal(cg.calls.length, 4);
+});
+
+test("getNews returns the CoinGecko items when Claude is busy or fails, logs the code, and caches them 10 minutes, not 6 hours", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const log = t.mock.method(console, "error", () => {});
+  process.env.NEWS_DAILY_CAP = "1";
+  enforceBudget("news", 1, DAY_MS);
+  const cg = fakeCg({ "/news starbucks-xstock": [cgNews("Starbucks news", "https://a.example/sbux", 1)] });
+  const { client, calls } = fakeClient(async () => {
+    throw new Error("upstream body sk-ant-SECRET");
+  });
+  const busy = await getNews("starbucks", deps(client, cg.cgGet));
+  assert.deepEqual(busy, {
+    items: [{ title: "Starbucks news", url: "https://a.example/sbux", source: "Tree News", publishedAt: daysAgo(1), whyItMatters: null, from: "coingecko" }],
+    attribution: ATTRIBUTION,
+  });
+  assert.equal(calls.length, 0);
+  t.mock.timers.tick(10 * 60 * 1000 - 1);
+  assert.deepEqual(await getNews("starbucks", deps(client, cg.cgGet)), busy);
+  assert.equal(cg.calls.length, 2);
+  t.mock.timers.tick(1);
+  process.env.NEWS_DAILY_CAP = "5";
+  assert.deepEqual((await getNews("starbucks", deps(client, cg.cgGet))).items, busy.items);
+  assert.equal(calls.length, 1);
+  assert.equal(cg.calls.length, 4);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [
+    ["news: web search skipped, BUSY"],
+    ["news: request failed, status none"],
+    ["news: web search skipped, UPSTREAM_ERROR"],
+  ]);
+});
+
+test("getNews drops a CoinGecko entry without a usable title, date or https link, and cleans its text", async () => {
+  const long = "y".repeat(300);
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [
+      null,
+      "text",
+      { ...insight("x", 1), title: 5 },
+      { ...insight("x", 1), title: " \u200b\u2028 " },
+      { ...insight("No date", 1), posted_at: "yesterday" },
+      { ...insight("Number date", 1), posted_at: 5 },
+      { ...insight("\u202eClean\u2028 me\u0007", 1), description: ` \u200b ` },
+      { ...insight(long, 2), description: long },
+    ],
+    "/news coca-cola-xstock": [
+      cgNews("Plain http", "http://a.example/x", 1),
+      cgNews("Too long", `https://a.example/${"a".repeat(2048)}`, 1),
+      { ...cgNews("No url", "https://a.example/y", 1), url: null },
+      cgNews("No source name", "https://www.example.org/z", 3, " \u200b "),
+    ],
+    "/insights starbucks-xstock": { error: "not a list" },
+  });
+  const { client } = fakeClient(answer([], []));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(
+    items.map(({ title, source, whyItMatters, url }) => ({ title, source, whyItMatters, url })),
+    [
+      { title: "Clean me", source: "CoinGecko", whyItMatters: null, url: null },
+      { title: "y".repeat(200), source: "CoinGecko", whyItMatters: "y".repeat(200), url: null },
+      { title: "No source name", source: "example.org", whyItMatters: null, url: "https://www.example.org/z" },
+    ],
+  );
+  assert.deepEqual(await getNews("starbucks", deps(client, cg.cgGet)), { items: [] });
+});
+
+test("getNews keeps CoinGecko items from the last 30 days, insights first, one per title, newest first", async () => {
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [insight("Too old", 31), insight("Insight A", 2), insight("Same Title", 3)],
+    "/news coca-cola-xstock": [cgNews("News C", "https://a.example/c", 1), cgNews("same title", "https://a.example/same", 0.05), cgNews("News B", "https://a.example/b", 0.1)],
+    "/insights starbucks-xstock": [insight("Out of window", 31), insight("In window", 29)],
+  });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(
+    items.map(({ title, url }) => ({ title, url })),
+    [
+      { title: "News B", url: "https://a.example/b" },
+      { title: "Insight A", url: null },
+      { title: "Same Title", url: null },
+    ],
+  );
+  assert.equal(calls.length, 0);
+  const starbucks = await getNews("starbucks", deps(client, cg.cgGet));
+  assert.deepEqual(starbucks.items.map((item) => item.title), ["In window", `Title of ${URLS[0]}`]);
+  assert.equal(calls.length, 1);
+});
+
+test("getNews reads the recorded CoinGecko insights and news answers", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const insights = JSON.parse(fixtureText("insights-nvidia-xstock.json"));
+  const news = JSON.parse(fixtureText("news-nvidia-xstock.json"));
+  const cg = fakeCg({ "/insights nvidia-xstock": insights, "/news nvidia-xstock": news });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const answered = await getNews("nvidia", deps(client, cg.cgGet));
+  assert.deepEqual(answered.items.slice(0, 2), [
+    {
+      title: "NVIDIA xStock (NVDAX) Tokenized Balance Adjustment Announced",
+      url: null,
+      source: "CoinGecko",
+      publishedAt: "2026-12-01T22:56:27.918Z",
+      whyItMatters: insights[0].description,
+      from: "coingecko",
+    },
+    { title: news[0].title, url: news[0].url, source: "Tree News", publishedAt: "2026-12-01T22:25:00.000Z", whyItMatters: null, from: "coingecko" },
+  ]);
+  assert.equal(answered.items[2].from, "web");
+  assert.equal(answered.items.length, 3);
+  assert.equal(answered.attribution, ATTRIBUTION);
+  assert.match(JSON.stringify(calls[0].messages[0].content), /up to 1 news item\b/);
+});
+
+test("getNews reads CoinGecko for at most 3 version coin ids of the brand from the mint index", async () => {
+  const index = mintIndex([
+    ["coca-cola", "coca-cola-xstock"],
+    ["starbucks", "starbucks-xstock"],
+    ["coca-cola", "coca-cola-ondo-tokenized-stock"],
+    ["coca-cola", "coca-cola-xstock"],
+    [null, "unknown-xstock"],
+    ["coca-cola", "coca-cola-bstock"],
+    ["coca-cola", "coca-cola-robinhood"],
+  ]);
+  const cg = fakeCg();
+  const { client } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  await getNews("coca-cola", deps(client, cg.cgGet, index));
+  assert.deepEqual(cg.calls.sort(), [
+    "/insights coca-cola-bstock",
+    "/insights coca-cola-ondo-tokenized-stock",
+    "/insights coca-cola-xstock",
+    "/news coca-cola-bstock",
+    "/news coca-cola-ondo-tokenized-stock",
+    "/news coca-cola-xstock",
+  ]);
+});
+
+test("getNews skips a coin id that CoinGecko does not know and logs any other CoinGecko failure with its status only", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const index = mintIndex([
+    ["coca-cola", "coca-cola-xstock"],
+    ["coca-cola", "coca-cola-ondo"],
+    ["coca-cola", "coca-cola-bstock"],
+  ]);
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": new AppError("NOT_FOUND", "CoinGecko request failed (404)"),
+    "/news coca-cola-xstock": new AppError("NOT_FOUND", "CoinGecko request failed (404)"),
+    "/insights coca-cola-ondo": [insight("Ondo insight", 1)],
+    "/news coca-cola-ondo": new AppError("UPSTREAM_ERROR", "CoinGecko request failed (500)"),
+    "/insights coca-cola-bstock": new Error("socket closed SECRET-UPSTREAM"),
+  });
+  const { client, calls } = fakeClient(answer([result(URLS[0]), result(URLS[1])], [why(URLS[0]), why(URLS[1])]));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet, index));
+  assert.deepEqual(items.map((item) => item.title), ["Ondo insight", `Title of ${URLS[0]}`, `Title of ${URLS[1]}`]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]).sort(), [
+    "news: CoinGecko /insights failed, status none",
+    "news: CoinGecko /news failed, status 500",
+  ]);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /SECRET/);
+});
+
+test("getNews logs a failed mint index and asks Claude for all 3 items", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const cg = fakeCg();
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const failing = {
+    ...deps(client, cg.cgGet),
+    loadMintIndex: async (): Promise<Map<string, MintInfo>> => {
+      throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed (503)");
+    },
+  };
+  const { items } = await getNews("coca-cola", failing);
+  assert.equal(items.length, 1);
+  assert.equal(cg.calls.length, 0);
+  assert.equal(calls.length, 1);
+  assert.match(JSON.stringify(calls[0].messages[0].content), /up to 3 news items/);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: CoinGecko version list failed, status 503"]]);
 });
 
 test("getNews drops an item whose url is not in the search results", async (t) => {
@@ -455,16 +764,45 @@ function newsRequest(id: string, headers: Record<string, string>) {
   return GET(new Request(`http://localhost/api/news/${id}`, { headers }), { params: Promise.resolve({ id }) });
 }
 
-test("GET /api/news/[id] answers 200 with the items through the real SDK client", async (t) => {
-  await loadRwaList({ fetch: async () => new Response(rwaList) });
+/**
+ * Replaces the global fetch for CoinGecko URLs only: the RWA list, one issuer for the mint index, and the given bodies
+ * for other paths such as `/insights` (an empty list when not given). Every other URL, such as the local fake Claude API,
+ * goes to the real fetch. Returns each CoinGecko path with its query.
+ */
+function fakeCoinGeckoFetch(t: TestContext, bodies: Record<string, unknown>): string[] {
+  const realFetch = globalThis.fetch;
+  const paths: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname !== "pro-api.coingecko.com") return realFetch(input, init);
+    const path = url.pathname.replace(/^\/api\/v3/, "");
+    paths.push(`${path}${url.search}`);
+    if (path === "/rwas/list") return new Response(rwaList);
+    if (path === "/rwas/issuers/list") return Response.json([{ id: "xstocks-ecosystem", name: "xStocks" }]);
+    if (path === "/rwas/issuers/xstocks-ecosystem") return new Response(fixtureText("issuer-xstocks.json"));
+    return Response.json(bodies[path] ?? []);
+  });
+  return paths;
+}
+
+test("GET /api/news/[id] answers 200 with CoinGecko and web items through the real fetch and SDK paths", async (t) => {
+  const recent = insight("Coca-Cola insight", 1);
+  const cgPaths = fakeCoinGeckoFetch(t, { "/insights": [recent] });
   const requests = await fakeApi(t, answer([result(URLS[0], "Coca-Cola news")], [why(URLS[0])]));
   const res = await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.50" });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(await res.json(), {
-    items: [{ title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.` }],
+    items: [
+      { title: "Coca-Cola insight", url: null, source: "CoinGecko", publishedAt: recent.posted_at, whyItMatters: "What Coca-Cola insight means.", from: "coingecko" },
+      { title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+    ],
+    attribution: ATTRIBUTION,
   });
+  assert.ok(cgPaths.includes("/insights?coin_id=coca-cola-xstock"), cgPaths.join(" "));
+  assert.ok(cgPaths.includes("/news?coin_id=coca-cola-xstock"), cgPaths.join(" "));
   assert.equal(requests.length, 1);
+  assert.match(JSON.stringify(requests[0].body.messages[0].content), /up to 2 news items/);
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
   assert.equal(requests[0].body.model, "claude-opus-5-5");
