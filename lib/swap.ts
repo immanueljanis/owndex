@@ -564,35 +564,36 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
 }
 
 /**
- * Settles one order of the settle list. While the block height is still valid, it waits without a lookup. Past it,
- * the blockhash check (`expiredAt`) comes first, and only an expired blockhash leads to the lookup, so the lookup sees
- * every block that can hold the transaction. Landed stores its result and keeps the counts, also when execute ended
- * the order meanwhile (a refunded order takes its counts again, a kept one stays kept and its result follows the
- * chain). Not found from a node at or past the check's slot gives the counts back once. An unknown outcome (an order
- * signed less than 90 s ago, which a pass sees only after the clock stepped back, a valid blockhash, a failed blockhash
- * check, an answer without a slot, a lookup from an earlier slot, a failed lookup or a processed status) waits for a
- * later pass, and when it is still unknown 10 minutes after the order entered the
- * list, the order leaves with its counts kept. `now` is the time the pass started. Apart from a landing, an order that
- * left the list meanwhile (ended or dropped) stays as it is.
+ * Settles one order of the settle list whose block height passed. The blockhash check (`expiredAt`) comes first, and
+ * only an expired blockhash leads to the lookup, so the lookup sees every block that can hold the transaction. Landed
+ * stores its result and keeps the counts, also when execute ended the order meanwhile (a refunded order takes its
+ * counts again, a kept one stays kept and its result follows the chain). Not found from a node at or past the check's
+ * slot gives the counts back once. An unknown outcome (an order signed less than 90 s ago, which a pass sees only after
+ * the clock stepped back, a valid blockhash, a failed blockhash check, an answer without a slot, a lookup from an
+ * earlier slot, a failed lookup or a processed status) waits for a later pass. Apart from a landing, an order that left
+ * the list meanwhile (ended or dropped) stays as it is.
  */
-async function settleOne(id: string, entry: Settling, height: number, now: number, deps: SwapDeps): Promise<void> {
-  if (height <= entry.order.lastValidBlockHeight) return;
+async function settleOne(id: string, entry: Settling, deps: SwapDeps): Promise<void> {
   const checkSlot = await expiredAt(entry.order, deps);
   const found = checkSlot === null ? undefined : await lookup(entry.order, deps);
   if (found?.value?.landed) landed(id, entry.order, found.value.err, deps);
   else if (settling.get(id) !== entry) return;
   else if (checkSlot !== null && notFoundSince(found, checkSlot)) expire(id, entry.order, deps);
-  else if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
 }
 
 /**
- * One settle pass: one block height read, then the 20 oldest orders of the settle list, one blockhash check and one
- * status lookup each at most.
+ * One settle pass. First, with no RPC call, every order that entered the list 10 minutes or more before `now` (the
+ * time the pass started) leaves it with its counts kept, whatever its block height, so an order whose outcome stays
+ * unknown never stays for ever. Then one block height read, and the 20 oldest orders whose `lastValidBlockHeight` is
+ * below that height, one blockhash check and one status lookup each at most. Orders whose height is still valid wait
+ * without a lookup and never take a batch slot, so they cannot stall the orders behind them.
  */
 async function settlePass(deps: SwapDeps, now: number): Promise<void> {
+  for (const [id, entry] of settling) if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
-  for (const [id, entry] of [...settling].slice(0, SETTLE_BATCH)) await settleOne(id, entry, height, now, deps);
+  const ready = [...settling].filter(([, entry]) => entry.order.lastValidBlockHeight < height).slice(0, SETTLE_BATCH);
+  for (const [id, entry] of ready) await settleOne(id, entry, deps);
 }
 
 /**
