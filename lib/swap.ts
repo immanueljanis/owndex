@@ -71,10 +71,9 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
  * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
- * one day number at most the global count plus one. `results` holds final results and the expired markers of dead
- * orders. The global count passes the global cap only by late landings
- * (`retake`), one per refunded order at most. A pending order holds its cap counts until it leaves `pending`,
- * results live 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
+ * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
+ * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
+ * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
  * pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
@@ -260,6 +259,10 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * the finalized block height passed `lastValidBlockHeight`. A dead order gives both counts back once, through
  * `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order, a final result, an outcome still unknown 10 minutes
  * after the order entered the settle list, or a full settle list keep the counts.
+ * A refunded order whose swap lands after all takes its counts again, without the limit check.
+ * Known limits: `lastValidBlockHeight` comes from Jupiter's answer and is trusted as it is. A definite Jupiter failure
+ * keeps the counts, although the swap never landed; only the wallet owner can reach that path, because execute needs
+ * the wallet's signature.
  * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
  * funded and keep its rent.
  * The signed order waits 2 minutes for `executeOrder` and then moves to the settle list. A guard rejection has a fixed
@@ -320,8 +323,10 @@ function expire(requestId: string, order: Pending, deps: SwapDeps): void {
 }
 
 /**
- * Stores the final result for 10 minutes and ends the order. The order keeps its cap counts, and a refunded
- * order takes them again. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
+ * Stores the final result for 10 minutes and ends the order. The order keeps its cap counts, and a refunded order
+ * takes them again: after a landing because its slots are spent, and after a definite Jupiter failure because a final
+ * result keeps the counts. `error` is a fixed server text for a failed swap and null for a success, never an upstream
+ * string.
  */
 function finish(
   requestId: string,
@@ -421,8 +426,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
 /**
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
- * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way. A call for an order already in flight joins that run, even after the
- * order's 2 minutes passed, like a stored result. An order in the settle list, past its 2 minutes, takes the same checks
+ * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
+ * A call for an order already in flight joins that run, even after the order's 2 minutes passed, like a stored result. An order in the settle list, past its 2 minutes, takes the same checks
  * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
