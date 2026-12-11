@@ -5,6 +5,21 @@ import type { Fetch } from "./cg.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
+const MIN_USD = 1;
+const MAX_USD = 10000;
+const USDC_UNITS = 1e6;
+
+/**
+ * Turns a USD buy amount into raw USDC units (6 decimals), rounded to the nearest unit.
+ * The one home of the buy limits: under 1 USD throws AMOUNT_TOO_SMALL; over 10000 USD or not a finite number throws INVALID_INPUT.
+ */
+export function toRawUsdc(usd: number): bigint {
+  if (!Number.isFinite(usd)) throw new AppError("INVALID_INPUT", "usd must be a number");
+  if (usd < MIN_USD) throw new AppError("AMOUNT_TOO_SMALL", `usd must be at least ${MIN_USD}`);
+  if (usd > MAX_USD) throw new AppError("INVALID_INPUT", `usd must be at most ${MAX_USD}`);
+  return BigInt(Math.round(usd * USDC_UNITS));
+}
+
 const BASE_URL = "https://api.jup.ag/swap/v2";
 const TIMEOUT_MS = 8000;
 const EXECUTE_TIMEOUT_MS = 40000;
