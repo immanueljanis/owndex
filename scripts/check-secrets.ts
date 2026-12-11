@@ -23,6 +23,8 @@ export const PUBLIC_ENV_KEYS = [
   "BASE_URL",
   "NEWS_MODEL",
   "NEWS_DAILY_CAP",
+  "ASK_MODEL",
+  "ASK_DAILY_CAP",
 ];
 
 function isCheckable(value: string | undefined): value is string {
