@@ -133,6 +133,18 @@ export async function getSignatureStatus(
   return { landed, err: status.err };
 }
 
+/**
+ * Reads with `isBlockhashValid` at finalized commitment whether a transaction with `blockhash` (base58) can still land:
+ * false means the finalized bank already counts the blockhash as expired, so no later block can take the transaction.
+ * A result without a boolean `value` throws UPSTREAM_ERROR. Callers pass a blockhash from a message the server signed.
+ */
+export async function isBlockhashValid(blockhash: string, deps: { fetch?: Fetch } = {}): Promise<boolean> {
+  const result = await rpc<unknown>("isBlockhashValid", [blockhash, { commitment: "finalized" }], deps);
+  const value = isRecord(result) ? result.value : undefined;
+  if (typeof value !== "boolean") throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid blockhash status");
+  return value;
+}
+
 function positive(value: unknown): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) throw badMint();
