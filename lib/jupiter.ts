@@ -11,7 +11,8 @@ const USDC_UNITS = 1e6;
 
 /**
  * Turns a USD buy amount into raw USDC units (6 decimals), rounded to the nearest unit.
- * The one home of the buy limits: under 1 USD throws AMOUNT_TOO_SMALL; over 10000 USD or not a finite number throws INVALID_INPUT.
+ * The one home of the buy limits: under 1 USD throws AMOUNT_TOO_SMALL; over 10000 USD or not a finite number throws
+ * INVALID_INPUT.
  */
 export function toRawUsdc(usd: number): bigint {
   if (!Number.isFinite(usd)) throw new AppError("INVALID_INPUT", "usd must be a number");
@@ -124,7 +125,8 @@ function toQuote(body: Record<string, unknown>): Quote {
  * Returns null when Jupiter has no route for the pair, which is a 400 with the error "Failed to get quotes".
  * Any other failure, such as 429, 5xx, another 400 or a malformed body, throws UPSTREAM_ERROR.
  * The result, including null, is cached for 20 seconds by its parameters.
- * Expired entries are pruned once the shared cache holds more than 5000 keys, so a user-chosen amount cannot grow it for ever.
+ * Expired entries are pruned once the shared cache holds more than 5000 keys, so a user-chosen amount cannot grow it
+ * for ever.
  */
 export function quote(
   p: { inputMint: string; outputMint: string; amount: bigint },
@@ -180,8 +182,9 @@ export async function getOrder(
 
 /**
  * Sends a signed order transaction to Jupiter, which lands it and waits for the result.
- * A failed swap is a normal answer: it returns status "Failed" with Jupiter's code, and so does a 4xx that carries a code.
- * Only an integer code of 0 or below counts as a Jupiter result code. A gateway error such as { code: 401 } is not a swap result.
+ * A failed swap is a normal answer: it returns status "Failed" with Jupiter's code, and so does a 4xx that carries a
+ * code. Only an integer code of 0 or below counts as a Jupiter result code. A gateway error such as { code: 401 } is
+ * not a swap result.
  * 429, 5xx, a network failure or a body without such a code throw UPSTREAM_ERROR, because the outcome is then unknown.
  */
 export async function execute(
