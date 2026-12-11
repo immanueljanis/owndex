@@ -6,7 +6,7 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, type ExecuteResult, type Order } from "./jupiter.ts";
-import { createOrder, executeOrder, resetSwapState, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
+import { createOrder, executeOrder, realSwapDeps, resetSwapState, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 
 const MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const JUPITER = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
@@ -1134,4 +1134,22 @@ test("settle passes start at most once per 5 seconds", async () => {
   now += 1;
   await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
   assert.equal(heightReads, 2);
+});
+
+test("realSwapDeps reads the block height at finalized commitment", async () => {
+  const saved = process.env.FEE_PAYER_SECRET_KEY;
+  process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
+  const bodies: unknown[] = [];
+  const fetchMock = mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 123 }));
+  });
+  try {
+    assert.equal(await realSwapDeps().getBlockHeight(), 123);
+    assert.deepEqual(bodies, [{ jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] }]);
+  } finally {
+    fetchMock.mock.restore();
+    if (saved === undefined) delete process.env.FEE_PAYER_SECRET_KEY;
+    else process.env.FEE_PAYER_SECRET_KEY = saved;
+  }
 });
