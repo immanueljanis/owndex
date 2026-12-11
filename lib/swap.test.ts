@@ -14,6 +14,7 @@ const MEMO = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const DAY_MS = 86400000;
 const NOW = Date.UTC(2026, 11, 11, 12);
 const LAST_VALID = 1000;
+const SLOT = 500;
 const SUCCESS: ExecuteResult = { status: "Success", signature: null, code: 0, error: null };
 const feePayer = Keypair.generate();
 const user = Keypair.generate();
@@ -23,6 +24,15 @@ const UNKNOWN = { code: "OUTCOME_UNKNOWN", message: "Swap outcome is not known y
 const log = mock.method(console, "error", () => {});
 
 type OrderParams = Parameters<SwapDeps["getOrder"]>[0];
+type Status = { landed: boolean; err: unknown } | null;
+type Lookup = (signature: string) => Promise<Status>;
+type Check = (blockhash: string) => Promise<boolean>;
+
+/**
+ * Test deps take a lookup and a blockhash check that answer the value only; `fake` adds the slot `SLOT` to each
+ * answer. A test of the slot rule sets `deps.getSignatureStatus` or `deps.isBlockhashValid` itself.
+ */
+type FakeOver = Omit<Partial<SwapDeps>, "getSignatureStatus" | "isBlockhashValid"> & { getSignatureStatus?: Lookup; isBlockhashValid?: Check };
 
 function b64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64");
@@ -50,7 +60,7 @@ function orderFor(p: OrderParams, programId = JUPITER): Order {
   return { transaction: unsignedTx(p.taker, programId), requestId: randomUUID(), outAmount: 4242n, lastValidBlockHeight: LAST_VALID, router: "metis" };
 }
 
-function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
+function fake(over: FakeOver = {}, programId = JUPITER) {
   const calls = {
     getOrder: [] as OrderParams[],
     execute: [] as { signedTransaction: string; requestId: string }[],
@@ -59,6 +69,17 @@ function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
     blockhash: [] as string[],
   };
   const orders: Order[] = [];
+  const {
+    getSignatureStatus = async (signature: string) => {
+      calls.status.push(signature);
+      return null;
+    },
+    isBlockhashValid = async (blockhash: string) => {
+      calls.blockhash.push(blockhash);
+      return false;
+    },
+    ...rest
+  } = over;
   const deps: SwapDeps = {
     isStockMint: async (mint) => mint === MINT,
     getOrder: async (p) => {
@@ -78,18 +99,12 @@ function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
       return { ok: true };
     },
     getBlockHeight: async () => LAST_VALID - 10,
-    getSignatureStatus: async (signature) => {
-      calls.status.push(signature);
-      return null;
-    },
-    isBlockhashValid: async (blockhash) => {
-      calls.blockhash.push(blockhash);
-      return false;
-    },
+    getSignatureStatus: async (signature) => ({ value: await getSignatureStatus(signature), slot: SLOT }),
+    isBlockhashValid: async (blockhash) => ({ value: await isBlockhashValid(blockhash), slot: SLOT }),
     now: () => NOW,
     dailyCap: 10,
     globalDailyCap: 200,
-    ...over,
+    ...rest,
   };
   return { deps, calls, orders };
 }
@@ -241,7 +256,7 @@ test("createOrder gives the caps back when it fails before the fee payer signs",
   const noRoute = async (): Promise<never> => {
     throw new AppError("NO_ROUTE", "none");
   };
-  const failures: [Partial<SwapDeps>, OrderInput, string][] = [
+  const failures: [FakeOver, OrderInput, string][] = [
     [{}, { ...buy(), mint: USDC_MINT }, "UNKNOWN_MINT"],
     [{}, buy("0.5"), "AMOUNT_TOO_SMALL"],
     [{}, { ...buy(), side: "sell", amount: "0" }, "INVALID_INPUT"],
@@ -430,7 +445,7 @@ test("executeOrder reports a swap that lands between the first lookup and the ex
 });
 
 test("executeOrder keeps an expired order when the lookup after the height read fails or is processed", async () => {
-  const seconds: SwapDeps["getSignatureStatus"][] = [
+  const seconds: Lookup[] = [
     async () => {
       throw new AppError("UPSTREAM_ERROR", "rpc down");
     },
@@ -464,7 +479,7 @@ test("executeOrder still sends an order at its last valid block height", async (
 });
 
 test("executeOrder keeps an expired order whose outcome is unknown and reports it once the signature lands", async () => {
-  let lookup: SwapDeps["getSignatureStatus"] = async () => {
+  let lookup: Lookup = async () => {
     throw new AppError("UPSTREAM_ERROR", "rpc down");
   };
   const { deps, calls } = fake({ getSignatureStatus: (signature) => lookup(signature), getBlockHeight: async () => LAST_VALID + 1 });
@@ -619,7 +634,7 @@ test("executeOrder reports a landed swap even after its block height passed", as
 });
 
 test("executeOrder looks up the payer signature and calls Jupiter when it is not found or the lookup fails", async () => {
-  const lookups: SwapDeps["getSignatureStatus"][] = [
+  const lookups: Lookup[] = [
     async () => null,
     async () => {
       throw new AppError("UPSTREAM_ERROR", "rpc down");
@@ -770,8 +785,6 @@ test("a newline or other control character in upstream text never reaches the lo
   assert.ok(lines[0].endsWith("line one swap: forged line   [31m end"));
 });
 
-type Status = { landed: boolean; err: unknown } | null;
-
 test("settling gives the caps back for orders that never land", async () => {
   let now = NOW;
   let height = LAST_VALID - 10;
@@ -808,7 +821,7 @@ test("settling keeps the count of an order that landed, with or without an error
 
 test("settling gives up on an unknown order 10 minutes after it entered the list and keeps the count", async () => {
   let now = NOW;
-  let lookup: SwapDeps["getSignatureStatus"] = async () => {
+  let lookup: Lookup = async () => {
     throw new AppError("UPSTREAM_ERROR", "rpc down");
   };
   const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: (s) => lookup(s) });
@@ -1313,7 +1326,7 @@ test("a settle pass starts again after the clock steps back", async () => {
 });
 
 test("after one send to Jupiter, a failed or processed lookup never sends the order again, and not found does", async () => {
-  let lookup: SwapDeps["getSignatureStatus"] = async () => null;
+  let lookup: Lookup = async () => null;
   let sent = 0;
   const { deps } = fake({
     getSignatureStatus: (signature) => lookup(signature),
@@ -1327,7 +1340,7 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
   const input = { requestId, signedTransaction: signed };
   await assert.rejects(executeOrder(input, deps), UNKNOWN);
   assert.equal(sent, 1);
-  const unknown: SwapDeps["getSignatureStatus"][] = [
+  const unknown: Lookup[] = [
     async () => {
       throw new AppError("UPSTREAM_ERROR", "rpc down");
     },
@@ -1350,7 +1363,7 @@ function blockhashOf(transaction: string): string {
 
 test("executeOrder calls an order dead only when its blockhash expired too, and checks it before the last lookup", async () => {
   let now = NOW;
-  let check: SwapDeps["isBlockhashValid"] = async () => true;
+  let check: Check = async () => true;
   const events: string[] = [];
   const { deps, calls } = fake({
     now: () => now,
@@ -1372,7 +1385,7 @@ test("executeOrder calls an order dead only when its blockhash expired too, and 
   const a = await ordered(deps);
   const input = { requestId: a.requestId, signedTransaction: a.signed };
   now += 90000;
-  const unknown: SwapDeps["isBlockhashValid"][] = [
+  const unknown: Check[] = [
     async () => true,
     async () => {
       throw new AppError("UPSTREAM_ERROR", "rpc down");
@@ -1394,7 +1407,7 @@ test("executeOrder calls an order dead only when its blockhash expired too, and 
 
 test("settling never refunds an order whose blockhash is still valid or whose blockhash check fails", async () => {
   let now = NOW;
-  let check: SwapDeps["isBlockhashValid"] = async () => true;
+  let check: Check = async () => true;
   const checked: string[] = [];
   const { deps, calls } = fake({
     now: () => now,
@@ -1423,6 +1436,54 @@ test("settling never refunds an order whose blockhash is still valid or whose bl
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
   assert.equal(calls.status.length, 1);
   assert.deepEqual(checked, Array(3).fill(blockhashOf(a.transaction)));
+});
+
+const SLOT_CASES: [number | null, number | null][] = [
+  [100, 99],
+  [null, 100],
+  [100, null],
+];
+
+test("executeOrder calls an order dead only when the last lookup comes from a node at or past the expired check's slot", async () => {
+  let now = NOW;
+  let checkSlot: number | null = null;
+  let lookupSlot: number | null = null;
+  const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
+  deps.isBlockhashValid = async () => ({ value: false, slot: checkSlot });
+  deps.getSignatureStatus = async () => ({ value: null, slot: lookupSlot });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  now += 90000;
+  for (const [check, found] of SLOT_CASES) {
+    [checkSlot, lookupSlot] = [check, found];
+    await assert.rejects(executeOrder(input, deps), UNKNOWN, `check ${check}, lookup ${found}`);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  }
+  [checkSlot, lookupSlot] = [100, 100];
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("a settle pass refunds an order only when the lookup comes from a node at or past the expired check's slot", async () => {
+  let now = NOW;
+  let checkSlot: number | null = null;
+  let lookupSlot: number | null = null;
+  const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
+  deps.isBlockhashValid = async () => ({ value: false, slot: checkSlot });
+  deps.getSignatureStatus = async () => ({ value: null, slot: lookupSlot });
+  await createOrder(buy(), deps);
+  now += 120000;
+  for (const [check, found] of SLOT_CASES) {
+    [checkSlot, lookupSlot] = [check, found];
+    await settleOrders(deps);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 }, `check ${check}, lookup ${found}`);
+    now += 5000;
+  }
+  [checkSlot, lookupSlot] = [100, 100];
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
 });
 
 test("executeOrder counts a false blockhash check as unknown until 90 seconds after signing", async () => {
@@ -1470,30 +1531,58 @@ test("a settle pass keeps an order younger than 90 seconds in the list on a fals
   assert.equal(calls.status.length, 1);
 });
 
+const RPC_URL = "https://rpc.example.test/";
+
+async function withEnv(values: Record<string, string | undefined>, run: () => Promise<void>): Promise<void> {
+  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  const apply = (entries: Record<string, string | undefined>) => {
+    for (const [name, value] of Object.entries(entries)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+  apply(values);
+  try {
+    await run();
+  } finally {
+    apply(saved);
+  }
+}
+
 test("realSwapDeps reads the block height and checks the blockhash at finalized commitment", async () => {
-  const saved = process.env.FEE_PAYER_SECRET_KEY;
-  process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
   const bodies: { method: string }[] = [];
+  const urls: string[] = [];
   let height: unknown = 123;
-  const fetchMock = mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+  const fetchMock = mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
+    urls.push(String(url));
     bodies.push(body);
     const result = body.method === "getBlockHeight" ? height : { context: { slot: 1 }, value: false };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
   });
   try {
-    const deps = realSwapDeps();
-    assert.equal(await deps.getBlockHeight(), 123);
-    assert.equal(await deps.isBlockhashValid("11111111111111111111111111111111"), false);
-    assert.deepEqual(bodies, [
-      { jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] },
-      { jsonrpc: "2.0", id: 1, method: "isBlockhashValid", params: ["11111111111111111111111111111111", { commitment: "finalized" }] },
-    ]);
-    height = 1.5;
-    await assert.rejects(deps.getBlockHeight(), { code: "UPSTREAM_ERROR" });
+    await withEnv({ FEE_PAYER_SECRET_KEY: bs58.encode(Keypair.generate().secretKey), SOLANA_RPC_URL: RPC_URL }, async () => {
+      const deps = realSwapDeps();
+      assert.equal(await deps.getBlockHeight(), 123);
+      assert.deepEqual(await deps.isBlockhashValid("11111111111111111111111111111111"), { value: false, slot: 1 });
+      assert.deepEqual(bodies, [
+        { jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] },
+        { jsonrpc: "2.0", id: 1, method: "isBlockhashValid", params: ["11111111111111111111111111111111", { commitment: "finalized" }] },
+      ]);
+      assert.deepEqual(urls, [RPC_URL, RPC_URL]);
+      height = 1.5;
+      await assert.rejects(deps.getBlockHeight(), { code: "UPSTREAM_ERROR" });
+    });
   } finally {
     fetchMock.mock.restore();
-    if (saved === undefined) delete process.env.FEE_PAYER_SECRET_KEY;
-    else process.env.FEE_PAYER_SECRET_KEY = saved;
   }
+});
+
+test("realSwapDeps answers CONFIG_MISSING without SOLANA_RPC_URL, so the swap routes never use the public endpoint", async () => {
+  await withEnv({ FEE_PAYER_SECRET_KEY: bs58.encode(Keypair.generate().secretKey), SOLANA_RPC_URL: undefined }, async () => {
+    assert.throws(() => realSwapDeps(), { code: "CONFIG_MISSING", message: "Missing environment variable SOLANA_RPC_URL" });
+  });
+  await withEnv({ FEE_PAYER_SECRET_KEY: bs58.encode(Keypair.generate().secretKey), SOLANA_RPC_URL: "" }, async () => {
+    assert.throws(() => realSwapDeps(), { code: "CONFIG_MISSING" });
+  });
 });
