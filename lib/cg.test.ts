@@ -1,4 +1,4 @@
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
@@ -19,6 +19,12 @@ after(() => {
   if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
   else process.env.COINGECKO_API_KEY = savedKey;
 });
+
+const MIDDLE_OF_A_MINUTE = Date.UTC(2026, 11, 11, 12, 0, 30);
+
+function freezeTime(t: TestContext): void {
+  t.mock.timers.enable({ apis: ["Date"], now: MIDDLE_OF_A_MINUTE });
+}
 
 function fakeFetch(handler: (url: string) => Response | Promise<Response>) {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -116,7 +122,8 @@ test("cgGet caches by full url only when ttlMs is set", async () => {
   assert.equal(calls.length, 4);
 });
 
-test("cgGet stops at the CoinGecko budget", async () => {
+test("cgGet stops at the CoinGecko budget", async (t) => {
+  freezeTime(t);
   process.env.CG_MINUTE_CAP = "2";
   const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
   await cgGet("/a", { n: 1 }, { fetch: impl });
@@ -125,7 +132,8 @@ test("cgGet stops at the CoinGecko budget", async () => {
   assert.equal(calls.length, 2);
 });
 
-test("cgGet spends the budget once for a cached url and not at all for a hit", async () => {
+test("cgGet spends the budget once for a cached url and not at all for a hit", async (t) => {
+  freezeTime(t);
   process.env.CG_MINUTE_CAP = "2";
   const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
   for (let i = 0; i < 5; i++) await cgGet("/a", { n: 1 }, { fetch: impl, ttlMs: 60000 });
@@ -136,7 +144,8 @@ test("cgGet spends the budget once for a cached url and not at all for a hit", a
   assert.equal(calls.length, 2);
 });
 
-test("cgGet allows 400 upstream calls a minute by default", async () => {
+test("cgGet allows 400 upstream calls a minute by default", async (t) => {
+  freezeTime(t);
   const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
   for (let i = 0; i < 400; i++) await cgGet("/a", { n: i }, { fetch: impl });
   await assert.rejects(cgGet("/a", { n: 400 }, { fetch: impl }), isAppError("BUSY", /busy/i));
