@@ -4,6 +4,7 @@ import { ATTRIBUTION } from "./cg.ts";
 import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
+import { isRecord } from "./parse.ts";
 import { matchBrand, type RwaEntry } from "./rwa.ts";
 
 export type Detection = {
@@ -97,8 +98,8 @@ function toDetection(text: string): Detection | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null) return null;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const record = value;
   const { itemPriceUsd: price, confidence } = record;
   if (!TEXT_FIELDS.every((field) => record[field] === null || typeof record[field] === "string")) return null;
   if (price !== null && typeof price !== "number") return null;
@@ -171,8 +172,8 @@ export async function detectBrand(
  * and its first decoded bytes must match the declared type. Any failure throws INVALID_INPUT.
  */
 function toImage(body: unknown): DetectImage {
-  const image = typeof body === "object" && body !== null ? (body as { image?: unknown }).image : undefined;
-  const { base64, mediaType } = (typeof image === "object" && image !== null ? image : {}) as { base64?: unknown; mediaType?: unknown };
+  const image = isRecord(body) ? body.image : undefined;
+  const { base64, mediaType } = isRecord(image) ? image : ({} as { base64?: unknown; mediaType?: unknown });
   if (typeof mediaType !== "string" || !Object.hasOwn(MAGIC, mediaType)) {
     throw new AppError("INVALID_INPUT", "image.mediaType must be image/jpeg, image/png or image/webp");
   }
