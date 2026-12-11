@@ -1,0 +1,367 @@
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { AppError } from "./http.ts";
+import { clearCache } from "./cache.ts";
+import type { Fetch } from "./cg.ts";
+import { USDC_MINT, type Quote } from "./jupiter.ts";
+import { getBrand, ifBoughtFrom, liquidityLevel } from "./brand.ts";
+
+const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
+const KOON_MINT = "e6G4pfFcrdKxJuZ4YXixRFfMbpMvgXG2Mjcus71ondo";
+const NOW = Date.parse("2026-12-11T04:50:00Z");
+const DAY = 86400000;
+
+function readFixture(name: string): any {
+  return JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8"));
+}
+
+const rwaKo = readFixture("rwa-coca-cola.json");
+const rwaSbux = readFixture("rwa-starbucks.json");
+const chartKo = readFixture("chart-coca-cola.json");
+const solKo = readFixture("sol-tokens-coca-cola.json");
+const solSbux = readFixture("sol-tokens-starbucks.json");
+const holdersKox = readFixture("holders-kox.json");
+
+const savedKey = process.env.COINGECKO_API_KEY;
+
+beforeEach(() => {
+  process.env.COINGECKO_API_KEY = "test-key-value";
+  clearCache();
+});
+
+after(() => {
+  if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
+  else process.env.COINGECKO_API_KEY = savedKey;
+});
+
+function fakeFetch(routes: Record<string, unknown>) {
+  const calls: string[] = [];
+  const impl: Fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    const path = new URL(url).pathname.replace("/api/v3", "");
+    for (const [prefix, body] of Object.entries(routes)) {
+      if (path === prefix || (prefix.endsWith("/") && path.startsWith(prefix))) {
+        return typeof body === "function" ? body() : Response.json(body);
+      }
+    }
+    return Response.json({ error: "not found" }, { status: 404 });
+  };
+  return { impl, calls };
+}
+
+function koRoutes(extra: Record<string, unknown> = {}) {
+  return {
+    "/rwas/coca-cola": rwaKo,
+    "/rwas/coca-cola/market_chart": chartKo,
+    "/onchain/networks/solana/tokens/multi/": solKo,
+    [`/onchain/networks/solana/tokens/${KOX_MINT}/holders_chart`]: holdersKox,
+    ...extra,
+  };
+}
+
+function sbuxRoutes() {
+  return {
+    "/rwas/starbucks": rwaSbux,
+    "/rwas/starbucks/market_chart": chartKo,
+    "/onchain/networks/solana/tokens/multi/": solSbux,
+  };
+}
+
+function fakeQuote(answer: (mint: string) => Quote | null | Error) {
+  const calls: { inputMint: string; outputMint: string; amount: bigint }[] = [];
+  const impl = async (p: { inputMint: string; outputMint: string; amount: bigint }) => {
+    calls.push(p);
+    const result = answer(p.outputMint);
+    if (result instanceof Error) throw result;
+    return result;
+  };
+  return { impl, calls };
+}
+
+const goodQuote: Quote = { inAmount: 1000000n, outAmount: 1018489n, priceImpactPct: -0.001, routeLabels: ["Whirlpool"] };
+
+function series(days: number): Array<[number, number]> {
+  return Array.from({ length: days + 1 }, (_, i): [number, number] => [NOW - (days - i) * DAY, 100 + i]);
+}
+
+function isAppError(code: string) {
+  return (err: unknown) => err instanceof AppError && err.code === code;
+}
+
+test("liquidityLevel uses the Owndex thresholds", () => {
+  assert.equal(liquidityLevel(100000), "easy");
+  assert.equal(liquidityLevel(99999.99), "ok");
+  assert.equal(liquidityLevel(10000), "ok");
+  assert.equal(liquidityLevel(9999), "hard");
+  assert.equal(liquidityLevel(0.01), "hard");
+  assert.equal(liquidityLevel(0), "none");
+});
+
+test("ifBoughtFrom uses the point one year back", () => {
+  const chart = series(400);
+  const result = ifBoughtFrom(chart, NOW);
+  assert.ok(result);
+  assert.equal(result.sinceFirstPoint, false);
+  assert.ok(result.fromTs >= NOW - 365 * DAY);
+  assert.ok(result.fromTs < NOW - 364 * DAY);
+  assert.equal(result.fromUsd, chart.find((p) => p[0] === result.fromTs)?.[1]);
+  assert.equal(result.nowUsd, chart[chart.length - 1][1]);
+});
+
+test("ifBoughtFrom falls back to the first point", () => {
+  const chart = series(100);
+  const result = ifBoughtFrom(chart, NOW);
+  assert.ok(result);
+  assert.equal(result.sinceFirstPoint, true);
+  assert.equal(result.fromTs, chart[0][0]);
+  assert.equal(result.fromUsd, chart[0][1]);
+  assert.equal(result.nowUsd, chart[chart.length - 1][1]);
+});
+
+test("ifBoughtFrom returns null for an empty chart", () => {
+  assert.equal(ifBoughtFrom([], NOW), null);
+});
+
+test("getBrand marks Coca-Cola tradable", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  const reserve = Number(solKo.data[0].attributes.total_reserve_in_usd);
+  assert.equal(brand.id, "coca-cola");
+  assert.equal(brand.name, "Coca-Cola");
+  assert.equal(brand.symbol, "KO");
+  assert.match(brand.image ?? "", /^https:\/\/coin-images\.coingecko\.com\//);
+  assert.equal(brand.tradable, true);
+  assert.equal(brand.attribution, "Data by CoinGecko");
+  assert.deepEqual(brand.liquidity, { mint: KOX_MINT, reserveUsd: reserve, level: liquidityLevel(reserve) });
+  assert.deepEqual(
+    brand.versions.map((v) => [v.mint, v.tradable]),
+    [
+      [KOX_MINT, true],
+      [KOON_MINT, false],
+    ],
+  );
+  assert.deepEqual(brand.versions[0], {
+    coinId: "coca-cola-xstock",
+    issuer: "xStocks",
+    mint: KOX_MINT,
+    decimals: 8,
+    priceUsd: 96.3654989052,
+    reserveUsd: reserve,
+    volume24hUsd: 44086.1705582072,
+    tradable: true,
+  });
+  assert.deepEqual(brand.versions[1], {
+    coinId: "coca-cola-ondo-tokenized-stock",
+    issuer: "Ondo Finance",
+    mint: KOON_MINT,
+    decimals: 9,
+    priceUsd: null,
+    reserveUsd: 0,
+    volume24hUsd: 0,
+    tradable: false,
+  });
+  assert.deepEqual(q.calls, [{ inputMint: USDC_MINT, outputMint: KOX_MINT, amount: 1000000n }]);
+});
+
+test("getBrand reads price and changes from CoinGecko and the chart", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.equal(brand.price.usd, 93.9516546780142);
+  assert.equal(brand.price.change24hPct, -0.65601);
+  assert.ok(Math.abs((brand.price.change7dPct ?? NaN) - (93.81076175800636 / 95.71313473299656 - 1) * 100) < 1e-9);
+  assert.equal(brand.chart1y.length, 366);
+  assert.deepEqual(brand.chart1y[0], [1765411200000, 70.5176519348559]);
+  assert.deepEqual(brand.ifBought, {
+    fromTs: 1765497600000,
+    fromUsd: 69.40383106231661,
+    nowUsd: 93.81076175800636,
+    sinceFirstPoint: false,
+  });
+  assert.ok(Math.abs((brand.price.change1yPct ?? NaN) - (93.81076175800636 / 69.40383106231661 - 1) * 100) < 1e-9);
+});
+
+test("getBrand takes change7dPct from the chart point 7 days back", async () => {
+  const chart = series(30);
+  const { impl } = fakeFetch(koRoutes({ "/rwas/coca-cola/market_chart": { tokenized_prices: chart } }));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  const from = chart.find((p) => p[0] >= NOW - 7 * DAY) as [number, number];
+  const last = chart[chart.length - 1];
+  assert.ok(Math.abs((brand.price.change7dPct ?? NaN) - (last[1] / from[1] - 1) * 100) < 1e-9);
+  assert.equal(brand.ifBought?.sinceFirstPoint, true);
+  assert.equal(brand.price.change1yPct, null);
+});
+
+test("getBrand returns no 7 day change when the chart is shorter than 7 days", async () => {
+  const { impl } = fakeFetch(koRoutes({ "/rwas/coca-cola/market_chart": { tokenized_prices: series(3) } }));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.equal(brand.price.change7dPct, null);
+  assert.equal(brand.price.change1yPct, null);
+  assert.equal(brand.ifBought?.sinceFirstPoint, true);
+});
+
+test("getBrand marks Starbucks not tradable without a quote call", async () => {
+  const { impl, calls } = fakeFetch(sbuxRoutes());
+  const q = fakeQuote(() => goodQuote);
+  const brand = await getBrand("starbucks", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(brand.tradable, false);
+  assert.equal(brand.liquidity.level, "none");
+  assert.equal(brand.liquidity.mint, null);
+  assert.equal(brand.liquidity.reserveUsd, 0);
+  assert.equal(q.calls.length, 0);
+  assert.equal(brand.versions.length, 2);
+  assert.ok(brand.versions.every((v) => !v.tradable && v.reserveUsd === 0 && v.priceUsd === null));
+  assert.equal(brand.people.holders, null);
+  assert.equal(brand.people.holders7dAgo, null);
+  assert.ok(!calls.some((url) => url.includes("holders_chart")));
+});
+
+test("getBrand reads holders and perps data", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.deepEqual(brand.people, {
+    holders: 7317,
+    holders7dAgo: 7425,
+    perpsVolume24hUsd: 23774887.569190055,
+    perpsOpenInterestUsd: 6954622.976482369,
+  });
+});
+
+test("getBrand returns null perps fields when the asset has no perps data", async () => {
+  const { impl } = fakeFetch(koRoutes({ "/rwas/coca-cola": { ...rwaKo, perps_market_data: null } }));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.equal(brand.people.perpsVolume24hUsd, null);
+  assert.equal(brand.people.perpsOpenInterestUsd, null);
+});
+
+test("getBrand keeps the brand when the holders request fails", async () => {
+  const failing = () => Response.json({ error: "slow down" }, { status: 429 });
+  const { impl } = fakeFetch(koRoutes({ [`/onchain/networks/solana/tokens/${KOX_MINT}/holders_chart`]: failing }));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.equal(brand.people.holders, null);
+  assert.equal(brand.people.holders7dAgo, null);
+  assert.equal(brand.tradable, true);
+});
+
+test("getBrand maps an unknown id to NOT_FOUND", async () => {
+  const { impl } = fakeFetch({});
+  await assert.rejects(getBrand("no-such-brand", { fetch: impl, quote: fakeQuote(() => null).impl }), isAppError("NOT_FOUND"));
+});
+
+test("getBrand rejects a bad id with INVALID_INPUT before any call", async () => {
+  const { impl, calls } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  for (const id of ["", "Coca-Cola", "coca cola", "../coca-cola", "coca-cola/x", "coca-cola?x=1", "a".repeat(101)]) {
+    await assert.rejects(getBrand(id, { fetch: impl, quote: q.impl }), isAppError("INVALID_INPUT"));
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(q.calls.length, 0);
+});
+
+test("getBrand makes a version not tradable when its quote has no route or throws", async () => {
+  const withTwoPools = structuredClone(solKo);
+  withTwoPools.data[1].attributes.total_reserve_in_usd = "2500.5";
+  const { impl } = fakeFetch(koRoutes({ "/onchain/networks/solana/tokens/multi/": withTwoPools }));
+  const noRoute = fakeQuote((mint) => (mint === KOX_MINT ? goodQuote : null));
+  const first = await getBrand("coca-cola", { fetch: impl, quote: noRoute.impl, now: () => NOW });
+  assert.deepEqual(
+    first.versions.map((v) => [v.mint, v.tradable]),
+    [
+      [KOX_MINT, true],
+      [KOON_MINT, false],
+    ],
+  );
+  assert.equal(first.tradable, true);
+  clearCache();
+  const throwing = fakeQuote((mint) => (mint === KOX_MINT ? goodQuote : new AppError("UPSTREAM_ERROR", "Jupiter request failed (429)")));
+  const second = await getBrand("coca-cola", { fetch: impl, quote: throwing.impl, now: () => NOW });
+  assert.deepEqual(
+    second.versions.map((v) => [v.mint, v.tradable]),
+    [
+      [KOX_MINT, true],
+      [KOON_MINT, false],
+    ],
+  );
+  assert.deepEqual(throwing.calls.map((c) => c.outputMint), [KOX_MINT, KOON_MINT]);
+});
+
+test("getBrand still returns when every quote throws", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => new AppError("UPSTREAM_ERROR", "Jupiter request failed (503)"));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(brand.tradable, false);
+  assert.equal(brand.versions[0].tradable, false);
+  assert.equal(brand.liquidity.mint, KOX_MINT);
+});
+
+test("getBrand quotes versions one after another", async () => {
+  const withTwoPools = structuredClone(solKo);
+  withTwoPools.data[1].attributes.total_reserve_in_usd = "2500.5";
+  const { impl } = fakeFetch(koRoutes({ "/onchain/networks/solana/tokens/multi/": withTwoPools }));
+  let running = 0;
+  let peak = 0;
+  const impl2 = async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running--;
+    return goodQuote;
+  };
+  await getBrand("coca-cola", { fetch: impl, quote: impl2, now: () => NOW });
+  assert.equal(peak, 1);
+});
+
+test("getBrand sorts versions by reserve, highest first", async () => {
+  const swapped = structuredClone(solKo);
+  swapped.data[1].attributes.total_reserve_in_usd = "500000";
+  const { impl } = fakeFetch(
+    koRoutes({
+      "/onchain/networks/solana/tokens/multi/": swapped,
+      [`/onchain/networks/solana/tokens/${KOON_MINT}/holders_chart`]: holdersKox,
+    }),
+  );
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.deepEqual(brand.versions.map((v) => v.mint), [KOON_MINT, KOX_MINT]);
+  assert.deepEqual(brand.liquidity, { mint: KOON_MINT, reserveUsd: 500000, level: "easy" });
+});
+
+test("getBrand puts only valid mint strings in request paths", async () => {
+  const hostile = structuredClone(rwaKo);
+  hostile.tokens[1].platforms.solana = "../../admin?x=1";
+  const { impl, calls } = fakeFetch(koRoutes({ "/rwas/coca-cola": hostile }));
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, now: () => NOW });
+  assert.deepEqual(brand.versions.map((v) => v.mint), [KOX_MINT]);
+  assert.ok(calls.every((url) => !url.includes("admin")));
+  const multi = calls.find((url) => url.includes("/tokens/multi/")) ?? "";
+  assert.ok(multi.includes(`/multi/${KOX_MINT}?`));
+});
+
+test("getBrand skips the onchain calls when the asset has no Solana mint", async () => {
+  const noSolana = structuredClone(rwaKo);
+  for (const token of noSolana.tokens) delete token.platforms.solana;
+  const { impl, calls } = fakeFetch({ "/rwas/coca-cola": noSolana, "/rwas/coca-cola/market_chart": chartKo });
+  const q = fakeQuote(() => goodQuote);
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.deepEqual(brand.versions, []);
+  assert.deepEqual(brand.liquidity, { mint: null, reserveUsd: 0, level: "none" });
+  assert.equal(brand.tradable, false);
+  assert.equal(calls.filter((url) => url.includes("/onchain/")).length, 0);
+  assert.equal(q.calls.length, 0);
+});
+
+test("getBrand maps a CoinGecko outage on the mint prices to UPSTREAM_ERROR", async () => {
+  const { impl } = fakeFetch(koRoutes({ "/onchain/networks/solana/tokens/multi/": () => Response.json({}, { status: 503 }) }));
+  await assert.rejects(getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl }), isAppError("UPSTREAM_ERROR"));
+});
+
+test("getBrand caches the result for 60 seconds", async () => {
+  const { impl, calls } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  const after1 = calls.length;
+  await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(calls.length, after1);
+  assert.equal(q.calls.length, 1);
+});
