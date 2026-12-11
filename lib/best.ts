@@ -1,6 +1,6 @@
 import { ATTRIBUTION } from "./cg.ts";
-import type { Version } from "./brand.ts";
-import { USDC_MINT, quote as jupiterQuote, toRawUsdc } from "./jupiter.ts";
+import type { Version, getBrand } from "./brand.ts";
+import { USDC_MINT, parseUsd, quote as jupiterQuote, toRawUsdc } from "./jupiter.ts";
 import type { getMintInfo } from "./solana.ts";
 
 export type BestPick = { mint: string; coinId: string; issuer: string; shares: number; outAmount: string };
@@ -76,4 +76,19 @@ export async function pickBest(
     refPriceUsd: ref,
     attribution: ATTRIBUTION,
   };
+}
+
+/**
+ * Loads one brand and picks its best version for the USD amount `usdText`, the text of the `usd` query value.
+ * The text is checked with `parseUsd` first, so a bad amount throws INVALID_INPUT or AMOUNT_TOO_SMALL before the brand
+ * load and before any quote or mint read. Then `getBrand` loads the brand (its errors pass on) and `pickBest` picks.
+ */
+export async function getBest(
+  id: string,
+  usdText: string,
+  deps: { getBrand: typeof getBrand; quote: typeof jupiterQuote; getMintInfo: typeof getMintInfo },
+): Promise<BestResult> {
+  parseUsd(usdText);
+  const brand = await deps.getBrand(id);
+  return pickBest(brand.versions, Number(usdText), brand.price.usd, deps);
 }
