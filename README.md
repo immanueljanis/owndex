@@ -216,9 +216,14 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 ## Deploy
 
-- Run one server process, and stop the old process before the new process starts. See the known limits above.
-- Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
-- Put no CDN or other proxy in front of the proxy of the app. The per-IP limits read the last entry of `x-forwarded-for`. A second proxy puts its own address last, so all clients then share one address and one limit.
+The repository has a `Dockerfile` for Easypanel.
+
+1. Build the app from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`. The second stage keeps the production modules and the build, runs as the user `node` and starts `npm start` on port 3000.
+2. Set every variable of the [Environment](#environment) table in the environment of the Easypanel app. The image holds no `.env` file, because `.dockerignore` leaves out every `.env*` file except `.env.example`.
+3. Run one replica. Caps, pending orders and caches live in process memory.
+4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
+5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+6. Put no CDN or other proxy in front of the proxy of the app. The per-IP limits read the last entry of `x-forwarded-for`. A second proxy puts its own address last, so all clients then share one address and one limit.
 
 ## Security
 
