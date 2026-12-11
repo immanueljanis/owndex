@@ -14,6 +14,7 @@ export type ErrorCode =
   | "FORBIDDEN"
   | "UPSTREAM_ERROR"
   | "OUTCOME_UNKNOWN"
+  | "SWAP_PENDING"
   | "BUSY"
   | "CONFIG_MISSING"
   | "INTERNAL";
@@ -34,6 +35,7 @@ export const STATUS: Record<ErrorCode, number> = {
   FORBIDDEN: 403,
   UPSTREAM_ERROR: 502,
   OUTCOME_UNKNOWN: 409,
+  SWAP_PENDING: 409,
   BUSY: 503,
   CONFIG_MISSING: 500,
   INTERNAL: 500,
