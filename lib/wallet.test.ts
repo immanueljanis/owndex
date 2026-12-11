@@ -262,7 +262,11 @@ test("getWallet reads the USDC balance from a row that has no raw amount", async
   assert.equal(view.usdc, 850.061472);
 });
 
-test("getWallet gives shares as the amount in tokens times the scaled UI multiplier of the mint", async () => {
+function near(actual: number | null, expected: number): void {
+  assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} is not near ${expected}`);
+}
+
+test("getWallet gives shares as the raw amount over 10 to the decimals of the mint, times the scaled UI multiplier", async () => {
   const reads: string[] = [];
   const getMintInfo: MintInfoRead = async (mint) => {
     reads.push(mint);
@@ -270,11 +274,32 @@ test("getWallet gives shares as the amount in tokens times the scaled UI multipl
   };
   const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
   assert.deepEqual([...reads].sort(), [...STOCK_MINTS].sort());
-  for (const h of view.holdings) {
-    assert.equal(h.shares, h.uiAmount * 1.0226);
-    assert.equal(h.uiAmount, Number(h.rawAmount) / 10 ** h.decimals);
-  }
-  assert.equal(view.holdings[0].shares, 2125.43375288 * 1.0226);
+  const byMint = new Map(view.holdings.map((h) => [h.mint, h]));
+  near(byMint.get(GOOGLX)?.shares ?? null, 2173.468555695088);
+  near(byMint.get(TSLAX)?.shares ?? null, 1231.774865362588);
+  assert.equal(view.holdings.length, 4);
+});
+
+test("getWallet takes shares from the raw amount, not from the float balance of CoinGecko", async () => {
+  const balances = balancesWith((rows) => [...rows, koxRow({ balance_raw: "500000000", balance: "5.0000001" })]);
+  const getMintInfo: MintInfoRead = async () => ({ decimals: 8, uiMultiplier: 1.5 });
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl, getMintInfo });
+  const kox = view.holdings.find((h) => h.mint === KOX);
+  assert.equal(kox?.uiAmount, 5.0000001);
+  assert.equal(kox?.shares, 7.5);
+});
+
+test("getWallet logs and gives null shares when the decimals of the mint differ from the decimals of CoinGecko", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const getMintInfo: MintInfoRead = async (mint) => (mint === TSLAX ? { decimals: 6, uiMultiplier: 1 } : { decimals: 8, uiMultiplier: 1 });
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  const byMint = new Map(view.holdings.map((h) => [h.mint, h]));
+  assert.equal(byMint.get(TSLAX)?.shares, null);
+  assert.equal(byMint.get(TSLAX)?.decimals, 8);
+  assert.equal(byMint.get(TSLAX)?.rawAmount, "120455199038");
+  near(byMint.get(GOOGLX)?.shares ?? null, 2125.43375288);
+  assert.equal(view.holdings.length, 4);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: mint decimals differ from CoinGecko, shares unknown"]]);
 });
 
 test("getWallet gives null shares for a mint whose read fails and keeps the holding", async () => {
