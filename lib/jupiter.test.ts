@@ -334,7 +334,7 @@ test("parseUsd rejects an amount under 1 USD with AMOUNT_TOO_SMALL", () => {
   for (const text of ["0", "0.99", "0.5", "0.000001"]) assert.throws(() => parseUsd(text), { code: "AMOUNT_TOO_SMALL" }, text);
 });
 
-const NO_QUOTE_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
+const NO_QUOTE_LOG = `jupiter: no quote for a payer order, mint ${KOX_MINT}; check fee wallet SOL balance`;
 
 test("getOrder logs one fixed line when a payer order finds no quotes, without any upstream text", async (t) => {
   const log = t.mock.method(console, "error", () => {});
@@ -342,6 +342,45 @@ test("getOrder logs one fixed line when a payer order finds no quotes, without a
   const { impl } = fakeFetch(() => Response.json(body, { status: sbuxxNoRoute.status }));
   await assert.rejects(getOrder(orderArgs, { fetch: impl }), isAppError("NO_ROUTE", /no route/i));
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [[NO_QUOTE_LOG]]);
+});
+
+test("getOrder names the stock mint in the no quote line for a sell as well as for a buy", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { impl } = fakeFetch(() => Response.json(sbuxxNoRoute.body, { status: sbuxxNoRoute.status }));
+  await assert.rejects(getOrder({ ...orderArgs, inputMint: KOX_MINT, outputMint: USDC_MINT }, { fetch: impl }), isAppError("NO_ROUTE", /no route/i));
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [[NO_QUOTE_LOG]]);
+});
+
+const NO_KEY_WARNING = "jupiter: JUPITER_API_KEY is not set, so Jupiter allows about 30 calls a minute for the whole server";
+
+function setNodeEnv(t: TestContext, value: string): void {
+  const saved = process.env.NODE_ENV;
+  t.after(() => {
+    if (saved === undefined) Reflect.deleteProperty(process.env, "NODE_ENV");
+    else Object.assign(process.env, { NODE_ENV: saved });
+  });
+  Object.assign(process.env, { NODE_ENV: value });
+}
+
+test("Jupiter calls log no key warning outside production, or when a key is set", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { impl } = fakeFetch(() => Response.json(koxQuote));
+  setNodeEnv(t, "development");
+  await quote(quoteArgs, { fetch: impl });
+  Object.assign(process.env, { NODE_ENV: "production" });
+  process.env.JUPITER_API_KEY = "test-jupiter-key";
+  await quote({ ...quoteArgs, amount: 2000000n }, { fetch: impl });
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test("the first Jupiter call in production without a key logs one warning for the whole process", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const { impl } = fakeFetch(() => Response.json(orderBody));
+  setNodeEnv(t, "production");
+  await getOrder(orderArgs, { fetch: impl });
+  await getOrder(orderArgs, { fetch: impl });
+  await quote(quoteArgs, { fetch: fakeFetch(() => Response.json(koxQuote)).impl });
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [[NO_KEY_WARNING]]);
 });
 
 test("a quote without a payer that finds no route, and an empty order transaction, log nothing", async (t) => {
