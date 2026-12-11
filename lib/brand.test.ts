@@ -415,58 +415,98 @@ test("getBrand caches the result for 60 seconds", async () => {
 
 const START = Date.UTC(2026, 11, 11, 9);
 
-test("getBrand caches a brand whose Jupiter probe threw for 10 seconds, so a 429 does not stick for a minute", async (t) => {
+test("getBrand probes Jupiter again 10 seconds after a throw and does not load CoinGecko again", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: START });
-  const { impl } = fakeFetch(koRoutes());
+  const { impl, calls } = fakeFetch(koRoutes());
   let limited = true;
   const q = fakeQuote(() => (limited ? new AppError("UPSTREAM_ERROR", "Jupiter request failed (429)") : goodQuote));
   const first = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
   assert.equal(first.tradable, false);
   assert.equal(q.calls.length, 1);
+  const coinGeckoCalls = calls.length;
   t.mock.timers.tick(9_999);
-  assert.equal(await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW }), first);
+  assert.deepEqual(await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW }), first);
   assert.equal(q.calls.length, 1);
   limited = false;
   t.mock.timers.tick(1);
   const second = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
   assert.equal(q.calls.length, 2);
   assert.equal(second.tradable, true);
+  assert.equal(second.versions[0].tradable, true);
+  assert.equal(calls.length, coinGeckoCalls);
 });
 
-test("getBrand keeps a brand whose probes all answered for 60 seconds, a no-route answer included", async (t) => {
+test("getBrand treats a quote that answers BUSY as a probe that threw", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: START });
   const { impl } = fakeFetch(koRoutes());
-  const q = fakeQuote(() => null);
-  const first = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
-  assert.equal(first.tradable, false);
-  t.mock.timers.tick(59_999);
-  assert.equal(await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW }), first);
-  assert.equal(q.calls.length, 1);
-  t.mock.timers.tick(1);
-  await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  let busy = true;
+  const q = fakeQuote(() => (busy ? new AppError("BUSY", "Service is busy, try again later") : goodQuote));
+  assert.equal((await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW })).tradable, false);
+  busy = false;
+  t.mock.timers.tick(10_000);
+  assert.equal((await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW })).tradable, true);
   assert.equal(q.calls.length, 2);
 });
 
-test("getBrand caches a brand whose holders call failed for 10 seconds, and one with no holder chart for 60", async (t) => {
+test("getBrand keeps a probe that answered for 60 seconds, a no-route answer included, and the brand with it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: START });
+  const { impl, calls } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => null);
+  const first = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(first.tradable, false);
+  const coinGeckoCalls = calls.length;
+  t.mock.timers.tick(59_999);
+  assert.deepEqual(await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW }), first);
+  assert.equal(q.calls.length, 1);
+  assert.equal(calls.length, coinGeckoCalls);
+  t.mock.timers.tick(1);
+  await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(q.calls.length, 2);
+  assert.ok(calls.length > coinGeckoCalls);
+});
+
+test("getBrand probes each version on its own, so a throw on one mint leaves the answer of the other mint alone", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: START });
+  const withTwoPools = structuredClone(solKo);
+  withTwoPools.data[1].attributes.total_reserve_in_usd = "2500.5";
+  const { impl } = fakeFetch(koRoutes({ "/onchain/networks/solana/tokens/multi/": withTwoPools }));
+  let limited = true;
+  const q = fakeQuote((mint) => (mint === KOON_MINT && limited ? new AppError("UPSTREAM_ERROR", "Jupiter request failed (429)") : goodQuote));
+  const first = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.deepEqual(first.versions.map((v) => [v.mint, v.tradable]), [[KOX_MINT, true], [KOON_MINT, false]]);
+  limited = false;
+  t.mock.timers.tick(10_000);
+  const second = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.deepEqual(second.versions.map((v) => [v.mint, v.tradable]), [[KOX_MINT, true], [KOON_MINT, true]]);
+  assert.deepEqual(q.calls.map((c) => c.outputMint), [KOX_MINT, KOON_MINT, KOON_MINT]);
+});
+
+test("getBrand keeps a brand whose holders call failed for 60 seconds, like one with no holder chart", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: START });
   const holdersPath = `/onchain/networks/solana/tokens/${KOX_MINT}/holders_chart`;
   const q = fakeQuote(() => goodQuote);
-  const failing = fakeFetch(koRoutes({ [holdersPath]: () => Response.json({}, { status: 503 }) }));
-  const degraded = await getBrand("coca-cola", { fetch: failing.impl, quote: q.impl, now: () => NOW });
-  assert.equal(degraded.people.holders, null);
-  const callsAfterLoad = failing.calls.length;
-  t.mock.timers.tick(9_999);
-  await getBrand("coca-cola", { fetch: failing.impl, quote: q.impl, now: () => NOW });
-  assert.equal(failing.calls.length, callsAfterLoad);
-  t.mock.timers.tick(1);
-  await getBrand("coca-cola", { fetch: failing.impl, quote: q.impl, now: () => NOW });
-  assert.ok(failing.calls.length > callsAfterLoad);
+  for (const status of [503, 404]) {
+    clearCache();
+    const fake = fakeFetch(koRoutes({ [holdersPath]: () => Response.json({}, { status }) }));
+    const brand = await getBrand("coca-cola", { fetch: fake.impl, quote: q.impl, now: () => NOW });
+    assert.equal(brand.people.holders, null);
+    const callsAfterLoad = fake.calls.length;
+    t.mock.timers.tick(59_999);
+    await getBrand("coca-cola", { fetch: fake.impl, quote: q.impl, now: () => NOW });
+    assert.equal(fake.calls.length, callsAfterLoad, `status ${status}`);
+    t.mock.timers.tick(1);
+    await getBrand("coca-cola", { fetch: fake.impl, quote: q.impl, now: () => NOW });
+    assert.ok(fake.calls.length > callsAfterLoad, `status ${status}`);
+  }
+});
 
-  clearCache();
-  const missing = fakeFetch(koRoutes({ [holdersPath]: () => Response.json({}, { status: 404 }) }));
-  await getBrand("coca-cola", { fetch: missing.impl, quote: q.impl, now: () => NOW });
-  const missingCalls = missing.calls.length;
-  t.mock.timers.tick(59_999);
-  await getBrand("coca-cola", { fetch: missing.impl, quote: q.impl, now: () => NOW });
-  assert.equal(missing.calls.length, missingCalls);
+test("getBrand returns a copy, so a caller that changes the answer does not change the cached brand", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  const first = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  first.versions[0].tradable = false;
+  first.tradable = false;
+  const second = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(second.tradable, true);
+  assert.equal(second.versions[0].tradable, true);
 });

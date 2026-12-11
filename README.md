@@ -110,7 +110,7 @@ Every response body that holds CoinGecko data carries `"attribution": "Data by C
 | Route | CoinGecko endpoints | Cache time |
 | --- | --- | --- |
 | `/api/search` | `/rwas/list` | 24 hours. The search runs in memory on the cached list. |
-| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand, or 10 seconds when a Jupiter quote threw or the holders call failed. |
+| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The CoinGecko part of the brand answer 60 seconds per brand, also when the holders call failed. The Jupiter probe of each version 60 seconds per mint, or 10 seconds when its quote threw. |
 | `/api/best/{id}` | The same calls as `/api/brand/{id}`. Jupiter quotes give the shares of the best pick. The CoinGecko price of the brand is the reference for the unit check and the saving. | 60 seconds for the brand data |
 | `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below. The Solana RPC mint read of each held stock gives `shares`. | 30 seconds per address. The mint read 1 hour per mint. |
 | `/api/detect` | `/rwas/list` to match the detected brand, then the brand calls above for the price and the `tradable` flag | The list 24 hours. The brand data 60 seconds. |
@@ -136,7 +136,7 @@ How the data is used:
 - Pool size, price per version and holders come from the onchain endpoints. A version with a pool is one with a reserve above 0.
 - Jupiter decides `tradable`. A version is tradable only when a Jupiter quote for 1 USDC returns an output. The brand is tradable when one version is.
 - A stock with a pool but no Jupiter route has `tradable: false` and keeps its liquidity level from the pool.
-- A Jupiter quote that fails (a 429 or a 5xx) also gives `tradable: false`. The server then keeps that brand for 10 seconds, not 60, so the next load probes Jupiter again soon.
+- A Jupiter quote that fails (a 429, a 5xx or a used-up quote budget) also gives `tradable: false`. The server keeps the probe result of each mint on its own: 60 seconds for an answer, a no-route answer included, and 10 seconds for a failed quote. So the next call probes Jupiter again soon and loads no CoinGecko call again.
 - A stock with no pool has liquidity level `none` and `tradable: false`. The server sends no Jupiter request for it.
 - Wallet holdings come from the balances and PnL endpoints. A failed PnL call keeps the holdings and sets each `pnlUsd` to `null`. A balance row without a `balance_raw` of digits only, or without whole `decimals` from 0 to 255, is not a holding. `shares` of a holding comes from the cached mint read of `/api/best`, so it adds no new RPC path.
 
