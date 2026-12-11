@@ -877,6 +877,34 @@ test("executeOrder keeps the order on every Jupiter failure code and answers the
   }
 });
 
+test("after a Jupiter -2 answer, thirty retries send nothing more and end in ORDER_EXPIRED once the dead rule holds", async () => {
+  let now = NOW;
+  let height = LAST_VALID - 10;
+  let sends = 0;
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => height,
+    execute: async () => {
+      sends += 1;
+      return { status: "Failed", signature: null, code: -2, error: "invalid signed transaction" };
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
+  for (let i = 0; i < 30; i++) {
+    now += 3000;
+    await assert.rejects(executeOrder(input, deps), UNKNOWN, `retry ${i}`);
+  }
+  assert.equal(sends, 1);
+  assert.equal(calls.status.length, 31);
+  height = LAST_VALID + 1;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.equal(sends, 1);
+  await createOrder(buy(), deps);
+});
+
 test("a Jupiter -1005 whose signature never lands ends by the dead rule with ORDER_EXPIRED and one refund", async () => {
   let now = NOW;
   let height = LAST_VALID - 10;
