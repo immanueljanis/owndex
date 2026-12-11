@@ -129,7 +129,7 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
   assert.equal(params.fallbacks, "default");
   assert.deepEqual(params.output_config, { effort: "low" });
-  assert.equal(params.max_tokens, 600);
+  assert.equal(params.max_tokens, 2048);
   for (const field of ["tools", "tool_choice", "thinking", "container"]) assert.ok(!(field in params), field);
   assert.equal(typeof params.system, "string");
   assert.ok(params.system.includes("Never tell the user to buy or sell."));
@@ -246,7 +246,7 @@ test("ask stops at a used-up ai budget and spends one ask unit and one ai unit p
   assert.throws(() => enforceBudget("ask", 3, DAY_MS), { code: "BUSY" });
 });
 
-test("ask answers the fixed sentence on a refusal and on an empty answer", async (t) => {
+test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const replies = [
     message("refusal", [{ type: "text", text: "Buy it now, it will double." }]),
@@ -255,6 +255,10 @@ test("ask answers the fixed sentence on a refusal and on an empty answer", async
     said(" \n\t​ "),
     message("end_turn", []),
     message("end_turn", [{ type: "thinking", thinking: "hm", signature: "sig" }]),
+    message("max_tokens", [{ type: "text", text: "Coca-Cola is a drink company that sells" }]),
+    message("max_tokens", []),
+    message("pause_turn", [{ type: "text", text: "Searching" }]),
+    message("stop_sequence", [{ type: "text", text: "Done" }]),
   ];
   for (const reply of replies) {
     const { client } = fakeClient(reply);
@@ -268,6 +272,10 @@ test("ask answers the fixed sentence on a refusal and on an empty answer", async
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
+    ["ask: no usable answer, stop_reason max_tokens"],
+    ["ask: no usable answer, stop_reason max_tokens"],
+    ["ask: no usable answer, stop_reason pause_turn"],
+    ["ask: no usable answer, stop_reason stop_sequence"],
   ]);
 });
 
@@ -421,7 +429,7 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
   assert.equal(requests[0].body.model, "claude-opus-5-5");
-  assert.equal(requests[0].body.max_tokens, 600);
+  assert.equal(requests[0].body.max_tokens, 2048);
   assert.ok(requests[0].body.system.includes("Never tell the user to buy or sell."));
   assert.ok(requests[0].body.messages[0].content.includes(JSON.stringify(brand)));
   assert.ok(requests[0].body.messages[0].content.includes(QUESTION.question));
