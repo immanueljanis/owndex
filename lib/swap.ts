@@ -38,10 +38,10 @@ type Pending = {
   lastValidBlockHeight: number;
   expiresAt: number;
   capKeys: string[];
-  settled: boolean;
+  counts: "held" | "kept" | "refunded";
 };
 
-type Settling = { order: Pending; attempts: number };
+type Settling = { order: Pending; since: number };
 
 const PENDING_TTL_MS = 120000;
 const RESULT_TTL_MS = 600000;
@@ -56,7 +56,8 @@ const LANDED_FAILED_CODE = -1;
 const LOG_TEXT_LIMIT = 200;
 const SETTLING_MAX = 1000;
 const SETTLE_BATCH = 20;
-const SETTLE_ATTEMPTS = 3;
+const SETTLE_GIVE_UP_MS = 600000;
+const SETTLE_INTERVAL_MS = 5000;
 
 /**
  * Jupiter execute codes that end an order for good, because Jupiter refused the transaction before it was sent or its
@@ -70,16 +71,18 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
  * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
- * one day number at most the global cap plus one. A pending order holds its cap counts until it leaves `pending`,
- * results live 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
- * pass that runs, or null.
+ * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
+ * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
+ * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
+ * pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
-const results = new Map<string, { value: SwapResult; expiresAt: number }>();
+const results = new Map<string, { value: SwapResult | "expired"; expiresAt: number }>();
 const inFlight = new Map<string, Promise<SwapResult>>();
 const settling = new Map<string, Settling>();
 let settleRun: Promise<void> | null = null;
+let lastPassAt = Number.NEGATIVE_INFINITY;
 
 function invalid(message: string): AppError {
   return new AppError("INVALID_INPUT", message);
@@ -96,7 +99,7 @@ function utcDay(now: number): string {
 function prune(now: number): void {
   const today = `:${utcDay(now)}`;
   for (const key of caps.keys()) if (!key.endsWith(today)) caps.delete(key);
-  for (const [id, entry] of pending) if (entry.expiresAt <= now) startSettling(id, entry);
+  for (const [id, entry] of pending) if (entry.expiresAt <= now) startSettling(id, entry, now);
   for (const [id, entry] of results) if (entry.expiresAt <= now) results.delete(id);
 }
 
@@ -104,10 +107,10 @@ function prune(now: number): void {
  * Moves an order past its 2 minutes from `pending` to `settling`. A full list first drops its oldest order without
  * a refund, so the list never holds more than 1000 orders and a lost order keeps its count.
  */
-function startSettling(id: string, order: Pending): void {
+function startSettling(id: string, order: Pending, now: number): void {
   pending.delete(id);
   if (settling.size >= SETTLING_MAX) settling.delete(settling.keys().next().value as string);
-  settling.set(id, { order, attempts: 0 });
+  settling.set(id, { order, since: now });
 }
 
 /**
@@ -143,12 +146,21 @@ function refund(keys: string[]): void {
 }
 
 /**
- * Gives back both counts of a dead order once: it marks the order settled, so a second call does nothing.
+ * Gives back both counts of a dead order once: only an order that still holds its counts gives them back, and it is
+ * then marked refunded, so a second call does nothing.
  */
 function refundOnce(order: Pending): void {
-  if (order.settled) return;
-  order.settled = true;
+  if (order.counts !== "held") return;
+  order.counts = "refunded";
   refund(order.capKeys);
+}
+
+/**
+ * Takes the counts of a refunded order again, without the limit check, because its swap landed after all and its
+ * slots are spent. A key of an earlier UTC date comes back too, and the next prune drops it.
+ */
+function retake(keys: string[]): void {
+  for (const key of keys) caps.set(key, (caps.get(key) ?? 0) + 1);
 }
 
 /**
@@ -227,7 +239,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     lastValidBlockHeight: order.lastValidBlockHeight,
     expiresAt: deps.now() + PENDING_TTL_MS,
     capKeys: keys,
-    settled: false,
+    counts: "held",
   });
   return {
     requestId: order.requestId,
@@ -245,8 +257,12 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * The caps count the order before the first await, and they are given back when the order fails before the fee payer signs.
  * A signed order keeps both counts unless it is dead: its fee payer signature is not found in the full history after
  * the finalized block height passed `lastValidBlockHeight`. A dead order gives both counts back once, through
- * `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order, a final result, 3 failed lookups or a full settle
- * list keep the counts.
+ * `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order, a final result, an outcome still unknown 10 minutes
+ * after the order entered the settle list, or a full settle list keep the counts.
+ * A refunded order whose swap lands after all takes its counts again, without the limit check.
+ * Known limits: `lastValidBlockHeight` comes from Jupiter's answer and is trusted as it is. A definite Jupiter failure
+ * keeps the counts, although the swap never landed; only the wallet owner can reach that path, because execute needs
+ * the wallet's signature.
  * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
  * funded and keep its rent.
  * The signed order waits 2 minutes for `executeOrder` and then moves to the settle list. A guard rejection has a fixed
@@ -285,8 +301,32 @@ function matchesOrder(bytes: Buffer, order: Pending): boolean {
 }
 
 /**
- * Stores the final result for 10 minutes, marks the order settled, so it keeps its cap counts, and ends the pending
- * order. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
+ * Ends an order: it leaves `pending` or the settle list.
+ */
+function end(requestId: string): void {
+  pending.delete(requestId);
+  settling.delete(requestId);
+}
+
+function orderExpired(): AppError {
+  return new AppError("ORDER_EXPIRED", "Order has expired");
+}
+
+/**
+ * Ends a dead order: gives its counts back once and keeps an expired marker for 10 minutes, so a repeat execute
+ * answers ORDER_EXPIRED, not ORDER_NOT_FOUND.
+ */
+function expire(requestId: string, order: Pending, deps: SwapDeps): void {
+  refundOnce(order);
+  results.set(requestId, { value: "expired", expiresAt: deps.now() + RESULT_TTL_MS });
+  end(requestId);
+}
+
+/**
+ * Stores the final result for 10 minutes and ends the order. The order keeps its cap counts, and a refunded order
+ * takes them again: after a landing because its slots are spent, and after a definite Jupiter failure because a final
+ * result keeps the counts. `error` is a fixed server text for a failed swap and null for a success, never an upstream
+ * string.
  */
 function finish(
   requestId: string,
@@ -296,48 +336,72 @@ function finish(
   code: number,
   deps: SwapDeps,
 ): SwapResult {
-  order.settled = true;
+  if (order.counts === "refunded") retake(order.capKeys);
+  order.counts = "kept";
   const value = { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
-  pending.delete(requestId);
+  end(requestId);
   return value;
 }
 
 /**
- * Looks up the fee payer signature first. The lookup has three states: landed (confirmed or finalized), not found (null),
- * and unknown (`undefined` when the lookup fails, or a status that is only processed).
- * Landed gives its result without a Jupiter call, even after the block height passed.
- * Past `lastValidBlockHeight` (read at the RPC default commitment, finalized), not found ends the order with ORDER_EXPIRED
- * and gives its cap counts back once, because the transaction can never land. Unknown throws UPSTREAM_ERROR and keeps
- * the order for a later retry.
- * With a valid block height, not found and unknown both go on to Jupiter, which is safe because the chain lands one
- * signature at most once.
+ * Looks up the fee payer signature of an order. A lookup that fails gives `undefined`, never a throw.
+ */
+function lookup(order: Pending, deps: SwapDeps): Promise<{ landed: boolean; err: unknown } | null | undefined> {
+  return deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
+}
+
+/**
+ * Ends an order whose fee payer signature landed: Success with code 0, or Failed with code -1 when it landed with an
+ * error. The error goes to the server log only.
+ */
+function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps): SwapResult {
+  const ok = err === null;
+  if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
+  return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
+}
+
+function outcomeUnknown(): AppError {
+  return new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+}
+
+/**
+ * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed,
+ * not found (null) and failed (`undefined`).
+ * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
+ * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
+ * call could answer a definite failure for a swap that then lands.
+ * Past `lastValidBlockHeight` (read at finalized commitment), not found is looked up once more, after
+ * the height read, because the swap can land between the first lookup and the height read. Not found again ends the
+ * order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives its
+ * result. A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
+ * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
+ * one signature at most once.
  */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
-  const status = await deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
-  if (status?.landed) {
-    const ok = status.err === null;
-    if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(status.err)}`);
-    return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
-  }
+  const status = await lookup(order, deps);
+  if (status?.landed) return landed(requestId, order, status.err, deps);
+  if (status?.landed === false) throw outcomeUnknown();
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) {
-    if (status !== null) throw new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
-    refundOnce(order);
-    pending.delete(requestId);
-    throw new AppError("ORDER_EXPIRED", "Order has expired");
+    if (status !== null) throw outcomeUnknown();
+    const again = await lookup(order, deps);
+    if (again?.landed) return landed(requestId, order, again.err, deps);
+    if (again !== null) throw outcomeUnknown();
+    expire(requestId, order, deps);
+    throw orderExpired();
   }
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.status === "Failed") {
     logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
-    if (!FINAL_FAILURE_CODES.has(result.code)) throw new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+    if (!FINAL_FAILURE_CODES.has(result.code)) throw outcomeUnknown();
   }
   return finish(requestId, order, result.status, result.signature ?? order.payerSignature, result.code, deps);
 }
 
 /**
- * Checks one execute call and joins or starts the run of its order.
+ * Checks one execute call and joins or starts the run of its order, pending or in the settle list.
  */
 async function submitOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   const { requestId, signedTransaction } = input;
@@ -347,10 +411,11 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (bytes.length > MAX_TX_BYTES) throw invalid("signedTransaction is too large");
   prune(deps.now());
   const done = results.get(requestId);
-  if (done) return done.value;
+  if (done && done.value !== "expired") return done.value;
   const running = inFlight.get(requestId);
   if (running) return running;
-  const order = pending.get(requestId);
+  if (done) throw orderExpired();
+  const order = pending.get(requestId) ?? settling.get(requestId)?.order;
   if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
   if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
@@ -361,11 +426,14 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
 /**
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
- * with no Jupiter call, for 10 minutes. A call for an order already in flight joins that run, even after the
- * order's 2 minutes passed, like a stored result. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
+ * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
+ * A call for an order already in flight joins that run, even after the order's 2 minutes passed or a settle pass
+ * found it dead, because the run can still land. An order in the settle list, past its 2 minutes, takes the same checks
+ * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
- * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
+ * (code 0, or -1 when it landed with an error) without Jupiter. A processed one throws UPSTREAM_ERROR and keeps the
+ * order, also without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED, ends the order and gives its cap counts back once when the signature is not found, or UPSTREAM_ERROR
  * when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
@@ -389,46 +457,44 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
 }
 
 /**
- * Settles one order of the settle list. A settled order leaves the list. Else, while the block height is still valid,
- * it waits without a lookup. Past it, landed keeps the counts, not found gives them back once, and an unknown outcome
- * (a failed lookup or a processed status) waits for a later pass and, after 3 such lookups, leaves with its counts kept.
- * An order that left the list during the lookup stays as it is.
+ * Settles one order of the settle list. While the block height is still valid, it waits without a lookup. Past it,
+ * landed stores its result and keeps the counts, also when execute ended the order meanwhile (a refunded order takes
+ * its counts again, a kept one stays kept and its result follows the chain). Not found gives the counts back once.
+ * An unknown outcome (a failed lookup or a processed status) waits for a later pass, and when it is still unknown
+ * 10 minutes after the order entered the list, the order leaves with its counts kept. `now` is the time the pass
+ * started. Apart from a landing, an order that left the list meanwhile (ended or dropped) stays as it is.
  */
-async function settleOne(id: string, entry: Settling, height: number, deps: SwapDeps): Promise<void> {
-  const { order } = entry;
-  if (!order.settled) {
-    if (height <= order.lastValidBlockHeight) return;
-    const status = await deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
-    if (settling.get(id) !== entry) return;
-    if (status?.landed) order.settled = true;
-    else if (status === null) refundOnce(order);
-    else {
-      entry.attempts += 1;
-      if (entry.attempts < SETTLE_ATTEMPTS) return;
-    }
-  }
-  settling.delete(id);
+async function settleOne(id: string, entry: Settling, height: number, now: number, deps: SwapDeps): Promise<void> {
+  if (height <= entry.order.lastValidBlockHeight) return;
+  const status = await lookup(entry.order, deps);
+  if (status?.landed) landed(id, entry.order, status.err, deps);
+  else if (settling.get(id) !== entry) return;
+  else if (status === null) expire(id, entry.order, deps);
+  else if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
 }
 
 /**
  * One settle pass: one block height read, then the 20 oldest orders of the settle list, one status lookup each.
  */
-async function settlePass(deps: SwapDeps): Promise<void> {
+async function settlePass(deps: SwapDeps, now: number): Promise<void> {
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
-  for (const [id, entry] of [...settling].slice(0, SETTLE_BATCH)) await settleOne(id, entry, height, deps);
+  for (const [id, entry] of [...settling].slice(0, SETTLE_BATCH)) await settleOne(id, entry, height, now, deps);
 }
 
 /**
  * Starts a settle pass over the orders past their 2 minutes, or returns the pass that already runs, so only one pass
- * runs at a time. Both swap calls start it when they end. It never rejects: a failed pass goes to the server log
- * with its error code, and its orders wait for the next pass.
+ * runs at a time. A new pass starts only 5 seconds or more after the last one started, so a flood of calls costs
+ * one block height read per 5 seconds at most. Both swap calls start it when they end. It never rejects: a failed
+ * pass goes to the server log with its error code, and its orders wait for the next pass.
  */
 export function settleOrders(deps: SwapDeps): Promise<void> {
-  prune(deps.now());
+  const now = deps.now();
+  prune(now);
   if (settleRun) return settleRun;
-  if (settling.size === 0) return Promise.resolve();
-  const started: Promise<void> = settlePass(deps)
+  if (settling.size === 0 || now - lastPassAt < SETTLE_INTERVAL_MS) return Promise.resolve();
+  lastPassAt = now;
+  const started: Promise<void> = settlePass(deps, now)
     .catch((err: unknown) => logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`))
     .finally(() => {
       if (settleRun === started) settleRun = null;
@@ -440,7 +506,8 @@ export function settleOrders(deps: SwapDeps): Promise<void> {
 /**
  * Wires `SwapDeps` to the real modules, once per request, for both swap routes: the fee payer from
  * `FEE_PAYER_SECRET_KEY` (CONFIG_MISSING when absent), 10 orders per wallet per UTC day, `SPONSOR_GLOBAL_DAILY_CAP`
- * (default 200) for all wallets, and a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order.
+ * (default 200) for all wallets, a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order, and the
+ * block height at finalized commitment, the commitment the expiry rule needs.
  */
 export function realSwapDeps(): SwapDeps {
   const feePayer = loadFeePayer();
@@ -453,7 +520,7 @@ export function realSwapDeps(): SwapDeps {
     checkStructure,
     checkLoss: (tx) =>
       checkPayerLoss(tx, { feePayer: feePayer.publicKey, maxLossLamports }, { getBalance, simulate: simulateAccounts }),
-    getBlockHeight: () => rpc<number>("getBlockHeight", []),
+    getBlockHeight: () => rpc<number>("getBlockHeight", [{ commitment: "finalized" }]),
     getSignatureStatus,
     now: Date.now,
     dailyCap: 10,
@@ -472,4 +539,5 @@ export function resetSwapState(): void {
   inFlight.clear();
   settling.clear();
   settleRun = null;
+  lastPassAt = Number.NEGATIVE_INFINITY;
 }
