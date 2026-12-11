@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clientIp, rateLimit } from "./rate-limit.ts";
+import { clientIp, rateLimit, rateLimitSize } from "./rate-limit.ts";
 
 test("rateLimit allows the limit and blocks the next call", () => {
   const results = [0, 1, 2, 3].map((i) => rateLimit("allow", 3, 1000, 100 + i));
@@ -20,8 +20,36 @@ test("rateLimit keeps keys apart", () => {
   assert.equal(rateLimit("b", 1, 1000, 1), true);
 });
 
-test("clientIp reads the first forwarded address", () => {
+test("rateLimit removes expired keys once the map holds more than 10000", () => {
+  for (let i = 0; i < 10001; i++) rateLimit(`flood-${i}`, 1, 1000, 0);
+  assert.ok(rateLimitSize() > 10000);
+  assert.equal(rateLimit("fresh", 1, 1000, 5000), true);
+  assert.equal(rateLimitSize(), 1);
+  assert.equal(rateLimit("fresh", 1, 1000, 5001), false);
+});
+
+test("rateLimit keeps live keys when it prunes", () => {
+  rateLimit("live", 1, 100000, 0);
+  for (let i = 0; i < 10001; i++) rateLimit(`stale-${i}`, 1, 1000, 0);
+  rateLimit("trigger", 1, 1000, 5000);
+  assert.equal(rateLimit("live", 1, 100000, 5001), false);
+});
+
+test("clientIp reads the last forwarded address added by the proxy", () => {
   const forwarded = new Request("http://x", { headers: { "x-forwarded-for": "1.2.3.4, 10.0.0.1" } });
-  assert.equal(clientIp(forwarded), "1.2.3.4");
+  assert.equal(clientIp(forwarded), "10.0.0.1");
+});
+
+test("clientIp ignores a forged first entry", () => {
+  const honest = new Request("http://x", { headers: { "x-forwarded-for": "10.0.0.1" } });
+  const forged = new Request("http://x", { headers: { "x-forwarded-for": "6.6.6.6, 7.7.7.7, 10.0.0.1" } });
+  assert.equal(clientIp(forged), clientIp(honest));
+});
+
+test("clientIp falls back to x-real-ip, then to local", () => {
+  const real = new Request("http://x", { headers: { "x-real-ip": "9.9.9.9" } });
+  const emptyForwarded = new Request("http://x", { headers: { "x-forwarded-for": "", "x-real-ip": "9.9.9.9" } });
+  assert.equal(clientIp(real), "9.9.9.9");
+  assert.equal(clientIp(emptyForwarded), "9.9.9.9");
   assert.equal(clientIp(new Request("http://x")), "local");
 });
