@@ -5,7 +5,8 @@ import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
 import { USDC_MINT, type Quote } from "./jupiter.ts";
-import { getBrand, ifBoughtFrom, liquidityLevel } from "./brand.ts";
+import { getBrand as getBrandLive, ifBoughtFrom, liquidityLevel } from "./brand.ts";
+import type { RwaEntry } from "./rwa.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const KOON_MINT = "e6G4pfFcrdKxJuZ4YXixRFfMbpMvgXG2Mjcus71ondo";
@@ -88,6 +89,17 @@ function series(days: number): Array<[number, number]> {
 
 function isAppError(code: string) {
   return (err: unknown) => err instanceof AppError && err.code === code;
+}
+
+const knownList: RwaEntry[] = [
+  { id: "coca-cola", symbol: "KO", name: "Coca-Cola", assetType: "stock" },
+  { id: "starbucks", symbol: "SBUX", name: "Starbucks", assetType: "stock" },
+];
+
+type BrandDeps = NonNullable<Parameters<typeof getBrandLive>[1]>;
+
+function getBrand(id: string, deps: BrandDeps = {}) {
+  return getBrandLive(id, { loadRwaList: async () => knownList, ...deps });
 }
 
 test("liquidityLevel uses the Owndex thresholds", () => {
@@ -245,9 +257,44 @@ test("getBrand keeps the brand when the holders request fails", async () => {
   assert.equal(brand.tradable, true);
 });
 
-test("getBrand maps an unknown id to NOT_FOUND", async () => {
+test("getBrand maps a CoinGecko 404 for a listed id to NOT_FOUND", async () => {
   const { impl } = fakeFetch({});
-  await assert.rejects(getBrand("no-such-brand", { fetch: impl, quote: fakeQuote(() => null).impl }), isAppError("NOT_FOUND"));
+  const listed: RwaEntry[] = [{ id: "no-such-brand", symbol: "NSB", name: "No Such Brand", assetType: "stock" }];
+  await assert.rejects(
+    getBrand("no-such-brand", { fetch: impl, quote: fakeQuote(() => null).impl, loadRwaList: async () => listed }),
+    isAppError("NOT_FOUND"),
+  );
+});
+
+test("getBrand rejects an id that is not in the RWA list with NOT_FOUND and no CoinGecko call", async () => {
+  const { impl, calls } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(getBrand("no-such-brand", { fetch: impl, quote: q.impl }), isAppError("NOT_FOUND"));
+  }
+  assert.ok(!calls.some((url) => url.includes("/rwas/no-such-brand")));
+  assert.equal(calls.length, 0);
+  assert.equal(q.calls.length, 0);
+});
+
+test("getBrand reads the RWA list through the given fetch when no loader is given", async () => {
+  const list = [{ id: "coca-cola", symbol: "ko", name: "Coca-Cola", asset_type: "stock" }];
+  const { impl, calls } = fakeFetch(koRoutes({ "/rwas/list": list }));
+  const q = fakeQuote(() => goodQuote);
+  const brand = await getBrandLive("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(brand.id, "coca-cola");
+  await assert.rejects(getBrandLive("no-such-brand", { fetch: impl, quote: q.impl }), isAppError("NOT_FOUND"));
+  assert.equal(calls.filter((url) => new URL(url).pathname.endsWith("/rwas/list")).length, 1);
+  assert.ok(!calls.some((url) => url.includes("/rwas/no-such-brand")));
+});
+
+test("getBrand maps an RWA list outage to UPSTREAM_ERROR and makes no brand call", async () => {
+  const { impl, calls } = fakeFetch(koRoutes());
+  const down = async () => {
+    throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed (503)");
+  };
+  await assert.rejects(getBrand("coca-cola", { fetch: impl, quote: fakeQuote(() => goodQuote).impl, loadRwaList: down }), isAppError("UPSTREAM_ERROR"));
+  assert.equal(calls.length, 0);
 });
 
 test("getBrand rejects a bad id with INVALID_INPUT before any call", async () => {

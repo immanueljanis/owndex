@@ -3,6 +3,7 @@ import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
 import { SOLANA_ADDRESS } from "./mint-index.ts";
 import { USDC_MINT, quote as jupiterQuote } from "./jupiter.ts";
+import { loadRwaList as loadRwaEntries } from "./rwa.ts";
 
 export type LiquidityLevel = "easy" | "ok" | "hard" | "none";
 
@@ -180,7 +181,11 @@ async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number
   }
 }
 
-async function loadBrand(id: string, deps: { fetch?: Fetch; quote: typeof jupiterQuote; now: () => number }): Promise<BrandData> {
+type BrandDeps = { fetch?: Fetch; quote: typeof jupiterQuote; now: () => number; loadRwaList: typeof loadRwaEntries };
+
+async function loadBrand(id: string, deps: BrandDeps): Promise<BrandData> {
+  const list = await deps.loadRwaList({ fetch: deps.fetch });
+  if (!list.some((entry) => entry.id === id)) throw new AppError("NOT_FOUND", "Unknown brand");
   const [rwaBody, chartBody] = await Promise.all([
     cgGet<unknown>(`/rwas/${id}`, { tokens: true, tokenized_market_data: true, perps_market_data: true }, { fetch: deps.fetch }),
     cgGet<unknown>(`/rwas/${id}/market_chart`, { days: 365 }, { fetch: deps.fetch }),
@@ -228,7 +233,8 @@ async function loadBrand(id: string, deps: { fetch?: Fetch; quote: typeof jupite
 /**
  * Builds the data of one brand for the preview card and the answer cards, and caches it for 60 seconds.
  * An `id` that is not a lower-case slug throws INVALID_INPUT before any request, because it goes into a request path.
- * An unknown id throws NOT_FOUND, and a CoinGecko failure throws UPSTREAM_ERROR.
+ * An id that is not in the cached RWA list throws NOT_FOUND before any CoinGecko request for that id,
+ * so an unknown id costs no upstream call once the list is loaded. A CoinGecko failure throws UPSTREAM_ERROR.
  * Every Solana version of the stock is listed, most liquid first, and only mints that look like Solana addresses are used.
  * The 24 hour change comes from CoinGecko. The 7 day and 1 year changes come from the chart and are null
  * when the chart is shorter than 7 days or shorter than one year.
@@ -237,9 +243,14 @@ async function loadBrand(id: string, deps: { fetch?: Fetch; quote: typeof jupite
  */
 export function getBrand(
   id: string,
-  deps: { fetch?: Fetch; quote?: typeof jupiterQuote; now?: () => number } = {},
+  deps: Partial<BrandDeps> = {},
 ): Promise<BrandData> {
   if (!BRAND_ID.test(id)) return Promise.reject(new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -"));
-  const resolved = { fetch: deps.fetch, quote: deps.quote ?? jupiterQuote, now: deps.now ?? Date.now };
+  const resolved: BrandDeps = {
+    fetch: deps.fetch,
+    quote: deps.quote ?? jupiterQuote,
+    now: deps.now ?? Date.now,
+    loadRwaList: deps.loadRwaList ?? loadRwaEntries,
+  };
   return cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
 }
