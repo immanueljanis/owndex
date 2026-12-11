@@ -1,6 +1,8 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
@@ -26,6 +28,8 @@ const saved = {
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
   DETECT_MODEL: process.env.DETECT_MODEL,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  ANTHROPIC_LOG: process.env.ANTHROPIC_LOG,
 };
 
 beforeEach(() => {
@@ -33,6 +37,8 @@ beforeEach(() => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.DETECT_MODEL;
   delete process.env.AI_DAILY_CAP;
+  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.ANTHROPIC_LOG;
   clearCache();
   clearRateLimits();
 });
@@ -198,6 +204,36 @@ test("detectBrand without ANTHROPIC_API_KEY throws CONFIG_MISSING before any req
  * Fakes for handleDetect. It also sets a placeholder ANTHROPIC_API_KEY, because handleDetect checks the key before the
  * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
  */
+/**
+ * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL.
+ * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
+ * No request leaves the machine, and no Claude call is billed.
+ */
+async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: () => number }> {
+  let count = 0;
+  const server = createServer((req, res) => {
+    count++;
+    req.resume();
+    res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
+    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  return { requests: () => count };
+}
+
+test("detectBrand makes one attempt per call, so one ai budget unit pays for one Claude request", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const api = await fakeApi(t);
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  assert.equal(api.requests(), 1);
+});
+
 function handleDeps(
   detection: Detection,
   brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
