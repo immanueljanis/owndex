@@ -2,6 +2,7 @@ import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, type ExecuteResult, type Order } from "./jupiter.ts";
@@ -41,7 +42,7 @@ function orderFor(p: OrderParams, programId = JUPITER): Order {
 }
 
 function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
-  const calls = { getOrder: [] as OrderParams[], execute: [] as { signedTransaction: string; requestId: string }[], checkLoss: 0 };
+  const calls = { getOrder: [] as OrderParams[], execute: [] as { signedTransaction: string; requestId: string }[], checkLoss: 0, status: [] as string[] };
   const orders: Order[] = [];
   const deps: SwapDeps = {
     isStockMint: async (mint) => mint === MINT,
@@ -62,6 +63,10 @@ function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
       return { ok: true };
     },
     getBlockHeight: async () => LAST_VALID - 10,
+    getSignatureStatus: async (signature) => {
+      calls.status.push(signature);
+      return null;
+    },
     now: () => NOW,
     dailyCap: 10,
     globalDailyCap: 200,
@@ -156,6 +161,7 @@ test("createOrder signs as fee payer only", async () => {
   assert.ok(payerSignature.some((byte) => byte !== 0));
   assert.ok(verify(null, tx.message.serialize(), ed25519Key(feePayer.publicKey), payerSignature));
   assert.ok(userSignature.every((byte) => byte === 0));
+  assert.equal(result.signature, bs58.encode(payerSignature));
 });
 
 test("createOrder guards the same transaction object that it signs", async () => {
@@ -402,6 +408,7 @@ test("executeOrder lets a retry through when Jupiter gives no result", async () 
   });
   const { requestId, signed } = await ordered(deps);
   await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
   assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
   assert.equal(runs, 2);
 });
@@ -454,3 +461,50 @@ test("executeOrder never returns Jupiter's error text and logs it, cut to 200 ch
   assert.equal((await executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, succeeded.deps)).error, null);
 });
 
+test("executeOrder returns Success without a Jupiter call when the payer signature already landed", async () => {
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err: null }) });
+  const { requestId, signed, signature } = await ordered(deps);
+  const expected = { status: "Success", signature, code: 0, error: null, requestId };
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), expected);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), expected);
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1 });
+});
+
+test("executeOrder returns Failed without a Jupiter call when the payer signature landed with an error", async () => {
+  const err = { InstructionError: [3, { Custom: 6001 }] };
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err }) });
+  const { requestId, signed, signature } = await ordered(deps);
+  const result = await executeOrder({ requestId, signedTransaction: signed }, deps);
+  assert.deepEqual(result, { status: "Failed", signature, code: -1, error: "The swap failed", requestId });
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(logged(), [`swap: order ${requestId} landed with error {"InstructionError":[3,{"Custom":6001}]}`]);
+});
+
+test("executeOrder reports a landed swap even after its block height passed", async () => {
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err: null }), getBlockHeight: async () => LAST_VALID + 50 });
+  const { requestId, signed, signature } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder looks up the payer signature and calls Jupiter when it is unknown, unconfirmed or the lookup fails", async () => {
+  const lookups: SwapDeps["getSignatureStatus"][] = [
+    async () => null,
+    async () => ({ landed: false, err: null }),
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+  ];
+  for (const getSignatureStatus of lookups) {
+    resetSwapState();
+    const { deps, calls } = fake({ getSignatureStatus });
+    const { requestId, signed } = await ordered(deps);
+    assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+    assert.equal(calls.execute.length, 1);
+  }
+  const { deps, calls } = fake();
+  const { requestId, signed, signature } = await ordered(deps);
+  await executeOrder({ requestId, signedTransaction: signed }, deps);
+  assert.deepEqual(calls.status, [signature]);
+});

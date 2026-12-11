@@ -1,14 +1,18 @@
 import { PublicKey, VersionedTransaction, type Keypair } from "@solana/web3.js";
+import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { intEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, execute, getOrder, toRawUsdc, type ExecuteResult, type Order } from "./jupiter.ts";
 import { isStockMint } from "./mint-index.ts";
-import { getBalance, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import { getBalance, getSignatureStatus, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
 
 export type OrderInput = { wallet: string; side: "buy" | "sell"; mint: string; amount: string };
 
-export type SignedOrder = { requestId: string; transaction: string; outAmount: string; lastValidBlockHeight: number };
+/**
+ * `signature` is the fee payer signature in base58, which is also the transaction id, so a client can look the swap up.
+ */
+export type SignedOrder = { requestId: string; transaction: string; outAmount: string; lastValidBlockHeight: number; signature: string };
 
 export type SwapDeps = {
   isStockMint(m: string): Promise<boolean>;
@@ -18,6 +22,7 @@ export type SwapDeps = {
   checkStructure: typeof checkStructure;
   checkLoss(tx: VersionedTransaction): Promise<GuardResult>;
   getBlockHeight(): Promise<number>;
+  getSignatureStatus(signature: string): Promise<{ landed: boolean; err: unknown } | null>;
   now(): number;
   dailyCap: number;
   globalDailyCap: number;
@@ -36,6 +41,7 @@ const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
 const MAX_TX_BYTES = 4096;
 const MAX_TX_BASE64 = Math.ceil(MAX_TX_BYTES / 3) * 4;
 const FAILED_MESSAGE = "The swap failed";
+const LANDED_FAILED_CODE = -1;
 const LOG_TEXT_LIMIT = 200;
 
 /**
@@ -173,10 +179,11 @@ export async function createOrder(input: OrderInput, deps: SwapDeps): Promise<Si
     refund(keys);
     throw err;
   });
+  const signature = bs58.encode(tx.signatures[0]);
   pending.set(order.requestId, {
     wallet: input.wallet,
     message: base64(tx.message.serialize()),
-    payerSignature: base64(tx.signatures[0]),
+    payerSignature: signature,
     lastValidBlockHeight: order.lastValidBlockHeight,
     expiresAt: deps.now() + PENDING_TTL_MS,
   });
@@ -185,6 +192,7 @@ export async function createOrder(input: OrderInput, deps: SwapDeps): Promise<Si
     transaction: base64(tx.serialize()),
     outAmount: String(order.outAmount),
     lastValidBlockHeight: order.lastValidBlockHeight,
+    signature,
   };
 }
 
@@ -198,7 +206,7 @@ function matchesOrder(bytes: Buffer, order: Pending): boolean {
     return (
       Buffer.from(tx.serialize()).equals(bytes) &&
       base64(tx.message.serialize()) === order.message &&
-      base64(tx.signatures[0]) === order.payerSignature &&
+      bs58.encode(tx.signatures[0]) === order.payerSignature &&
       tx.signatures[1].some((byte) => byte !== 0)
     );
   } catch {
@@ -217,7 +225,18 @@ function finish(requestId: string, status: ExecuteResult["status"], signature: s
   return value;
 }
 
+/**
+ * Looks up the fee payer signature first. A landed transaction gives its result without a Jupiter call, even after
+ * the block height passed, so a retry after an unknown outcome never reports a landed swap as expired or sends it again.
+ * A failed lookup counts as unknown and goes on to Jupiter, which is safe because the chain lands one signature at most once.
+ */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
+  const status = await deps.getSignatureStatus(order.payerSignature).catch(() => null);
+  if (status?.landed) {
+    const ok = status.err === null;
+    if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(status.err)}`);
+    return finish(requestId, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
+  }
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) throw new AppError("ORDER_EXPIRED", "Order has expired");
@@ -231,7 +250,8 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
  * with no Jupiter call, for 10 minutes. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks the user signature throws TX_MISMATCH.
- * A call for an order already in flight returns the same promise. A block height past `lastValidBlockHeight` throws
+ * A call for an order already in flight returns the same promise. A landed fee payer signature returns its result
+ * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED. Jupiter receives the checked bytes, encoded again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text.
  * When Jupiter gives no result (UPSTREAM_ERROR), the order stays, so a retry sends the same signed transaction,
@@ -276,6 +296,7 @@ export function realSwapDeps(): SwapDeps {
     checkLoss: (tx) =>
       checkPayerLoss(tx, { feePayer: feePayer.publicKey, maxLossLamports }, { getBalance, simulate: simulateAccounts }),
     getBlockHeight: () => rpc<number>("getBlockHeight", []),
+    getSignatureStatus,
     now: Date.now,
     dailyCap: 10,
     globalDailyCap: intEnv("SPONSOR_GLOBAL_DAILY_CAP", 200),
