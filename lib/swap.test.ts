@@ -260,10 +260,19 @@ test("createOrder gives back only its own count when other orders of the wallet 
 });
 
 test("createOrder keeps the caps spent after the fee payer signs, even when the swap fails", async () => {
-  const failed: ExecuteResult = { status: "Failed", signature: "f4il", code: -1005, error: "expired" };
-  const first = fake({ dailyCap: 1, globalDailyCap: 2, execute: async () => failed });
+  let status: Status = null;
+  const first = fake({
+    dailyCap: 1,
+    globalDailyCap: 2,
+    execute: async () => ({ status: "Failed", signature: null, code: -1005, error: "expired" }),
+    getSignatureStatus: async () => status,
+  });
   const a = await ordered(first.deps);
-  assert.equal((await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, first.deps)).status, "Failed");
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  await assert.rejects(executeOrder(input, first.deps), UNKNOWN);
+  await assert.rejects(createOrder(buy(), first.deps), { code: "SPONSOR_LIMIT" });
+  status = { landed: true, err: { InstructionError: [0, { Custom: 1 }] } };
+  assert.equal((await executeOrder(input, first.deps)).status, "Failed");
   await assert.rejects(createOrder(buy(), first.deps), { code: "SPONSOR_LIMIT" });
   const second = fake({
     dailyCap: 1,
@@ -562,11 +571,9 @@ test("a guard rejection logs its reason and keeps the response message generic",
 
 test("executeOrder never returns Jupiter's error text and logs it, cut to 200 characters", async () => {
   const upstreamText = `Simulation failed: custom program error 0x1771 ${"y".repeat(400)}`;
-  const failed = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error: upstreamText }) });
+  const failed = fake({ execute: async () => ({ status: "Failed", signature: null, code: -1005, error: upstreamText }) });
   const a = await ordered(failed.deps);
-  const result = await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, failed.deps);
-  assert.deepEqual(result, { status: "Failed", signature: "f4il", code: -1005, error: "The swap failed", requestId: a.requestId });
-  assert.doesNotMatch(JSON.stringify(result), /Simulation failed/);
+  await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, failed.deps), UNKNOWN);
   const lines = logged();
   assert.equal(lines.length, 1);
   assert.ok(lines[0].startsWith(`swap: order ${a.requestId} failed with code -1005: Simulation failed: custom program error 0x1771`));
@@ -636,12 +643,13 @@ test("executeOrder keeps a processed order without a Jupiter call while its bloc
   assert.equal(calls.execute.length, 0);
 });
 
-test("executeOrder keeps the order when a Jupiter failure leaves the outcome unknown", async () => {
-  for (const code of [-1000, -1001, -1004, -1, -2000, -9999]) {
+test("executeOrder keeps the order on every Jupiter failure code and answers the landing a later call finds", async () => {
+  for (const code of [-1, -2, -3, -1000, -1001, -1002, -1003, -1004, -1005, -2000, -9999]) {
     resetSwapState();
     let landed = false;
     let sent = 0;
     const { deps } = fake({
+      dailyCap: 1,
       execute: async () => {
         sent += 1;
         return { status: "Failed", signature: null, code, error: "Failed to land" };
@@ -655,33 +663,40 @@ test("executeOrder keeps the order when a Jupiter failure leaves the outcome unk
     landed = true;
     assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
     assert.equal(sent, 1);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 0 });
+    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   }
 });
 
-test("executeOrder stores a Jupiter failure with a definite code as final", async () => {
-  for (const code of [-2, -3, -1002, -1003, -1005]) {
-    resetSwapState();
-    let sent = 0;
-    const { deps } = fake({
-      execute: async () => {
-        sent += 1;
-        return { status: "Failed", signature: "f4il", code, error: "refused" };
-      },
-    });
-    const { requestId, signed } = await ordered(deps);
-    const input = { requestId, signedTransaction: signed };
-    const expected = { status: "Failed", signature: "f4il", code, error: "The swap failed", requestId };
-    assert.deepEqual(await executeOrder(input, deps), expected);
-    assert.deepEqual(await executeOrder(input, deps), expected);
-    assert.equal(sent, 1);
-  }
+test("a Jupiter -1005 whose signature never lands ends by the dead rule with ORDER_EXPIRED and one refund", async () => {
+  let now = NOW;
+  let height = LAST_VALID - 10;
+  let sent = 0;
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => height,
+    execute: async () => {
+      sent += 1;
+      return { status: "Failed", signature: null, code: -1005, error: "expired" };
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), UNKNOWN);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  now += 90000;
+  height = LAST_VALID + 1;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.equal(sent, 1);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
 
 test("executeOrder reports the payer signature when Jupiter gives none", async () => {
-  const answers: ExecuteResult[] = [
-    { status: "Failed", signature: null, code: -1005, error: "expired" },
-    { status: "Success", signature: null, code: 0, error: null },
-  ];
+  const answers: ExecuteResult[] = [{ status: "Success", signature: null, code: 0, error: null }];
   for (const answer of answers) {
     resetSwapState();
     const { deps } = fake({ execute: async () => answer });
@@ -732,9 +747,9 @@ test("executeOrder joins a running execute even after the order's 2 minutes pass
 
 test("a newline or other control character in upstream text never reaches the log line", async () => {
   const error = "line one\nswap: forged line\r\u0000\u001b[31m\u2028end";
-  const { deps } = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error }) });
+  const { deps } = fake({ execute: async () => ({ status: "Failed", signature: null, code: -1005, error }) });
   const { requestId, signed } = await ordered(deps);
-  await executeOrder({ requestId, signedTransaction: signed }, deps);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), UNKNOWN);
   const lines = logged();
   assert.equal(lines.length, 1);
   assert.doesNotMatch(lines[0], /[\p{Cc}\p{Zl}\p{Zp}]/u);
