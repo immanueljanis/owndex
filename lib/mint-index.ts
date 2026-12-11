@@ -108,12 +108,15 @@ async function buildIndex(deps: { fetch?: Fetch }): Promise<{ index: Map<string,
  * The last complete index is kept in memory. When a rebuild fails for any reason, a BUSY answer or an outage included, and a complete
  * index exists, that index is returned and cached for 10 minutes, and the failure is logged as one fixed line with its error code.
  * So buy and sell keep working through a short CoinGecko failure at the moment the 24 hours end. With no complete index the failure is thrown.
+ * A partial rebuild, with one or more issuers failed, adds its mints to the last complete index and is cached for 10 minutes, so a mint
+ * of a failed issuer stays known until a complete rebuild.
  */
 export async function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<string, MintInfo>> {
   const { index } = await cached("mint:index", (r) => (r.partial ? PARTIAL_INDEX_TTL_MS : INDEX_TTL_MS), async () => {
     try {
       const built = await buildIndex(deps);
       if (!built.partial) lastComplete = built.index;
+      else if (lastComplete !== null) return { index: new Map([...lastComplete, ...built.index]), partial: true };
       return built;
     } catch (err) {
       if (lastComplete === null) throw err;
