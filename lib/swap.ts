@@ -25,6 +25,10 @@ export type OrderInput = { wallet: string; side: "buy" | "sell"; mint: string; a
  */
 export type SignedOrder = { requestId: string; transaction: string; outAmount: string; lastValidBlockHeight: number; signature: string };
 
+/**
+ * `startedAt` is the time this process started (`PROCESS_START` in production). The recovery path uses it in place of
+ * the signing time, which it does not have, for the 90 s rule of the dead order check.
+ */
 export type SwapDeps = {
   isStockMint(m: string): Promise<boolean>;
   getOrder: typeof getOrder;
@@ -39,6 +43,7 @@ export type SwapDeps = {
   dailyCap: number;
   globalDailyCap: number;
   maxOpenOrders: number;
+  startedAt: number;
 };
 
 /**
@@ -97,13 +102,20 @@ const RECOVERED_MAX = 1000;
 const MIN_DEAD_AGE_MS = 90000;
 
 /**
+ * The time this module loaded, once per process. Every order that an earlier process signed was signed before it, so
+ * `MIN_DEAD_AGE_MS` after it such an order is at least that old.
+ */
+const PROCESS_START = Date.now();
+
+/**
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
  * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and a recovered result enters it, under the key
- * `signature:requestId`, only while it holds fewer than 1000 entries. A requestId never holds `:`, so keys never clash.
+ * results and the expired markers of dead orders for 10 minutes, and a recovered answer (a landed result or the
+ * expired marker) enters it under the key `sig:<signature>`, only while it holds fewer than 1000 entries. A requestId
+ * never holds `:`, so keys never clash.
  * In-flight entries exist only for running executes. `placing` counts, per wallet, the orders between the cap check
  * and the signature, and a wallet key exists only while one runs. `settleRun` is the one settle pass that runs, or
  * null, and `lastPassAt` is the time the last pass started.
@@ -444,22 +456,23 @@ function finish(requestId: string, order: Pending, value: SwapResult, deps: Swap
 }
 
 /**
- * Looks up the fee payer signature of an order. A lookup that fails gives `undefined`, never a throw.
+ * Looks up a fee payer signature. A lookup that fails gives `undefined`, never a throw.
  */
-function lookup(order: Pending, deps: SwapDeps): Promise<SlotAnswer<SignatureStatus | null> | undefined> {
-  return deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
+function lookup(signature: string, deps: SwapDeps): Promise<SlotAnswer<SignatureStatus | null> | undefined> {
+  return deps.getSignatureStatus(signature).catch(() => undefined);
 }
 
 /**
- * The `context.slot` of a blockhash check that found the order's blockhash expired, or null for an unknown outcome.
- * The check counts only when the order was signed `MIN_DEAD_AGE_MS` (90 s) or more before `now()` and the RPC then
- * says at finalized commitment that the blockhash is not valid, so the transaction can never land in a later block.
- * A younger order gives null with no RPC call, because a `false` for a young blockhash can also mean "not known yet".
- * A valid blockhash, a check that fails and an answer without a slot also give null, never a throw.
+ * The `context.slot` of a blockhash check that found `blockhash` expired, or null for an unknown outcome. `since` is a
+ * time at or after the fee payer signature: the signing time of an order, or the process start on the recovery path.
+ * The check counts only when `since` is `MIN_DEAD_AGE_MS` (90 s) or more before `now()` and the RPC then says at
+ * finalized commitment that the blockhash is not valid, so the transaction can never land in a later block. Before
+ * that, or with no valid `since`, it gives null with no RPC call, because a `false` for a young blockhash can also mean
+ * "not known yet". A valid blockhash, a check that fails and an answer without a slot also give null, never a throw.
  */
-function expiredAt(order: Pending, deps: SwapDeps): Promise<number | null> {
-  if (deps.now() - order.signedAt < MIN_DEAD_AGE_MS) return Promise.resolve(null);
-  return deps.isBlockhashValid(order.blockhash).then(
+function expiredAt(blockhash: string, since: number, deps: SwapDeps): Promise<number | null> {
+  if (!(deps.now() - since >= MIN_DEAD_AGE_MS)) return Promise.resolve(null);
+  return deps.isBlockhashValid(blockhash).then(
     (check) => (check.value === false ? check.slot : null),
     () => null,
   );
@@ -527,15 +540,15 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
  * rule. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's answer.
  */
 async function attempt(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
-  const status = (await lookup(order, deps))?.value;
+  const status = (await lookup(order.payerSignature, deps))?.value;
   if (status?.landed) return landed(requestId, order, status.err, deps);
   if (status?.landed === false || (status === undefined && order.sent)) throw outcomeUnknown();
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) {
-    const checkSlot = status === null ? await expiredAt(order, deps) : null;
+    const checkSlot = status === null ? await expiredAt(order.blockhash, order.signedAt, deps) : null;
     if (checkSlot === null) throw outcomeUnknown();
-    const again = await lookup(order, deps);
+    const again = await lookup(order.payerSignature, deps);
     if (again?.value?.landed) return landed(requestId, order, again.value.err, deps);
     if (!notFoundSince(again, checkSlot)) throw outcomeUnknown();
     const stored = settledMeanwhile(requestId, order);
@@ -571,42 +584,86 @@ function run(requestId: string, signedTransaction: string, order: Pending, deps:
 }
 
 /**
- * The base58 fee payer signature of a transaction whose account key 0 is the fee payer and whose signature 0 is a
- * valid ed25519 signature of the fee payer over the message bytes, else null. Bytes that do not parse give null.
+ * The base58 fee payer signature and the blockhash of a transaction whose account key 0 is the fee payer and whose
+ * signature 0 is a valid ed25519 signature of the fee payer over the message bytes, else null. Bytes that do not parse
+ * give null.
  */
-function feePayerSignature(bytes: Buffer, feePayer: Keypair): string | null {
+function feePayerSigned(bytes: Buffer, feePayer: Keypair): { signature: string; blockhash: string } | null {
   try {
     const tx = VersionedTransaction.deserialize(bytes);
     const payer = feePayer.publicKey;
     if (!tx.message.staticAccountKeys[0]?.equals(payer)) return null;
     if (!signedBy(payer.toBase58(), tx.message.serialize(), tx.signatures[0])) return null;
-    return bs58.encode(tx.signatures[0]);
+    return { signature: bs58.encode(tx.signatures[0]), blockhash: tx.message.recentBlockhash };
   } catch {
     return null;
   }
 }
 
+function txMismatch(): AppError {
+  return new AppError("TX_MISMATCH", "Signed transaction does not match the order");
+}
+
+/**
+ * The stored permanent answer for a fee payer signature: a recovered answer under `sig:<signature>` (a landed result
+ * or the expired marker), or else a final result of an order of this process with that signature, whatever requestId
+ * it was stored under. Thus a swap that this process finished, maybe younger than 90 s, never reaches the dead rule.
+ */
+function storedAnswer(signature: string): SwapResult | "expired" | undefined {
+  const recovered = results.get(`sig:${signature}`)?.value;
+  if (recovered !== undefined) return recovered;
+  for (const { value } of results.values()) if (value !== "expired" && value.signature === signature) return value;
+  return undefined;
+}
+
+/**
+ * Stores a permanent answer of the recovery path under its signature alone, for 10 minutes, while `results` holds
+ * fewer than 1000 entries.
+ */
+function remember(signature: string, value: SwapResult | "expired", deps: SwapDeps): void {
+  if (results.size < RECOVERED_MAX) results.set(`sig:${signature}`, { value, expiresAt: deps.now() + RESULT_TTL_MS });
+}
+
+function recoveredLanding(requestId: string, signature: string, err: unknown, deps: SwapDeps): SwapResult {
+  const value = landedResult(requestId, signature, err);
+  remember(signature, value, deps);
+  return value;
+}
+
 /**
  * Answers an execute call with no order, no run and no stored result for its requestId, as after a restart or after
- * the result's 10 minutes, so a landed swap is still found. A transaction without a valid fee payer signature on
- * account key 0 throws ORDER_NOT_FOUND with no RPC call. Else the signature is looked up, read-only: landed gives its
- * `landedResult`, stored for 10 minutes while `results` holds fewer than 1000 entries; any other answer (not found,
- * processed, a failed lookup) throws ORDER_NOT_FOUND. It never calls Jupiter and never changes a cap count.
- * The stored result's key is the signature and the requestId, never the requestId alone, because the requestId is not
- * part of the transaction: a call with another transaction can then never answer this swap's result, or put another
- * swap's result in its place.
+ * the result's 10 minutes, so the swap of a transaction that the fee payer signed still gets a safe answer. It never
+ * calls Jupiter and never changes a cap count.
+ * - A transaction without a valid fee payer signature on account key 0 throws ORDER_NOT_FOUND with no RPC call.
+ * - The transaction of an order still in `pending` or the settle list, sent under another requestId, throws
+ *   TX_MISMATCH with no RPC call.
+ * - A stored permanent answer for the signature (`storedAnswer`) returns with no RPC call: a landed result with the
+ *   caller's requestId, or ORDER_EXPIRED. The key is the signature alone, so a new requestId never skips the store.
+ * - Else it follows the order of `attempt`, read-only: landed gives its `landedResult`; processed or a failed lookup
+ *   throws OUTCOME_UNKNOWN; not found goes to the blockhash check at finalized commitment (`expiredAt`, with the
+ *   process start in place of the signing time) and a second lookup. Landed then gives its result; not found from a
+ *   node at or past the check's slot (`notFoundSince`) is dead and throws ORDER_EXPIRED; every other case throws
+ *   OUTCOME_UNKNOWN.
+ * Landed results and the dead answer are stored with `remember`.
  */
 async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promise<SwapResult> {
-  const signature = feePayerSignature(bytes, deps.feePayer);
-  if (signature === null) throw orderNotFound();
-  const key = `${signature}:${requestId}`;
-  const stored = results.get(key)?.value;
-  if (stored !== undefined && stored !== "expired") return stored;
-  const status = (await deps.getSignatureStatus(signature).catch(() => undefined))?.value;
-  if (!status?.landed) throw orderNotFound();
-  const value = landedResult(requestId, signature, status.err);
-  if (results.size < RECOVERED_MAX) results.set(key, { value, expiresAt: deps.now() + RESULT_TTL_MS });
-  return value;
+  const signed = feePayerSigned(bytes, deps.feePayer);
+  if (signed === null) throw orderNotFound();
+  const { signature, blockhash } = signed;
+  if (signedOrders().some((order) => order.payerSignature === signature)) throw txMismatch();
+  const stored = storedAnswer(signature);
+  if (stored === "expired") throw orderExpired();
+  if (stored) return { ...stored, requestId };
+  const found = await lookup(signature, deps);
+  if (found?.value?.landed) return recoveredLanding(requestId, signature, found.value.err, deps);
+  if (found?.value !== null) throw outcomeUnknown();
+  const checkSlot = await expiredAt(blockhash, deps.startedAt, deps);
+  if (checkSlot === null) throw outcomeUnknown();
+  const again = await lookup(signature, deps);
+  if (again?.value?.landed) return recoveredLanding(requestId, signature, again.value.err, deps);
+  if (!notFoundSince(again, checkSlot)) throw outcomeUnknown();
+  remember(signature, "expired", deps);
+  throw orderExpired();
 }
 
 /**
@@ -627,7 +684,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (done) throw orderExpired();
   const order = pending.get(requestId) ?? settling.get(requestId)?.order;
   if (!order) return recover(requestId, bytes, deps);
-  if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
+  if (!matchesOrder(bytes, order)) throw txMismatch();
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
   inFlight.set(requestId, started);
   return started;
@@ -687,8 +744,8 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
  * left the list meanwhile (ended or dropped) stays as it is.
  */
 async function settleOne(id: string, entry: Settling, now: number, deps: SwapDeps): Promise<void> {
-  const checkSlot = await expiredAt(entry.order, deps);
-  const found = checkSlot === null ? undefined : await lookup(entry.order, deps);
+  const checkSlot = await expiredAt(entry.order.blockhash, entry.order.signedAt, deps);
+  const found = checkSlot === null ? undefined : await lookup(entry.order.payerSignature, deps);
   if (found?.value?.landed) landed(id, entry.order, found.value.err, deps);
   else if (settling.get(id) !== entry) return;
   else if (checkSlot !== null && notFoundSince(found, checkSlot)) expire(id, entry.order, deps);
@@ -763,6 +820,7 @@ export function realSwapDeps(): SwapDeps {
     dailyCap: 10,
     globalDailyCap: intEnv("SPONSOR_GLOBAL_DAILY_CAP", 200),
     maxOpenOrders: 2,
+    startedAt: PROCESS_START,
   };
 }
 
