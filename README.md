@@ -233,7 +233,7 @@ The repository has a `Dockerfile` for Easypanel.
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys and a short list of public keys. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every route has a per-IP limit. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
 - A request that a browser sends from another site gets 403 `FORBIDDEN`. When `APP_ORIGIN` is set, a request with another `Origin` header also gets 403.
-- CoinGecko and Claude calls have a budget for the whole server. News and ask each have their own daily budget inside the Claude budget. A used-up budget answers `BUSY` (503). Sponsored swaps have a daily cap. RPC and Jupiter calls have only the per-IP limits.
+- CoinGecko and Claude calls have a budget for the whole server. News and ask each have their own daily budget inside the Claude budget. A used-up budget answers `BUSY` (503). Jupiter quote calls have a minute budget. Sponsored swaps have a daily cap. RPC calls and the Jupiter order and execute calls have only the per-IP limits.
 - A web news link comes only from a web search result of the same request, never from model text. A CoinGecko news link comes from the CoinGecko answer and must use https.
 - Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
 - Every answer that an API route builds has `Cache-Control: no-store`.
