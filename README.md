@@ -220,8 +220,8 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 The repository has a `Dockerfile` for Easypanel.
 
-1. Build the app from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`. The second stage keeps the production modules and the build, runs as the user `node` and starts `npm start` on port 3000.
-2. Set every variable of the [Environment](#environment) table in the environment of the Easypanel app. The image holds no `.env` file, because `.dockerignore` leaves out every `.env*` file except `.env.example`.
+1. Build the app from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`.
+2. Set every variable of the [Environment](#environment) table in the environment of the Easypanel app. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
 3. Run one replica. Caps, pending orders and caches live in process memory.
 4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
 5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
