@@ -1,0 +1,54 @@
+import { readdir, readFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { getBrand } from "../lib/brand.ts";
+import { detectBrand, handleDetect, type DetectImage } from "../lib/detect.ts";
+import { optionalEnv } from "../lib/env.ts";
+import { AppError } from "../lib/http.ts";
+import { loadRwaList } from "../lib/rwa.ts";
+
+const MODELS = ["claude-opus-5-5", "claude-haiku-5-5"];
+const MEDIA_TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
+
+/**
+ * Measures brand detection on real photos with claude-opus-5-5 and claude-haiku-5-5, to choose DETECT_MODEL.
+ * Run: `node --conditions=react-server --env-file-if-exists=.env scripts/measure-detect.ts <photo dir>`.
+ * Each .jpg, .jpeg, .png and .webp file goes through `handleDetect` once per model, so validation, matching and the price
+ * lookup are the server's own. It prints one line per photo and model: file, model, Claude time in ms, ticker, match id, confidence.
+ * Without ANTHROPIC_API_KEY it prints `blocked: ANTHROPIC_API_KEY missing` and exits with code 2 before any request.
+ * Each line costs one paid Claude request, so the script is run by hand and is never part of `npm test`.
+ */
+async function main(dir: string | undefined): Promise<number> {
+  if (!optionalEnv("ANTHROPIC_API_KEY")) {
+    console.log("blocked: ANTHROPIC_API_KEY missing");
+    return 2;
+  }
+  if (!dir) {
+    console.log("usage: node --conditions=react-server --env-file-if-exists=.env scripts/measure-detect.ts <photo dir>");
+    return 1;
+  }
+  for (const file of (await readdir(dir)).sort()) {
+    const mediaType = MEDIA_TYPES[extname(file).toLowerCase()];
+    if (!mediaType) continue;
+    const image = { base64: (await readFile(join(dir, file))).toString("base64"), mediaType };
+    for (const model of MODELS) {
+      let ms = 0;
+      const detect = async (input: DetectImage) => {
+        const start = performance.now();
+        try {
+          return await detectBrand(input, { model });
+        } finally {
+          ms = Math.round(performance.now() - start);
+        }
+      };
+      try {
+        const res = await handleDetect({ image }, { detect, loadRwaList, getBrand });
+        console.log(`${file} ${model} ${ms} ms ticker=${res.ticker} match=${res.match?.id ?? null} confidence=${res.confidence}`);
+      } catch (err) {
+        console.log(`${file} ${model} error ${err instanceof AppError ? err.code : "INTERNAL"}`);
+      }
+    }
+  }
+  return 0;
+}
+
+process.exitCode = await main(process.argv[2]);
