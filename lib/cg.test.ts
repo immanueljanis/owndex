@@ -221,3 +221,89 @@ test("a call that the minute budget refuses spends no unit of the daily budget",
   await assert.rejects(cgGet("/a", { n: 4 }, { fetch: impl }), isAppError("BUSY", /busy/i));
   assert.equal(calls.length, 3);
 });
+
+test("cgGet with ttlMs keeps an UPSTREAM_ERROR for 10 seconds, and sends and spends nothing for a repeat call", async (t) => {
+  freezeTime(t);
+  process.env.CG_DAILY_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ error: "secret upstream body" }, { status: 500 }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  for (let i = 0; i < 5; i++) await assert.rejects(cgGet("/a", { n: 1 }, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  assert.equal(calls.length, 1);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 9999);
+  await assert.rejects(cgGet("/a", { n: 1 }, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  assert.equal(calls.length, 1);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 10001);
+  await assert.rejects(cgGet("/a", { n: 1 }, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet with ttlMs keeps a NOT_FOUND for 10 seconds", async (t) => {
+  freezeTime(t);
+  const { impl, calls } = fakeFetch(() => Response.json({}, { status: 404 }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  for (let i = 0; i < 3; i++) await assert.rejects(cgGet("/gone", {}, opts), isAppError("NOT_FOUND", /\(404\)/));
+  assert.equal(calls.length, 1);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 10001);
+  await assert.rejects(cgGet("/gone", {}, opts), isAppError("NOT_FOUND", /\(404\)/));
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet with ttlMs keeps a network failure and a body that is not JSON for 10 seconds", async (t) => {
+  freezeTime(t);
+  let mode: "network" | "html" = "network";
+  const calls: string[] = [];
+  const impl: Fetch = async (input) => {
+    calls.push(String(input));
+    if (mode === "network") throw new TypeError("connect ECONNREFUSED 10.0.0.1:443");
+    return new Response("<html>gateway</html>", { status: 200 });
+  };
+  const opts = { fetch: impl, ttlMs: 600000 };
+  await assert.rejects(cgGet("/n", {}, opts), isAppError("UPSTREAM_ERROR", /request failed/));
+  await assert.rejects(cgGet("/n", {}, opts), isAppError("UPSTREAM_ERROR", /request failed/));
+  mode = "html";
+  await assert.rejects(cgGet("/h", {}, opts), isAppError("UPSTREAM_ERROR", /not valid JSON/));
+  await assert.rejects(cgGet("/h", {}, opts), isAppError("UPSTREAM_ERROR", /not valid JSON/));
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet with ttlMs caches a good answer for ttlMs after a failure has passed", async (t) => {
+  freezeTime(t);
+  let status = 500;
+  const { impl, calls } = fakeFetch(() => (status === 200 ? Response.json({ ok: true }) : Response.json({}, { status })));
+  const opts = { fetch: impl, ttlMs: 60000 };
+  await assert.rejects(cgGet("/a", {}, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  status = 200;
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 10001);
+  assert.deepEqual(await cgGet("/a", {}, opts), { ok: true });
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 10001 + 59000);
+  assert.deepEqual(await cgGet("/a", {}, opts), { ok: true });
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet without ttlMs never keeps a failure", async (t) => {
+  freezeTime(t);
+  const { impl, calls } = fakeFetch(() => Response.json({}, { status: 500 }));
+  for (let i = 0; i < 3; i++) await assert.rejects(cgGet("/a", {}, { fetch: impl }), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  assert.equal(calls.length, 3);
+});
+
+test("callers that share one failing cgGet load get one request and the same failure", async (t) => {
+  freezeTime(t);
+  const { impl, calls } = fakeFetch(() => Response.json({}, { status: 502 }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  const results = await Promise.allSettled(Array.from({ length: 4 }, () => cgGet("/a", {}, opts)));
+  assert.equal(calls.length, 1);
+  for (const result of results) assert.ok(result.status === "rejected" && isAppError("UPSTREAM_ERROR", /\(502\)/)(result.reason));
+});
+
+test("a BUSY answer is never kept as a failure, so the next call in the next minute sends", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 12, 0, 55) });
+  process.env.CG_MINUTE_CAP = "1";
+  const { impl, calls } = fakeFetch(() => Response.json({}, { status: 500 }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  await assert.rejects(cgGet("/a", { n: 1 }, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  await assert.rejects(cgGet("/a", { n: 2 }, opts), isAppError("BUSY", /busy/i));
+  t.mock.timers.setTime(Date.UTC(2026, 11, 11, 12, 1, 0));
+  await assert.rejects(cgGet("/a", { n: 2 }, opts), isAppError("UPSTREAM_ERROR", /\(500\)/));
+  assert.equal(calls.length, 2);
+});

@@ -166,13 +166,21 @@ test("loadMintIndex skips a failed issuer and keeps the rest", async () => {
   assert.equal(index.size, 4);
 });
 
-test("loadMintIndex throws UPSTREAM_ERROR and caches nothing when every issuer fails", async () => {
-  await assert.rejects(
-    loadMintIndex({ fetch: fakeFetch({ failAll: true }).impl }),
-    (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR",
-  );
-  const index = await loadMintIndex({ fetch: fakeFetch().impl });
-  assert.ok(index.has(KOX));
+test("loadMintIndex throws UPSTREAM_ERROR and caches no index when every issuer fails, and asks the issuers again after 10 seconds", async () => {
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    const down = fakeFetch({ failAll: true });
+    await assert.rejects(loadMintIndex({ fetch: down.impl }), (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR");
+    const total = issuerBodyCalls(down.calls).length;
+    assert.ok(total > 0);
+    await assert.rejects(loadMintIndex({ fetch: down.impl }), (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR");
+    assert.equal(issuerBodyCalls(down.calls).length, total);
+    mock.timers.tick(10001);
+    const index = await loadMintIndex({ fetch: fakeFetch().impl });
+    assert.ok(index.has(KOX));
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("loadMintIndex throws UPSTREAM_ERROR when the issuer list is not a list", async () => {
