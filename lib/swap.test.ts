@@ -1138,6 +1138,40 @@ test("settle passes start at most once per 5 seconds", async () => {
   assert.equal(heightReads, 2);
 });
 
+test("a run that finds its order dead returns the landed result a settle pass stored meanwhile", async () => {
+  let now = NOW;
+  let lookups = 0;
+  const waiting: ((status: Status) => void)[] = [];
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: () => {
+      lookups += 1;
+      if (lookups === 1) return Promise.resolve(null);
+      return new Promise<Status>((resolve) => waiting.push(resolve));
+    },
+  });
+  const a = await ordered(deps);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const expected = { status: "Success", signature: a.signature, code: 0, error: null, requestId: a.requestId };
+  now += 120000;
+  const running = executeOrder(input, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  const pass = settleOrders(deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(waiting.length, 2);
+  waiting[1]({ landed: true, err: null });
+  await pass;
+  assert.deepEqual(await executeOrder(input, deps), expected);
+  waiting[0](null);
+  assert.deepEqual(await running, expected);
+  assert.deepEqual(await executeOrder(input, deps), expected);
+  assert.equal(calls.execute.length, 0);
+  assert.equal(swapStateSize().caps, 2);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
 test("realSwapDeps reads the block height at finalized commitment", async () => {
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
