@@ -366,6 +366,18 @@ function outcomeUnknown(): AppError {
 }
 
 /**
+ * The result a settle pass stored for an order while a run of it waited, or undefined when the order has none. During
+ * a run, only a settle pass can end the order with a kept count, and it stores only a landing read from the chain.
+ * Thus that result wins over the run's own answer. A kept order whose result is already gone throws UPSTREAM_ERROR.
+ */
+function settledMeanwhile(requestId: string, order: Pending): SwapResult | undefined {
+  if (order.counts !== "kept") return undefined;
+  const stored = results.get(requestId)?.value;
+  if (stored === undefined || stored === "expired") throw outcomeUnknown();
+  return stored;
+}
+
+/**
  * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed,
  * not found (null) and failed (`undefined`).
  * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
@@ -374,7 +386,8 @@ function outcomeUnknown(): AppError {
  * Past `lastValidBlockHeight` (read at finalized commitment), not found is looked up once more, after
  * the height read, because the swap can land between the first lookup and the height read. Not found again ends the
  * order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives its
- * result. A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
+ * result. A landed result that a settle pass stored during the run wins over the expired marker and is returned.
+ * A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
  * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
  * one signature at most once.
  */
@@ -389,6 +402,8 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     const again = await lookup(order, deps);
     if (again?.landed) return landed(requestId, order, again.err, deps);
     if (again !== null) throw outcomeUnknown();
+    const stored = settledMeanwhile(requestId, order);
+    if (stored) return stored;
     expire(requestId, order, deps);
     throw orderExpired();
   }
