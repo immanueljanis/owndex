@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import bs58 from "bs58";
-import { DAY_MS, SLUG_ID, isRawAmount, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
+import { SLUG_ID, isRawAmount, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
 
 test("isRecord accepts a plain object only", () => {
   assert.equal(isRecord({}), true);
@@ -42,8 +43,18 @@ test("isSolanaAddress needs base58 text that decodes to exactly 32 bytes", () =>
   assert.equal(isSolanaAddress(null as unknown as string), false);
 });
 
-test("DAY_MS is one day in milliseconds", () => {
-  assert.equal(DAY_MS, 86_400_000);
+const DAY_LITERAL = /86_?400_?000|24 \* 60 \* 60 \* 1000/;
+
+test("no source file but parse.ts spells out the length of a day, because DAY_MS is its one definition", () => {
+  const root = new URL("../", import.meta.url);
+  const files = ["lib", "app"].flatMap((dir) =>
+    readdirSync(new URL(`${dir}/`, root), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.includes("__fixtures__"))
+      .map((file) => `${dir}/${file.replaceAll("\\", "/")}`),
+  );
+  assert.ok(files.length > 20);
+  const offenders = files.filter((file) => file !== "lib/parse.ts" && DAY_LITERAL.test(readFileSync(new URL(file, root), "utf8")));
+  assert.deepEqual(offenders, []);
 });
 
 test("mapLimited returns the results in the order of the items and runs at most limit calls at once", async () => {

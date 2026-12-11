@@ -1,6 +1,7 @@
 import { getBrand } from "../../../lib/brand.ts";
 import { DETECT_BODY_BYTES, detectBrand, handleDetect } from "../../../lib/detect.ts";
 import { json, readJson, toResponse } from "../../../lib/http.ts";
+import { DAY_MS } from "../../../lib/parse.ts";
 import { enforceRateLimit } from "../../../lib/rate-limit.ts";
 import { loadRwaList } from "../../../lib/rwa.ts";
 
@@ -14,7 +15,7 @@ import { loadRwaList } from "../../../lib/rwa.ts";
 export async function POST(req: Request): Promise<Response> {
   try {
     enforceRateLimit(req, "detect", 60);
-    enforceRateLimit(req, "detect-day", 200, 86400000);
+    enforceRateLimit(req, "detect-day", 200, DAY_MS);
     const body = await readJson(req, DETECT_BODY_BYTES);
     return json(await handleDetect(body, { detect: detectBrand, loadRwaList, getBrand }));
   } catch (err) {
