@@ -6,7 +6,17 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { getBalance, getMintInfo, getSignatureStatus, isBlockhashValid, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import {
+  getBalance,
+  getBlockHeight,
+  getMintInfo,
+  getSignatureStatus,
+  isBlockhashValid,
+  isValidAddress,
+  loadFeePayer,
+  rpc,
+  simulateAccounts,
+} from "./solana.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -353,5 +363,20 @@ test("isBlockhashValid maps a malformed result to UPSTREAM_ERROR", async () => {
   for (const result of results) {
     const { impl } = fakeFetch(() => rpcReply(result));
     await assert.rejects(isBlockhashValid(BLOCKHASH, { fetch: impl }), isAppError("UPSTREAM_ERROR", /blockhash/));
+  }
+});
+
+test("getBlockHeight reads the block height at finalized commitment", async () => {
+  const { impl, calls } = fakeFetch(() => rpcReply(458215268));
+  assert.equal(await getBlockHeight({ fetch: impl }), 458215268);
+  assert.equal(calls.length, 1);
+  assert.equal(sentBody(calls).method, "getBlockHeight");
+  assert.deepEqual(sentBody(calls).params, [{ commitment: "finalized" }]);
+});
+
+test("getBlockHeight maps a height that is not a safe integer to UPSTREAM_ERROR", async () => {
+  for (const result of [null, "458215268", 1.5, Number.MAX_SAFE_INTEGER + 2, { value: 1 }]) {
+    const { impl } = fakeFetch(() => rpcReply(result));
+    await assert.rejects(getBlockHeight({ fetch: impl }), isAppError("UPSTREAM_ERROR", /block height/), String(result));
   }
 });

@@ -84,7 +84,8 @@ async function readText(req: Request, maxBytes: number): Promise<string> {
 
 /**
  * Reads a JSON body of at most `maxBytes` (default 16 KB) and returns the parsed value, of any JSON type.
- * A larger body throws INVALID_INPUT "Body is too large"; an empty body or one that is not JSON throws INVALID_INPUT "Body must be JSON".
+ * A larger body throws INVALID_INPUT "Body is too large"; an empty body or one that is not JSON throws INVALID_INPUT
+ * "Body must be JSON".
  */
 export async function readJson(req: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const text = await readText(req, maxBytes);
