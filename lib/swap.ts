@@ -355,8 +355,9 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * than the node's finalized bank. Thus, while the RPC node's finalized bank is less than 90 s old, neither a wrong
  * `lastValidBlockHeight` from Jupiter nor a too new blockhash makes an order that can still land count as dead.
  * A dead order gives both counts back once, through `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order,
- * a final result, an outcome still unknown 10 minutes after the order entered the settle list, or a full settle list
- * keep the counts. A failed blockhash check is an unknown outcome.
+ * a final result, an outcome that a check still finds unknown 10 minutes or more after the order entered the settle
+ * list, a height that stays valid for those 10 minutes, or a full settle list keep the counts. A failed blockhash check
+ * is an unknown outcome.
  * A refunded order whose swap lands after all takes its counts again, without the limit check.
  * Known limits: a node could still answer `false` 90 s after the signature for a blockhash that its finalized bank
  * does not hold yet, and the slot rule then trusts its "not found". The swap routes need `SOLANA_RPC_URL`, one provider
@@ -412,7 +413,7 @@ function orderExpired(): AppError {
 
 /**
  * Ends a dead order: gives its counts back once and keeps an expired marker for 10 minutes, so a repeat execute
- * answers ORDER_EXPIRED, not ORDER_NOT_FOUND.
+ * answers ORDER_EXPIRED with no RPC call.
  */
 function expire(requestId: string, order: Pending, deps: SwapDeps): void {
   refundOnce(order);
@@ -667,8 +668,9 @@ async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promis
 }
 
 /**
- * Checks one execute call and joins or starts the run of its order, pending or in the settle list, or else `recover`s
- * its result from the chain.
+ * Checks one execute call: the input checks, then a stored result for the requestId, a run in flight, an expired
+ * marker, and then the order in `pending` or the settle list, whose run it starts once its bytes match the order. With
+ * no order, `recover` answers from the chain, read-only.
  */
 async function submitOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   const { requestId, signedTransaction } = input;
@@ -699,10 +701,11 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * checks and the same status path as a pending order. A missing order takes the recovery path below. A transaction
  * that does not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the
  * order's wallet throws TX_MISMATCH.
- * With no order, no run and no stored result, as after a restart or after the result's 10 minutes, a transaction that
- * carries a valid fee payer signature is looked up read-only: landed returns its result and stores it for 10 minutes;
- * anything else throws ORDER_NOT_FOUND, and a transaction without that signature throws it with no RPC call. This path
- * never calls Jupiter and never changes a cap count.
+ * With no order, no run and no stored result, as after a restart or after the result's 10 minutes, `recover` answers
+ * read-only: a landed swap returns its result; a swap that has not landed throws OUTCOME_UNKNOWN until the dead rule
+ * holds (with the process start in place of the signing time) and then ORDER_EXPIRED; the transaction of an order
+ * still held under another requestId throws TX_MISMATCH; a transaction without a valid fee payer signature throws
+ * ORDER_NOT_FOUND. This path never calls Jupiter and never changes a cap count.
  * A landed fee payer signature returns its result (code 0, or null when it landed with an error) without Jupiter. A
  * processed one throws OUTCOME_UNKNOWN and keeps the order, also without Jupiter. So does a failed lookup after the
  * order was sent to Jupiter once. Else a block height past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order
@@ -712,7 +715,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * again, never the text as received.
  * Jupiter's error text goes to the server log only. Every Failed answer, and a Jupiter call that throws, leave the
  * outcome unknown: the order stays, no result is stored and OUTCOME_UNKNOWN is thrown, so the next call goes through
- * the signature lookup. Once the order was sent, every error but ORDER_EXPIRED is OUTCOME_UNKNOWN.
+ * the signature lookup. Once the order was sent, every error but ORDER_EXPIRED is OUTCOME_UNKNOWN. After a Failed
+ * answer the order is never sent again; only a send whose answer never came can be sent again.
  * The result signature is always the order's fee payer signature. A different signature from Jupiter goes to the
  * server log as one fixed line, and the order's value stays.
  */
