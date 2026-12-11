@@ -38,7 +38,7 @@ type Pending = {
   lastValidBlockHeight: number;
   expiresAt: number;
   capKeys: string[];
-  settled: boolean;
+  counts: "held" | "kept" | "refunded";
 };
 
 type Settling = { order: Pending; attempts: number };
@@ -70,7 +70,8 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
  * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
- * one day number at most the global cap plus one. A pending order holds its cap counts until it leaves `pending`,
+ * one day number at most the global count plus one. The global count passes the global cap only by late landings
+ * (`retake`), one per refunded order at most. A pending order holds its cap counts until it leaves `pending`,
  * results live 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
  * pass that runs, or null.
  */
@@ -143,12 +144,21 @@ function refund(keys: string[]): void {
 }
 
 /**
- * Gives back both counts of a dead order once: it marks the order settled, so a second call does nothing.
+ * Gives back both counts of a dead order once: only an order that still holds its counts gives them back, and it is
+ * then marked refunded, so a second call does nothing.
  */
 function refundOnce(order: Pending): void {
-  if (order.settled) return;
-  order.settled = true;
+  if (order.counts !== "held") return;
+  order.counts = "refunded";
   refund(order.capKeys);
+}
+
+/**
+ * Takes the counts of a refunded order again, without the limit check, because its swap landed after all and its
+ * slots are spent. A key of an earlier UTC date comes back too, and the next prune drops it.
+ */
+function retake(keys: string[]): void {
+  for (const key of keys) caps.set(key, (caps.get(key) ?? 0) + 1);
 }
 
 /**
@@ -227,7 +237,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     lastValidBlockHeight: order.lastValidBlockHeight,
     expiresAt: deps.now() + PENDING_TTL_MS,
     capKeys: keys,
-    settled: false,
+    counts: "held",
   });
   return {
     requestId: order.requestId,
@@ -285,8 +295,8 @@ function matchesOrder(bytes: Buffer, order: Pending): boolean {
 }
 
 /**
- * Stores the final result for 10 minutes, marks the order settled, so it keeps its cap counts, and ends the pending
- * order. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
+ * Stores the final result for 10 minutes and ends the pending order. The order keeps its cap counts, and a refunded
+ * order takes them again. `error` is a fixed server text for a failed swap and null for a success, never an upstream string.
  */
 function finish(
   requestId: string,
@@ -296,7 +306,8 @@ function finish(
   code: number,
   deps: SwapDeps,
 ): SwapResult {
-  order.settled = true;
+  if (order.counts === "refunded") retake(order.capKeys);
+  order.counts = "kept";
   const value = { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
   pending.delete(requestId);
@@ -414,22 +425,26 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
 }
 
 /**
- * Settles one order of the settle list. A settled order leaves the list. Else, while the block height is still valid,
- * it waits without a lookup. Past it, landed keeps the counts, not found gives them back once, and an unknown outcome
- * (a failed lookup or a processed status) waits for a later pass and, after 3 such lookups, leaves with its counts kept.
- * An order that left the list during the lookup stays as it is.
+ * Settles one order of the settle list. An order that no longer holds its counts leaves the list. Else, while the
+ * block height is still valid, it waits without a lookup. Past it, landed stores its result and keeps the counts, also
+ * when execute ended the order during the lookup (a refunded order takes its counts again, a kept one stays kept and
+ * its result follows the chain); not found gives the counts back once; an unknown outcome (a failed lookup or a
+ * processed status) waits for a later pass and, after 3 such lookups, leaves with its counts kept.
+ * Apart from a landing, an order that left the list during the lookup stays as it is.
  */
 async function settleOne(id: string, entry: Settling, height: number, deps: SwapDeps): Promise<void> {
   const { order } = entry;
-  if (!order.settled) {
+  if (order.counts === "held") {
     if (height <= order.lastValidBlockHeight) return;
     const status = await lookup(order, deps);
-    if (settling.get(id) !== entry) return;
-    if (status?.landed) order.settled = true;
-    else if (status === null) refundOnce(order);
+    if (status?.landed) landed(id, order, status.err, deps);
     else {
-      entry.attempts += 1;
-      if (entry.attempts < SETTLE_ATTEMPTS) return;
+      if (settling.get(id) !== entry) return;
+      if (status === null) refundOnce(order);
+      else {
+        entry.attempts += 1;
+        if (entry.attempts < SETTLE_ATTEMPTS) return;
+      }
     }
   }
   settling.delete(id);
