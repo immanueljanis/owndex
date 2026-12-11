@@ -234,6 +234,16 @@ test("detectBrand makes one attempt per call, so one ai budget unit pays for one
   assert.equal(api.requests(), 1);
 });
 
+test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is debug", async (t) => {
+  const logs = (["debug", "info", "log", "warn", "error"] as const).map((level) => t.mock.method(console, level, () => {}));
+  const api = await fakeApi(t);
+  process.env.ANTHROPIC_LOG = "debug";
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  assert.equal(api.requests(), 1);
+  const lines = logs.flatMap((log) => log.mock.calls.map((c) => JSON.stringify(c.arguments)));
+  assert.deepEqual(lines, ['["detect: request failed, status 500"]']);
+});
+
 function handleDeps(
   detection: Detection,
   brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
