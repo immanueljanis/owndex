@@ -382,6 +382,39 @@ test("executeOrder ends an expired order that never landed, then answers ORDER_N
   assert.equal(calls.execute.length, 0);
 });
 
+test("executeOrder reports a swap that lands between the first lookup and the expired height read", async () => {
+  const statuses: Status[] = [null, { landed: true, err: null }];
+  const { deps, calls } = fake({ dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: async () => statuses.shift() ?? null });
+  const { requestId, signed, signature } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("executeOrder keeps an expired order when the lookup after the height read fails or is processed", async () => {
+  const seconds: SwapDeps["getSignatureStatus"][] = [
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+    async () => ({ landed: false, err: null }),
+  ];
+  for (const second of seconds) {
+    resetSwapState();
+    let lookups = 0;
+    const { deps } = fake({
+      getBlockHeight: async () => LAST_VALID + 1,
+      getSignatureStatus: (signature) => {
+        lookups += 1;
+        return lookups === 1 ? Promise.resolve(null) : second(signature);
+      },
+    });
+    const { requestId, signed } = await ordered(deps);
+    await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
+    assert.equal(lookups, 2);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  }
+});
+
 test("executeOrder still sends an order at its last valid block height", async () => {
   const { deps, calls } = fake({ getBlockHeight: async () => LAST_VALID });
   const { requestId, signed } = await ordered(deps);

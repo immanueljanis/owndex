@@ -303,6 +303,23 @@ function finish(
   return value;
 }
 
+/**
+ * Looks up the fee payer signature of an order. A lookup that fails gives `undefined`, never a throw.
+ */
+function lookup(order: Pending, deps: SwapDeps): Promise<{ landed: boolean; err: unknown } | null | undefined> {
+  return deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
+}
+
+/**
+ * Ends an order whose fee payer signature landed: Success with code 0, or Failed with code -1 when it landed with an
+ * error. The error goes to the server log only.
+ */
+function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps): SwapResult {
+  const ok = err === null;
+  if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
+  return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
+}
+
 function outcomeUnknown(): AppError {
   return new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
 }
@@ -313,24 +330,24 @@ function outcomeUnknown(): AppError {
  * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
  * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
  * call could answer a definite failure for a swap that then lands.
- * Past `lastValidBlockHeight` (read at the RPC default commitment, finalized), not found ends the order with ORDER_EXPIRED
- * and gives its cap counts back once, because the transaction can never land. A failed lookup throws UPSTREAM_ERROR and
- * keeps the order for a later retry.
+ * Past `lastValidBlockHeight` (read at the RPC default commitment, finalized), not found is looked up once more, after
+ * the height read, because the swap can land between the first lookup and the height read. Not found again ends the
+ * order with ORDER_EXPIRED and gives its cap counts back once, because the transaction can never land; landed gives its
+ * result. A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
  * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
  * one signature at most once.
  */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
-  const status = await deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
-  if (status?.landed) {
-    const ok = status.err === null;
-    if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(status.err)}`);
-    return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
-  }
+  const status = await lookup(order, deps);
+  if (status?.landed) return landed(requestId, order, status.err, deps);
   if (status?.landed === false) throw outcomeUnknown();
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) {
     if (status !== null) throw outcomeUnknown();
+    const again = await lookup(order, deps);
+    if (again?.landed) return landed(requestId, order, again.err, deps);
+    if (again !== null) throw outcomeUnknown();
     refundOnce(order);
     pending.delete(requestId);
     throw new AppError("ORDER_EXPIRED", "Order has expired");
@@ -406,7 +423,7 @@ async function settleOne(id: string, entry: Settling, height: number, deps: Swap
   const { order } = entry;
   if (!order.settled) {
     if (height <= order.lastValidBlockHeight) return;
-    const status = await deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
+    const status = await lookup(order, deps);
     if (settling.get(id) !== entry) return;
     if (status?.landed) order.settled = true;
     else if (status === null) refundOnce(order);
