@@ -119,8 +119,9 @@ function toDetection(text: string): Detection | null {
 /**
  * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
  * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
- * The answer is constrained by a JSON schema (structured outputs). Server-side fallbacks (`fallbacks: "default"`) retry a
- * declined request on the model Anthropic picks for the refusal category.
+ * The answer is constrained by a JSON schema (structured outputs). For a `claude-opus-*` model, server-side fallbacks
+ * (`fallbacks: "default"`) retry a declined request on the model Anthropic picks for the refusal category. Other models get
+ * no `fallbacks` field: Claude Haiku 5.5 has no server-side fallback, and its docs say not to send the parameter.
  * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
@@ -134,12 +135,12 @@ export async function detectBrand(
   deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
 ): Promise<Detection> {
   const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 1 });
+  const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages
     .create({
-      model: deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL,
+      model,
       max_tokens: MAX_TOKENS,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...(model.startsWith("claude-opus-") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       system: PROMPT,
       messages: [
