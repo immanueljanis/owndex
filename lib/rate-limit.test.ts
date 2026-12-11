@@ -87,6 +87,12 @@ function setAppOrigin(t: TestContext, value: string | undefined): void {
   else process.env.APP_ORIGIN = value;
 }
 
+const MIDDLE_OF_A_MINUTE = Date.UTC(2026, 11, 11, 12, 0, 30);
+
+function freezeTime(t: TestContext, now = MIDDLE_OF_A_MINUTE): void {
+  t.mock.timers.enable({ apis: ["Date"], now });
+}
+
 function isForbidden(err: unknown): boolean {
   return err instanceof AppError && err.code === "FORBIDDEN" && toResponse(err).status === 403;
 }
@@ -103,7 +109,7 @@ test("enforceRateLimit rejects a cross-site browser request", (t) => {
 
 test("enforceRateLimit rejects a foreign Origin when APP_ORIGIN is set", (t) => {
   setAppOrigin(t, "https://owndex.app");
-  for (const origin of ["https://evil.example", "null", "http://owndex.app"]) {
+  for (const origin of ["https://evil.example", "null", "http://owndex.app", "https://owndex.app.evil.example", "not a url", ""]) {
     const req = new Request("http://x", { headers: { "x-forwarded-for": "10.5.5.5", origin } });
     assert.throws(() => enforceRateLimit(req, "cross-b"), isForbidden, origin);
   }
@@ -119,10 +125,19 @@ test("enforceRateLimit allows same-origin and header-less requests", (t) => {
   assert.doesNotThrow(() => enforceRateLimit(bare, "cross-c"));
 });
 
-test("enforceRateLimit accepts an APP_ORIGIN written with a trailing slash", (t) => {
-  setAppOrigin(t, "https://owndex.app/");
-  const same = new Request("http://x", { headers: { "x-forwarded-for": "10.6.6.8", origin: "https://owndex.app" } });
-  assert.doesNotThrow(() => enforceRateLimit(same, "cross-f"));
+test("enforceRateLimit compares origins by their parsed form", (t) => {
+  setAppOrigin(t, "https://Owndex.App/");
+  for (const origin of ["https://owndex.app", "HTTPS://OWNDEX.APP", "https://owndex.app:443"]) {
+    const req = new Request("http://x", { headers: { "x-forwarded-for": "10.6.6.8", origin } });
+    assert.doesNotThrow(() => enforceRateLimit(req, "cross-f"), origin);
+  }
+});
+
+test("enforceRateLimit refuses every browser Origin when APP_ORIGIN is not a valid origin", (t) => {
+  setAppOrigin(t, "owndex.app");
+  const req = new Request("http://x", { headers: { "x-forwarded-for": "10.6.6.9", origin: "https://owndex.app" } });
+  assert.throws(() => enforceRateLimit(req, "cross-g"), isForbidden);
+  assert.doesNotThrow(() => enforceRateLimit(new Request("http://x", { headers: { "x-forwarded-for": "10.6.6.9" } }), "cross-g"));
 });
 
 test("enforceRateLimit does not check Origin when APP_ORIGIN is unset", (t) => {
@@ -147,15 +162,48 @@ test("enforceRateLimit uses the given limit", (t) => {
   assert.throws(() => enforceRateLimit(req, "limit-a", 2), isRateLimited);
 });
 
-test("enforceBudget throws BUSY after the cap", () => {
+test("enforceRateLimit uses the given window", (t) => {
+  setAppOrigin(t, undefined);
+  freezeTime(t, 0);
+  const req = requestFrom("10.9.9.10");
+  const hour = 3600000;
+  enforceRateLimit(req, "window-a", 1, hour);
+  assert.throws(() => enforceRateLimit(req, "window-a", 1, hour), isRateLimited);
+  t.mock.timers.setTime(61000);
+  assert.throws(() => enforceRateLimit(req, "window-a", 1, hour), isRateLimited);
+  t.mock.timers.setTime(hour);
+  assert.doesNotThrow(() => enforceRateLimit(req, "window-a", 1, hour));
+});
+
+test("enforceBudget throws BUSY after the cap", (t) => {
+  freezeTime(t);
   enforceBudget("cap-a", 2, 60000);
   enforceBudget("cap-a", 2, 60000);
   assert.throws(() => enforceBudget("cap-a", 2, 60000), isBusy);
 });
 
-test("enforceBudget keeps budgets apart from each other and from route limits", () => {
+test("enforceBudget keeps budgets apart from each other and from route limits", (t) => {
+  freezeTime(t);
   enforceBudget("cap-b", 1, 60000);
   assert.throws(() => enforceBudget("cap-b", 1, 60000), isBusy);
   assert.doesNotThrow(() => enforceBudget("cap-c", 1, 60000));
   assert.equal(rateLimit("cap-b:local", 1, 60000, Date.now()), true);
+});
+
+test("enforceBudget resets a daily budget at UTC midnight", (t) => {
+  const day = 86400000;
+  freezeTime(t, Date.UTC(2026, 11, 11, 23, 59, 59));
+  enforceBudget("daily", 1, day);
+  assert.throws(() => enforceBudget("daily", 1, day), isBusy);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 12, 0, 0, 1));
+  assert.doesNotThrow(() => enforceBudget("daily", 1, day));
+  assert.throws(() => enforceBudget("daily", 1, day), isBusy);
+});
+
+test("enforceBudget resets a minute budget at the start of the next minute", (t) => {
+  freezeTime(t, Date.UTC(2026, 11, 11, 12, 0, 59));
+  enforceBudget("minute", 1, 60000);
+  assert.throws(() => enforceBudget("minute", 1, 60000), isBusy);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 11, 12, 1, 0));
+  assert.doesNotThrow(() => enforceBudget("minute", 1, 60000));
 });
