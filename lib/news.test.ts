@@ -1,6 +1,9 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
@@ -19,6 +22,7 @@ const saved = {
   NEWS_MODEL: process.env.NEWS_MODEL,
   NEWS_DAILY_CAP: process.env.NEWS_DAILY_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
 };
 
 beforeEach(() => {
@@ -27,6 +31,7 @@ beforeEach(() => {
   delete process.env.NEWS_MODEL;
   delete process.env.NEWS_DAILY_CAP;
   delete process.env.AI_DAILY_CAP;
+  delete process.env.ANTHROPIC_BASE_URL;
   clearCache();
   clearRateLimits();
 });
@@ -174,6 +179,16 @@ test("getNews rejects an id that is not in the RWA list with NOT_FOUND and never
     await assert.rejects(getNews(id, deps(client)), { code: "NOT_FOUND" }, id);
   }
   assert.equal(calls.length, 0);
+});
+
+test("getNews makes no Claude call when the RWA list fails to load", async () => {
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  const failing = async (): Promise<RwaEntry[]> => {
+    throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed");
+  };
+  await assert.rejects(getNews("coca-cola", { client, loadRwaList: failing }), { code: "UPSTREAM_ERROR" });
+  assert.equal(calls.length, 0);
+  assert.equal((await getNews("coca-cola", deps(client))).items.length, 1);
 });
 
 test("getNews drops a url that is not https", async (t) => {
@@ -412,9 +427,51 @@ test("getNews uses NEWS_MODEL and sends no fallbacks to a model that is not Opus
   assert.ok(!("fallbacks" in calls[0]));
 });
 
+/**
+ * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL,
+ * so a route test runs the whole path without a network call or a billed request. Every request gets `reply` with status 200.
+ */
+async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
+  const requests: Array<{ method?: string; url?: string; body: any }> = [];
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      requests.push({ method: req.method, url: req.url, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(reply));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return requests;
+}
+
 function newsRequest(id: string, headers: Record<string, string>) {
   return GET(new Request(`http://localhost/api/news/${id}`, { headers }), { params: Promise.resolve({ id }) });
 }
+
+test("GET /api/news/[id] answers 200 with the items through the real SDK client", async (t) => {
+  await loadRwaList({ fetch: async () => new Response(rwaList) });
+  const requests = await fakeApi(t, answer([result(URLS[0], "Coca-Cola news")], [why(URLS[0])]));
+  const res = await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.50" });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), {
+    items: [{ title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.` }],
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].method, "POST");
+  assert.match(requests[0].url ?? "", /^\/v1\/messages/);
+  assert.equal(requests[0].body.model, "claude-opus-5-5");
+  assert.equal(requests[0].body.tools[1].name, "report_news");
+  assert.equal((await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.50" })).status, 200);
+  assert.equal(requests.length, 1);
+});
 
 test("GET /api/news/[id] refuses a cross-site request with 403", async () => {
   const res = await newsRequest("coca-cola", { "sec-fetch-site": "cross-site", "x-forwarded-for": "203.0.113.30" });
