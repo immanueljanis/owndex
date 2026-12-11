@@ -6,7 +6,15 @@ import { intEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, execute, getOrder, toRawUsdc, type ExecuteResult, type Order } from "./jupiter.ts";
 import { isStockMint } from "./mint-index.ts";
-import { getBalance, getSignatureStatus, isBlockhashValid, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import {
+  getBalance,
+  getBlockHeight,
+  getSignatureStatus,
+  isBlockhashValid,
+  isValidAddress,
+  loadFeePayer,
+  simulateAccounts,
+} from "./solana.ts";
 
 export type OrderInput = { wallet: string; side: "buy" | "sell"; mint: string; amount: string };
 
@@ -33,7 +41,7 @@ export type SwapDeps = {
 /**
  * `signature` is always the fee payer signature of the order, which is also the transaction id.
  */
-type SwapResult = { status: ExecuteResult["status"]; signature: string; code: number; error: string | null; requestId: string };
+type SwapResult = { status: ExecuteResult["status"]; signature: string; code: number | null; error: string | null; requestId: string };
 
 /**
  * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `signedAt` is the `now()` time
@@ -64,7 +72,6 @@ const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
 const MAX_TX_BYTES = 4096;
 const MAX_TX_BASE64 = Math.ceil(MAX_TX_BYTES / 3) * 4;
 const FAILED_MESSAGE = "The swap failed";
-const LANDED_FAILED_CODE = -1;
 const LOG_TEXT_LIMIT = 200;
 const SETTLING_MAX = 1000;
 const SETTLE_BATCH = 20;
@@ -201,7 +208,8 @@ function logSwap(text: string): void {
 }
 
 /**
- * Logs the guard reason and returns a GUARD_REJECTED error with a fixed message, so the reason never reaches a response.
+ * Logs the guard reason and returns a GUARD_REJECTED error with a fixed message, so the reason never reaches a
+ * response.
  */
 function guardRejected(reason: string): AppError {
   logSwap(`guard rejected: ${reason}`);
@@ -270,8 +278,9 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
 /**
  * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
  * fee payer pays the network fee and the rent of a new token account.
- * Validation order: wallet and side (INVALID_INPUT), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount.
- * The caps count the order before the first await, and they are given back when the order fails before the fee payer signs.
+ * Validation order: wallet and side (INVALID_INPUT), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and
+ * amount. The caps count the order before the first await, and they are given back when the order fails before the fee
+ * payer signs.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
  * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
  * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history.
@@ -355,7 +364,7 @@ function finish(
   requestId: string,
   order: Pending,
   status: ExecuteResult["status"],
-  code: number,
+  code: number | null,
   deps: SwapDeps,
 ): SwapResult {
   if (order.counts === "refunded") retake(order.capKeys);
@@ -388,13 +397,14 @@ function blockhashExpired(order: Pending, deps: SwapDeps): Promise<boolean> {
 }
 
 /**
- * Ends an order whose fee payer signature landed: Success with code 0, or Failed with code -1 when it landed with an
- * error. The error goes to the server log only.
+ * Ends an order whose fee payer signature landed: Success with code 0, or Failed with code null when it landed with
+ * an error, because the failure has no Jupiter code (Jupiter's -1 means a missing cached order). The error goes to the
+ * server log only.
  */
 function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps): SwapResult {
   const ok = err === null;
   if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
-  return finish(requestId, order, ok ? "Success" : "Failed", ok ? 0 : LANDED_FAILED_CODE, deps);
+  return finish(requestId, order, ok ? "Success" : "Failed", ok ? 0 : null, deps);
 }
 
 /**
@@ -510,7 +520,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * checks and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does
  * not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's
  * wallet throws TX_MISMATCH.
- * A landed fee payer signature returns its result (code 0, or -1 when it landed with an error) without Jupiter. A
+ * A landed fee payer signature returns its result (code 0, or null when it landed with an error) without Jupiter. A
  * processed one throws OUTCOME_UNKNOWN and keeps the order, also without Jupiter. So does a failed lookup after the
  * order was sent to Jupiter once. Else a block height past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order
  * and gives its cap counts back once when, 90 s or more after the signature, the blockhash reads as not valid at
@@ -607,7 +617,7 @@ export function realSwapDeps(): SwapDeps {
     checkStructure,
     checkLoss: (tx) =>
       checkPayerLoss(tx, { feePayer: feePayer.publicKey, maxLossLamports }, { getBalance, simulate: simulateAccounts }),
-    getBlockHeight: () => rpc<number>("getBlockHeight", [{ commitment: "finalized" }]),
+    getBlockHeight,
     getSignatureStatus,
     isBlockhashValid,
     now: Date.now,

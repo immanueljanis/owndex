@@ -606,7 +606,7 @@ test("executeOrder returns Failed without a Jupiter call when the payer signatur
   const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err }) });
   const { requestId, signed, signature } = await ordered(deps);
   const result = await executeOrder({ requestId, signedTransaction: signed }, deps);
-  assert.deepEqual(result, { status: "Failed", signature, code: -1, error: "The swap failed", requestId });
+  assert.deepEqual(result, { status: "Failed", signature, code: null, error: "The swap failed", requestId });
   assert.equal(calls.execute.length, 0);
   assert.deepEqual(logged(), [`swap: order ${requestId} landed with error {"InstructionError":[3,{"Custom":6001}]}`]);
 });
@@ -1474,10 +1474,11 @@ test("realSwapDeps reads the block height and checks the blockhash at finalized 
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
   const bodies: { method: string }[] = [];
+  let height: unknown = 123;
   const fetchMock = mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     bodies.push(body);
-    const result = body.method === "getBlockHeight" ? 123 : { context: { slot: 1 }, value: false };
+    const result = body.method === "getBlockHeight" ? height : { context: { slot: 1 }, value: false };
     return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
   });
   try {
@@ -1488,6 +1489,8 @@ test("realSwapDeps reads the block height and checks the blockhash at finalized 
       { jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] },
       { jsonrpc: "2.0", id: 1, method: "isBlockhashValid", params: ["11111111111111111111111111111111", { commitment: "finalized" }] },
     ]);
+    height = 1.5;
+    await assert.rejects(deps.getBlockHeight(), { code: "UPSTREAM_ERROR" });
   } finally {
     fetchMock.mock.restore();
     if (saved === undefined) delete process.env.FEE_PAYER_SECRET_KEY;

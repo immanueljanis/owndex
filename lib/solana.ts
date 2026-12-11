@@ -108,6 +108,16 @@ export async function simulateAccounts(
   return { err: value.err, lamports: accounts.map(accountLamports) };
 }
 
+/**
+ * Reads the block height at finalized commitment with `getBlockHeight`. A value that is not a safe integer throws
+ * UPSTREAM_ERROR, so a malformed answer never reaches the expiry rule.
+ */
+export async function getBlockHeight(deps: { fetch?: Fetch } = {}): Promise<number> {
+  const height = await rpc<unknown>("getBlockHeight", [{ commitment: "finalized" }], deps);
+  if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
+  return height as number;
+}
+
 function badStatus(): AppError {
   return new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid signature status");
 }
