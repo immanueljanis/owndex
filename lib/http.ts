@@ -57,6 +57,48 @@ export function json(data: unknown, init?: ResponseInit): Response {
   return Response.json(data, { ...init, headers });
 }
 
+const MAX_BODY_BYTES = 16384;
+
+/**
+ * Reads the request body as UTF-8 text, chunk by chunk, and stops at 16 KB with INVALID_INPUT,
+ * so a large body never sits in memory whole.
+ */
+async function readText(req: Request): Promise<string> {
+  if (req.body === null) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks).toString("utf8");
+    size += value.length;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new AppError("INVALID_INPUT", "Body is too large");
+    }
+    chunks.push(value);
+  }
+}
+
+/**
+ * Reads a JSON object body of at most 16 KB and returns only `fields`, which must all be strings.
+ * A larger body, a body that is not JSON or not an object, or one without a field as a string throws INVALID_INPUT.
+ */
+export async function readStringFields<K extends string>(req: Request, fields: readonly K[]): Promise<Record<K, string>> {
+  const text = await readText(req);
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new AppError("INVALID_INPUT", "Body must be JSON");
+  }
+  const record: Record<string, unknown> = typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body } : {};
+  if (!fields.every((field) => typeof record[field] === "string")) {
+    throw new AppError("INVALID_INPUT", `Body needs the string fields ${fields.join(", ")}`);
+  }
+  return Object.fromEntries(fields.map((field) => [field, record[field]])) as Record<K, string>;
+}
+
 /**
  * Maps any thrown value to the error body `{ error: { code, message } }`.
  * An unknown error logs its name only and returns a fixed INTERNAL message,
