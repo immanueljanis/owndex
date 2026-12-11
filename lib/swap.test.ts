@@ -360,18 +360,49 @@ test("executeOrder rejects a transaction the user did not sign", async () => {
   assert.equal(calls.execute.length, 0);
 });
 
-test("executeOrder rejects an expired order", async () => {
+test("executeOrder ends an expired order that never landed, then answers ORDER_NOT_FOUND with no RPC call", async () => {
   let height = Number.NaN;
-  const { deps, calls } = fake({ getBlockHeight: async () => height });
+  let heightReads = 0;
+  const { deps, calls } = fake({
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return height;
+    },
+  });
   const { requestId, signed } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
   await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
   height = LAST_VALID + 1;
   await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
-  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0 });
+  const reads = calls.status.length + heightReads;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(calls.status.length + heightReads, reads);
   assert.equal(calls.execute.length, 0);
-  height = LAST_VALID;
-  assert.deepEqual(await executeOrder(input, deps), { ...SUCCESS, requestId });
+});
+
+test("executeOrder still sends an order at its last valid block height", async () => {
+  const { deps, calls } = fake({ getBlockHeight: async () => LAST_VALID });
+  const { requestId, signed } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.equal(calls.execute.length, 1);
+});
+
+test("executeOrder keeps an expired order whose outcome is unknown and reports it once the signature lands", async () => {
+  let lookup: SwapDeps["getSignatureStatus"] = async () => {
+    throw new AppError("UPSTREAM_ERROR", "rpc down");
+  };
+  const { deps, calls } = fake({ getSignatureStatus: (signature) => lookup(signature), getBlockHeight: async () => LAST_VALID + 1 });
+  const { requestId, signed, signature } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
+  lookup = async () => ({ landed: false, err: null });
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
+  lookup = async () => ({ landed: true, err: null });
+  assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
 });
 
 test("executeOrder calls Jupiter once for a repeated requestId", async () => {
