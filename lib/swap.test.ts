@@ -45,13 +45,13 @@ function b64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64");
 }
 
-function unsignedTx(taker: string, programId = JUPITER): string {
+function unsignedTx(taker: string, programId = JUPITER, recentBlockhash = PublicKey.default.toBase58()): string {
   const ix = new TransactionInstruction({
     programId,
     keys: [{ pubkey: new PublicKey(taker), isSigner: true, isWritable: true }],
     data: Buffer.from([1]),
   });
-  const message = new TransactionMessage({ payerKey: feePayer.publicKey, recentBlockhash: PublicKey.default.toBase58(), instructions: [ix] });
+  const message = new TransactionMessage({ payerKey: feePayer.publicKey, recentBlockhash, instructions: [ix] });
   return b64(new VersionedTransaction(message.compileToV0Message()).serialize());
 }
 
@@ -131,6 +131,15 @@ function userSigned(transaction: string, signer = user): string {
 async function ordered(deps: SwapDeps, signer = user) {
   const order = await createOrder(buy("5", signer.publicKey.toBase58()), deps);
   return { ...order, signed: userSigned(order.transaction, signer) };
+}
+
+/**
+ * Places an order whose message has its own blockhash. The fake gives every order of one wallet the same message, and
+ * thus the same fee payer signature, so this order is the one that differs.
+ */
+async function orderedApart(deps: SwapDeps, signer = user) {
+  const getOrder = async (p: OrderParams) => ({ ...orderFor(p), transaction: unsignedTx(p.taker, JUPITER, newWallet()) });
+  return ordered({ ...deps, getOrder }, signer);
 }
 
 function ed25519Key(key: PublicKey) {
@@ -392,6 +401,61 @@ test("a sent order with an unknown outcome blocks a new order of its wallet unti
   await createOrder(buy("5", other.publicKey.toBase58()), deps);
 });
 
+test("another signed order of a wallet answers SWAP_PENDING at execute while its sent swap is unresolved, and runs once that swap lands", async () => {
+  let status: Status = null;
+  let timeout = true;
+  const sent: string[] = [];
+  const { deps } = fake({
+    getSignatureStatus: async () => status,
+    execute: async (p) => {
+      sent.push(p.requestId);
+      if (timeout) throw new AppError("UPSTREAM_ERROR", "timeout");
+      return { ...SUCCESS, signature: payerSignatureOf(p.signedTransaction) };
+    },
+  });
+  const a = await ordered(deps);
+  const b = await orderedApart(deps);
+  const c = await ordered(deps, Keypair.generate());
+  assert.notEqual(a.signature, b.signature);
+  await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), UNKNOWN);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), PENDING);
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  timeout = false;
+  assert.deepEqual(await executeOrder({ requestId: c.requestId, signedTransaction: c.signed }, deps), success(c.requestId, c.signature));
+  status = { landed: true, err: null };
+  assert.deepEqual(await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), success(a.requestId, a.signature));
+  status = null;
+  assert.deepEqual(await executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), success(b.requestId, b.signature));
+  assert.deepEqual(sent, [a.requestId, c.requestId, b.requestId]);
+});
+
+test("a double click cannot order or execute a second swap of the wallet while the first execute run waits for its lookup", async () => {
+  let gate = false;
+  let release = () => {};
+  const sent: string[] = [];
+  const { deps } = fake({
+    getSignatureStatus: async () => {
+      if (gate) await new Promise<void>((resolve) => (release = resolve));
+      return null;
+    },
+    execute: async (p) => {
+      sent.push(p.requestId);
+      throw new AppError("UPSTREAM_ERROR", "timeout");
+    },
+  });
+  const a = await ordered(deps);
+  const b = await orderedApart(deps);
+  gate = true;
+  const first = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), PENDING);
+  await createOrder(buy("5", newWallet()), deps);
+  gate = false;
+  release();
+  await assert.rejects(first, UNKNOWN);
+  assert.deepEqual(sent, [a.requestId]);
+});
+
 test("a wallet's parallel orders count while they are placed, so 2 of 3 pass", async () => {
   const { deps, calls } = fake({ maxOpenOrders: 2 });
   const settled = await Promise.allSettled([1, 2, 3].map(() => createOrder(buy(), deps)));
@@ -567,6 +631,19 @@ test("with no order for the requestId, the transaction of an order in pending or
   assert.equal(swapStateSize().settling, 1);
   await assert.rejects(executeOrder(input, deps), { code: "TX_MISMATCH" });
   assert.deepEqual([calls.status.length, calls.blockhash.length, calls.execute.length], [0, 0, 0]);
+});
+
+test("twin orders share one fee payer signature, and the stored landed answer of one twin wins over the held-order check of the other", async () => {
+  const { deps, calls } = fake();
+  const a = await ordered(deps);
+  const b = await ordered(deps);
+  assert.equal(a.signed, b.signed);
+  assert.deepEqual(await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), success(a.requestId, a.signature));
+  const reads = calls.status.length;
+  const other = randomUUID();
+  assert.deepEqual(await executeOrder({ requestId: other, signedTransaction: b.signed }, deps), success(other, b.signature));
+  assert.deepEqual([calls.status.length - reads, calls.blockhash.length, calls.execute.length], [0, 0, 1]);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
 });
 
 test("with no order for the requestId, a swap that this process finished answers its stored result with no RPC call", async () => {
@@ -869,7 +946,7 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   const { deps } = fake({ now: () => now });
   const done = await ordered(deps);
   await executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps);
-  const open = await ordered(deps);
+  const open = await orderedApart(deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
   now += 119999;
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "TX_MISMATCH" });
@@ -1248,7 +1325,7 @@ test("an order that expires through execute and through a settle pass is refunde
   let releaseRun: (status: Status) => void = () => {};
   const { deps, calls } = fake({
     now: () => now,
-    dailyCap: 2,
+    globalDailyCap: 2,
     getBlockHeight: async () => LAST_VALID + 1,
     getSignatureStatus: () => {
       lookups += 1;
@@ -1261,7 +1338,8 @@ test("an order that expires through execute and through a settle pass is refunde
   const a = await ordered(deps);
   const running = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
   now += 120000;
-  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  await createOrder(buy("5", newWallet()), deps);
   await settleOrders(deps);
   assert.equal(lookups, 2);
   releaseRun(null);
@@ -1871,7 +1949,7 @@ test("executeOrder calls an order dead only when the last lookup comes from a no
   let now = NOW;
   let checkSlot: number | null = null;
   let lookupSlot: number | null = null;
-  const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
+  const { deps, calls } = fake({ now: () => now, globalDailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
   deps.isBlockhashValid = async () => ({ value: false, slot: checkSlot });
   deps.getSignatureStatus = async () => ({ value: null, slot: lookupSlot });
   const { requestId, signed } = await ordered(deps);
@@ -1881,7 +1959,8 @@ test("executeOrder calls an order dead only when the last lookup comes from a no
     [checkSlot, lookupSlot] = [check, found];
     await assert.rejects(executeOrder(input, deps), UNKNOWN, `check ${check}, lookup ${found}`);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
-    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+    await assert.rejects(createOrder(buy(), deps), PENDING);
+    await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
   }
   [checkSlot, lookupSlot] = [100, 100];
   await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
@@ -1913,7 +1992,7 @@ test("executeOrder counts a false blockhash check as unknown until 90 seconds af
   let now = NOW;
   const { deps, calls } = fake({
     now: () => now,
-    dailyCap: 1,
+    globalDailyCap: 1,
     getOrder: async (p) => ({ ...orderFor(p), lastValidBlockHeight: 0 }),
     getBlockHeight: async () => LAST_VALID - 140,
   });
@@ -1923,7 +2002,8 @@ test("executeOrder counts a false blockhash check as unknown until 90 seconds af
     now = NOW + age;
     await assert.rejects(executeOrder(input, deps), UNKNOWN, `age ${age}`);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
-    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+    await assert.rejects(createOrder(buy(), deps), PENDING);
+    await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
   }
   assert.equal(calls.blockhash.length, 0);
   now = NOW + 90000;

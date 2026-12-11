@@ -54,9 +54,11 @@ type SwapResult = { status: ExecuteResult["status"]; signature: string; code: nu
 /**
  * `blockhash` is the `recentBlockhash` of the signed message, for the dead order check. `signedAt` is the `now()` time
  * right after the fee payer signed: the order waits in `pending` until 2 minutes after it, and the dead order check
- * trusts an expired blockhash only from `MIN_DEAD_AGE_MS` after it. `sent` is true once a run called Jupiter's execute
- * for the order, so a later run never sends it again on a lookup that cannot rule out a landing. `jupiterFailed` is
- * true once Jupiter answered Failed for the order, so no later run sends it again at all.
+ * trusts an expired blockhash only from `MIN_DEAD_AGE_MS` after it. `started` is true once an execute run started for
+ * the order, before its first RPC call: from then on the order can land, so it blocks the other orders of its wallet
+ * (`swapPending`). `sent` is true once a run called Jupiter's execute for the order, so a later run never sends it
+ * again on a lookup that cannot rule out a landing. `jupiterFailed` is true once Jupiter answered Failed for the
+ * order, so no later run sends it again at all.
  */
 type Pending = {
   wallet: string;
@@ -67,6 +69,7 @@ type Pending = {
   signedAt: number;
   capKeys: string[];
   counts: "held" | "kept" | "refunded";
+  started: boolean;
   sent: boolean;
   jupiterFailed: boolean;
 };
@@ -276,15 +279,24 @@ function signedOrders(): Pending[] {
 }
 
 /**
- * Refuses a new order of a wallet that is not settled. A sent order of the wallet whose outcome is not known yet (sent
- * to Jupiter, not landed, not dead) throws SWAP_PENDING, because a second order could buy twice. Else the wallet's open
- * orders, the orders being placed and the signed orders never sent, may number `maxOpenOrders` at most (SPONSOR_LIMIT).
+ * SWAP_PENDING when an order of `wallet` other than `except` has a started execute run and is not settled (not landed,
+ * not dead, still in `pending` or the settle list), because its swap can still land and a second swap could buy twice.
+ * Known limit: an order that the settle list drops (a full list, or the 10-minute give-up, also on a halted chain) no
+ * longer blocks its wallet, though its counts stay.
  */
-function checkWallet(wallet: string, deps: SwapDeps): void {
-  const orders = signedOrders().filter((order) => order.wallet === wallet);
-  if (orders.some((order) => order.sent)) {
+function swapPending(wallet: string, except?: Pending): void {
+  if (signedOrders().some((order) => order !== except && order.wallet === wallet && order.started)) {
     throw new AppError("SWAP_PENDING", "Your last swap is not settled yet. Wait for it before you order again.");
   }
+}
+
+/**
+ * Refuses a new order of a wallet that is not settled: `swapPending` first. Else the wallet's open orders, the orders
+ * being placed and the signed orders, may number `maxOpenOrders` at most (SPONSOR_LIMIT).
+ */
+function checkWallet(wallet: string, deps: SwapDeps): void {
+  swapPending(wallet);
+  const orders = signedOrders().filter((order) => order.wallet === wallet);
   if ((placing.get(wallet) ?? 0) + orders.length >= deps.maxOpenOrders) {
     throw new AppError("SPONSOR_LIMIT", "This wallet has too many open orders");
   }
@@ -327,6 +339,7 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     signedAt: deps.now(),
     capKeys: keys,
     counts: "held",
+    started: false,
     sent: false,
     jupiterFailed: false,
   });
@@ -342,10 +355,10 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
 /**
  * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
  * fee payer pays the network fee and the rent of a new token account.
- * Validation order: wallet and side (INVALID_INPUT), then a sent order of the wallet whose outcome is not known yet
- * (SWAP_PENDING), then the open orders (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in production),
- * then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order before the first
- * await, and they are given back when the order fails before the fee payer signs.
+ * Validation order: wallet and side (INVALID_INPUT), then an order of the wallet with a started execute run that is
+ * not settled (SWAP_PENDING), then the open orders (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in
+ * production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order before
+ * the first await, and they are given back when the order fails before the fee payer signs.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
  * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
  * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history by
@@ -636,10 +649,12 @@ function recoveredLanding(requestId: string, signature: string, err: unknown, de
  * the result's 10 minutes, so the swap of a transaction that the fee payer signed still gets a safe answer. It never
  * calls Jupiter and never changes a cap count.
  * - A transaction without a valid fee payer signature on account key 0 throws ORDER_NOT_FOUND with no RPC call.
- * - The transaction of an order still in `pending` or the settle list, sent under another requestId, throws
- *   TX_MISMATCH with no RPC call.
  * - A stored permanent answer for the signature (`storedAnswer`) returns with no RPC call: a landed result with the
  *   caller's requestId, or ORDER_EXPIRED. The key is the signature alone, so a new requestId never skips the store.
+ *   It comes before the next check, because twin orders (one message, so one fee payer signature) are one
+ *   transaction: when one twin landed, the other twin is still held but the swap has its answer.
+ * - The transaction of an order still in `pending` or the settle list, sent under another requestId, throws
+ *   TX_MISMATCH with no RPC call.
  * - Else it follows the order of `attempt`, read-only: landed gives its `landedResult`; processed or a failed lookup
  *   throws OUTCOME_UNKNOWN; not found goes to the blockhash check at finalized commitment (`expiredAt`, with the
  *   process start in place of the signing time) and a second lookup. Landed then gives its result; not found from a
@@ -651,10 +666,10 @@ async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promis
   const signed = feePayerSigned(bytes, deps.feePayer);
   if (signed === null) throw orderNotFound();
   const { signature, blockhash } = signed;
-  if (signedOrders().some((order) => order.payerSignature === signature)) throw txMismatch();
   const stored = storedAnswer(signature);
   if (stored === "expired") throw orderExpired();
   if (stored) return { ...stored, requestId };
+  if (signedOrders().some((order) => order.payerSignature === signature)) throw txMismatch();
   const found = await lookup(signature, deps);
   if (found?.value?.landed) return recoveredLanding(requestId, signature, found.value.err, deps);
   if (found?.value !== null) throw outcomeUnknown();
@@ -669,8 +684,10 @@ async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promis
 
 /**
  * Checks one execute call: the input checks, then a stored result for the requestId, a run in flight, an expired
- * marker, and then the order in `pending` or the settle list, whose run it starts once its bytes match the order. With
- * no order, `recover` answers from the chain, read-only.
+ * marker, and then the order in `pending` or the settle list, whose run it starts once its bytes match the order and
+ * no other order of its wallet has a started run that is not settled (`swapPending`). The check and the `started` mark
+ * run before the first await, so two parallel executes of one wallet cannot both start. With no order, `recover`
+ * answers from the chain, read-only.
  */
 async function submitOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   const { requestId, signedTransaction } = input;
@@ -687,6 +704,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   const order = pending.get(requestId) ?? settling.get(requestId)?.order;
   if (!order) return recover(requestId, bytes, deps);
   if (!matchesOrder(bytes, order)) throw txMismatch();
+  swapPending(order.wallet, order);
+  order.started = true;
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
   inFlight.set(requestId, started);
   return started;
