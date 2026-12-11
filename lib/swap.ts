@@ -89,7 +89,8 @@ const RECOVERED_MAX = 1000;
  * `false` at finalized commitment in 7 of 8 trials, for about 0.4 s, and then `true`. Jupiter reads the blockhash
  * before the fee payer signs, so 90 s after the signature the blockhash is at least 90 s old, and a `false` means "too
  * new" only on a node whose finalized bank is more than 90 s old. The wait costs little: a blockhash lives 150 blocks,
- * at least about 60 s, and an order moves to the settle list 120 s after the signature.
+ * at least about 60 s, and an order moves to the settle list 120 s after the signature. Known limit: the wait reads
+ * the wall clock, so a clock step forward of 90 s or more can end it early.
  */
 const MIN_DEAD_AGE_MS = 90000;
 
@@ -311,9 +312,9 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
 /**
  * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
  * fee payer pays the network fee and the rent of a new token account.
- * Validation order: wallet and side (INVALID_INPUT), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and
- * amount. The caps count the order before the first await, and they are given back when the order fails before the fee
- * payer signs.
+ * Validation order: wallet and side (INVALID_INPUT), then the open orders (SPONSOR_LIMIT when the wallet already holds
+ * `maxOpenOrders`, 2 in production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count
+ * the order before the first await, and they are given back when the order fails before the fee payer signs.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
  * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
  * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history by
