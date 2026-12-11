@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findSecrets } from "./check-secrets.ts";
+import { PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
 const SECRET = "SECRETVALUE123";
 const SCRIPT = fileURLToPath(new URL("./check-secrets.ts", import.meta.url));
@@ -17,7 +17,7 @@ function tempDir(t: TestContext): string {
 }
 
 function runScript(cwd: string): { status: number | null; output: string } {
-  const run = spawnSync(process.execPath, ["--env-file-if-exists=.env", SCRIPT], { cwd, encoding: "utf8" });
+  const run = spawnSync(process.execPath, [SCRIPT], { cwd, encoding: "utf8" });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 }
 
@@ -66,6 +66,32 @@ test("findSecrets skips a binary file over 5 MB and still reads a large text fil
   assert.deepEqual(findSecrets([SECRET], [binary, text, small]), [text, small]);
 });
 
+test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => {
+  const env = {
+    NEXT_PUBLIC_PRIVY_APP_ID: "privy-app-id-123",
+    DETECT_MODEL: "claude-sonnet-5-5",
+    APP_ORIGIN: "https://owndex.app",
+    FEE_PAYER_MAX_LOSS_LAMPORTS: "5000000",
+  };
+  assert.deepEqual(secretValues(env), []);
+  assert.ok(PUBLIC_ENV_KEYS.includes("DETECT_MODEL"));
+});
+
+test("secretValues keeps API keys, the RPC URL and any new key", () => {
+  const env = {
+    COINGECKO_API_KEY: "cg-key-value-1",
+    SOLANA_RPC_URL: "https://rpc.example.test/?api-key=abcdef",
+    FOO_TOKEN: "foo-token-value",
+    NEXT_PUBLIC_PRIVY_APP_ID: "privy-app-id-123",
+    DETECT_MODEL: "claude-sonnet-5-5",
+  };
+  assert.deepEqual(secretValues(env), ["cg-key-value-1", "https://rpc.example.test/?api-key=abcdef", "foo-token-value"]);
+});
+
+test("secretValues drops short and missing values", () => {
+  assert.deepEqual(secretValues({ SHORT_KEY: "abc", EMPTY_KEY: "", UNSET_KEY: undefined }), []);
+});
+
 test("the script exits 1, names the file and never prints the value", (t) => {
   const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, "leak.txt": `copied ${SECRET}\n`, "clean.txt": "ok\n" });
   const run = runScript(dir);
@@ -97,6 +123,28 @@ test("the script prints secrets: 0 matches when no file holds a value", (t) => {
   const run = runScript(dir);
   assert.equal(run.status, 0);
   assert.equal(run.output.trim(), "secrets: 0 matches");
+});
+
+test("the script does not flag a public key value that a tracked file holds", (t) => {
+  const dir = gitRepo(t, {
+    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=claude-sonnet-5-5\nNEXT_PUBLIC_PRIVY_APP_ID=privy-app-id-123\n`,
+    "code.ts": "const model = \"claude-sonnet-5-5\"; const app = \"privy-app-id-123\";\n",
+  });
+  const run = runScript(dir);
+  assert.equal(run.status, 0);
+  assert.equal(run.output.trim(), "secrets: 0 matches");
+});
+
+test("the script still flags a secret key next to public keys", (t) => {
+  const dir = gitRepo(t, {
+    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=claude-sonnet-5-5\n`,
+    "leak.txt": `${SECRET}\n`,
+    "code.ts": "const model = \"claude-sonnet-5-5\";\n",
+  });
+  const run = runScript(dir);
+  assert.equal(run.status, 1);
+  assert.match(run.output, /^leak\.txt$/m);
+  assert.doesNotMatch(run.output, /code\.ts/);
 });
 
 test("the script passes and says it checked nothing when .env is absent", (t) => {

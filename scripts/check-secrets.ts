@@ -9,8 +9,33 @@ const MAX_BINARY_BYTES = 5 * 1024 * 1024;
 const BINARY_SNIFF_BYTES = 8000;
 const STATIC_DIR = ".next/static";
 
+/**
+ * Keys whose values are public by design: they appear in code defaults, the README or the client bundle.
+ * Every other key is checked, so a secret added to `.env` later is covered without an edit here.
+ * `SOLANA_RPC_URL` is not listed on purpose, because provider URLs often embed an API key.
+ */
+export const PUBLIC_ENV_KEYS = [
+  "APP_ORIGIN",
+  "DETECT_MODEL",
+  "CG_MINUTE_CAP",
+  "AI_DAILY_CAP",
+  "SPONSOR_GLOBAL_DAILY_CAP",
+  "FEE_PAYER_MAX_LOSS_LAMPORTS",
+];
+
 function isCheckable(value: string | undefined): value is string {
   return value !== undefined && value.length >= MIN_VALUE_LENGTH;
+}
+
+/**
+ * Picks the values of `env` that must never appear in a client bundle or a tracked file.
+ * It drops every `NEXT_PUBLIC_*` key, every key in `PUBLIC_ENV_KEYS`, and every value shorter than 8 characters.
+ */
+export function secretValues(env: Record<string, string | undefined>): string[] {
+  return Object.entries(env)
+    .filter(([key]) => !key.startsWith("NEXT_PUBLIC_") && !PUBLIC_ENV_KEYS.includes(key))
+    .map(([, value]) => value)
+    .filter(isCheckable);
 }
 
 /**
@@ -31,9 +56,9 @@ export function findSecrets(values: string[], files: string[]): string[] {
   });
 }
 
-function readEnvValues(): (string | undefined)[] {
+function readEnvValues(): string[] {
   if (!existsSync(".env")) return [];
-  return Object.values(parseEnv(readFileSync(".env", "utf8")));
+  return secretValues(parseEnv(readFileSync(".env", "utf8")));
 }
 
 function listStaticFiles(): string[] {
@@ -54,11 +79,11 @@ function listGitFiles(): string[] {
 }
 
 /**
- * Checks that no `.env` value of 8 or more characters appears in the client build (`.next/static`) or in a file that git tracks.
+ * Checks that no secret `.env` value of 8 or more characters appears in the client build (`.next/static`) or in a file that git tracks.
  * Prints file paths only, never a value. Returns the process exit code: 0 for no match or nothing to check, 1 for a match.
  */
 function main(): number {
-  const values = readEnvValues().filter(isCheckable);
+  const values = readEnvValues();
   if (values.length === 0) {
     console.log("secrets: no .env values to check");
     return 0;
