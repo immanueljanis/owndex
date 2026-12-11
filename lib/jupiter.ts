@@ -83,6 +83,11 @@ function recordBody(reply: Reply): Record<string, unknown> {
   return reply.body;
 }
 
+function isInsufficientFunds(body: Record<string, unknown>): boolean {
+  const texts = [body.error, body.errorMessage];
+  return body.errorCode === 1 || texts.some((text) => typeof text === "string" && /insufficient funds/i.test(text));
+}
+
 function isNoRoute(reply: Reply): boolean {
   return reply.status === 400 && isRecord(reply.body) && reply.body.error === NO_ROUTE_ERROR;
 }
@@ -104,7 +109,7 @@ function toQuote(body: Record<string, unknown>): Quote {
  * Returns null when Jupiter has no route for the pair, which is a 400 with the error "Failed to get quotes".
  * Any other failure, such as 429, 5xx, another 400 or a malformed body, throws UPSTREAM_ERROR.
  * The result, including null, is cached for 20 seconds by its parameters.
- * Callers pass mints from the mint index and amounts from a small set, because the cache has no size limit.
+ * Expired entries are pruned once the shared cache holds more than 5000 keys, so a user-chosen amount cannot grow it for ever.
  */
 export function quote(
   p: { inputMint: string; outputMint: string; amount: bigint },
@@ -127,7 +132,8 @@ export function quote(
 /**
  * Builds an unsigned swap transaction where `taker` pays the input and `payer` pays the network fees.
  * Never cached, because every order has its own request id and block height.
- * No route and an empty transaction both throw NO_ROUTE. An empty transaction also means the taker cannot fund the swap.
+ * No route throws NO_ROUTE. An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
+ * "Insufficient funds" message, which means the taker cannot fund the swap, and NO_ROUTE in every other case.
  * A router other than Metis, or a missing field, throws UPSTREAM_ERROR.
  */
 export async function getOrder(
@@ -145,7 +151,10 @@ export async function getOrder(
   const reply = await call(`/order?${query}`, {}, deps.fetch ?? fetch);
   if (isNoRoute(reply)) throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
   const body = recordBody(reply);
-  if (body.transaction === null || body.transaction === "") throw new AppError("NO_ROUTE", "Jupiter returned no transaction");
+  if (body.transaction === null || body.transaction === "") {
+    if (isInsufficientFunds(body)) throw new AppError("INSUFFICIENT_FUNDS", "Not enough balance for this swap");
+    throw new AppError("NO_ROUTE", "Jupiter returned no transaction");
+  }
   if (body.router !== ORDER_ROUTER) throw upstream("Jupiter chose an unsupported router");
   const requestId = toText(body.requestId);
   const transaction = toText(body.transaction);

@@ -195,9 +195,30 @@ test("getOrder is never cached", async () => {
 });
 
 test("getOrder throws NO_ROUTE for an empty transaction", async () => {
-  for (const transaction of ["", null]) {
-    const { impl } = fakeFetch(() => Response.json({ ...orderBody, transaction, error: "Insufficient funds", errorCode: 1 }));
+  const bodies = [
+    { ...orderBody, transaction: "" },
+    { ...orderBody, transaction: null },
+    { ...orderBody, transaction: "", errorCode: 2, error: "Something else", errorMessage: "Something else" },
+  ];
+  for (const body of bodies) {
+    const { impl } = fakeFetch(() => Response.json(body));
     await assert.rejects(getOrder(orderArgs, { fetch: impl }), isAppError("NO_ROUTE", /no transaction/));
+  }
+});
+
+test("getOrder throws INSUFFICIENT_FUNDS for an empty transaction with errorCode 1 or an insufficient funds message", async () => {
+  const bodies = [
+    { ...orderBody, transaction: "", errorCode: 1, error: "Insufficient funds", errorMessage: "Insufficient funds" },
+    { ...orderBody, transaction: null, errorCode: 1 },
+    { ...orderBody, transaction: "", error: "Insufficient funds" },
+    { ...orderBody, transaction: "", errorMessage: "insufficient funds for the swap" },
+  ];
+  for (const body of bodies) {
+    const { impl } = fakeFetch(() => Response.json(body));
+    await assert.rejects(getOrder(orderArgs, { fetch: impl }), (err) => {
+      assert.ok(isAppError("INSUFFICIENT_FUNDS", /^Not enough balance for this swap$/)(err));
+      return true;
+    });
   }
 });
 
