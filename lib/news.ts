@@ -97,12 +97,15 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
  * Builds the news items from the first `report_news` call. An item is kept only when its url is exactly the url of a
  * search result of this turn, uses https, is not a duplicate, and has a reason. Title and date come from the search
  * result and the source from its hostname; only `whyItMatters` comes from the model. At most 3 items are kept.
+ * When it drops a reported item, or finds no `report_news` call with an `items` list, it logs one line with counts only:
+ * `news: kept K of N reported items`.
  */
 function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem[] {
   const call = content.find((block) => block.type === "tool_use" && block.name === REPORT_TOOL);
   const input = call?.type === "tool_use" ? (call.input as { items?: unknown }) : undefined;
+  const reported = Array.isArray(input?.items) ? input.items : null;
   const items: NewsItem[] = [];
-  for (const raw of Array.isArray(input?.items) ? input.items : []) {
+  for (const raw of reported ?? []) {
     const { url, whyItMatters } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
@@ -116,6 +119,9 @@ function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem
       whyItMatters: why,
     });
     if (items.length === MAX_ITEMS) break;
+  }
+  if (reported === null || items.length < reported.length) {
+    console.error(`news: kept ${items.length} of ${reported?.length ?? 0} reported items`);
   }
   return items;
 }
