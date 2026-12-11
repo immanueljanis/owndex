@@ -1,7 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AppError, toResponse } from "./http.ts";
-import { clientIp, enforceBudget, enforceRateLimit, rateLimit, rateLimitSize } from "./rate-limit.ts";
+import { clientIp, enforceBudget, enforceRateLimit, ipKey, rateLimit, rateLimitSize } from "./rate-limit.ts";
 
 test("rateLimit allows the limit and blocks the next call", () => {
   const results = [0, 1, 2, 3].map((i) => rateLimit("allow", 3, 1000, 100 + i));
@@ -55,9 +55,47 @@ test("clientIp falls back to x-real-ip, then to local", () => {
   assert.equal(clientIp(new Request("http://x")), "local");
 });
 
+test("ipKey keeps an IPv4 address and any text that is not an address", () => {
+  assert.equal(ipKey("203.0.113.9"), "203.0.113.9");
+  assert.equal(ipKey("local"), "local");
+  assert.equal(ipKey("not-an-address"), "not-an-address");
+});
+
+test("ipKey reduces an IPv6 address to its /64 prefix", () => {
+  const key = ipKey("2001:db8:0:1:aaaa:bbbb:cccc:dddd");
+  assert.equal(key, "2001:db8:0:1::/64");
+  for (const sibling of ["2001:db8:0:1::1", "2001:DB8:0:1:0:0:0:2", "2001:db8:0:1:ffff:ffff:ffff:ffff", "2001:db8:0:1::"]) {
+    assert.equal(ipKey(sibling), key, sibling);
+  }
+  for (const other of ["2001:db8:0:2::1", "2001:db8:1:1::1", "2001:db9:0:1::1", "fe80::1"]) {
+    assert.notEqual(ipKey(other), key, other);
+  }
+  assert.equal(ipKey("::1"), "0:0:0:0::/64");
+  assert.equal(ipKey("::"), "0:0:0:0::/64");
+});
+
+test("ipKey drops the zone and reads an IPv4 tail", () => {
+  assert.equal(ipKey("fe80::1%eth0"), ipKey("fe80::2"));
+  assert.equal(ipKey("64:ff9b::1.2.3.4"), ipKey("64:ff9b::5.6.7.8"));
+  assert.equal(ipKey("64:ff9b::1.2.3.4"), "64:ff9b:0:0::/64");
+});
+
+test("ipKey gives an IPv4-mapped IPv6 address the key of its IPv4 address", () => {
+  assert.equal(ipKey("::ffff:203.0.113.9"), "203.0.113.9");
+  assert.equal(ipKey("::FFFF:203.0.113.9"), "203.0.113.9");
+  assert.notEqual(ipKey("::ffff:203.0.113.9"), ipKey("::ffff:203.0.113.10"));
+});
+
 function requestFrom(ip: string): Request {
   return new Request("http://x", { headers: { "x-forwarded-for": ip } });
 }
+
+test("enforceRateLimit counts all addresses of one IPv6 /64 together and spares another /64", () => {
+  const limit = 5;
+  for (let i = 0; i < limit; i++) enforceRateLimit(requestFrom(`2001:db8:aa:1:${i}::${i + 1}`), "v6-a", limit);
+  assert.throws(() => enforceRateLimit(requestFrom("2001:db8:aa:1:ffff::9"), "v6-a", limit), isRateLimited);
+  assert.doesNotThrow(() => enforceRateLimit(requestFrom("2001:db8:aa:2::1"), "v6-a", limit));
+});
 
 function isRateLimited(err: unknown): boolean {
   return err instanceof AppError && err.code === "RATE_LIMITED" && err.message === "Too many requests";
