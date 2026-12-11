@@ -10,8 +10,9 @@ import { getMintInfo as readMintInfo } from "./solana.ts";
  * One tokenized stock that a wallet holds.
  * `uiAmount` is the `balance` field of the CoinGecko balances row. It counts tokens (`rawAmount` / 10^`decimals`), not shares,
  * because a token of a scaled UI mint stands for `uiMultiplier` shares.
- * `rawAmount` is the `balance_raw` field, the whole number of the smallest token units, as text. A "Sell 100%" order sends it
- * as its `amount`, so the order never rounds a float. `decimals` is the `decimals` field of the row.
+ * `rawAmount` is the `balance_raw` field, the whole number of the smallest token units, as text. It is a snapshot of the CoinGecko
+ * indexer, up to 30 seconds old (the cache time) plus the lag of the indexer, not the live balance. A client that needs an exact
+ * "Sell 100%" reads the balance of the token account from its wallet RPC. `decimals` is the `decimals` field of the row.
  * `shares` is `rawAmount` / 10^(decimals of the mint) times the scaled UI multiplier of the mint, the number of shares the position is worth.
  * It does not come from the float `balance` of CoinGecko. It is null when the mint read fails or the decimals of the mint differ from `decimals`,
  * so a client must not use it for a sell.
