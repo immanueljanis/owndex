@@ -368,3 +368,23 @@ test("GET /api/news/[id] answers 404 for an unknown id and limits one address to
   assert.equal(limited.headers.get("cache-control"), "no-store");
   assert.equal((await newsRequest("no-such-brand", { "x-forwarded-for": "203.0.113.32" })).status, 404);
 });
+
+test("GET /api/news/[id] allows one address 60 calls a day", async (t) => {
+  clearRateLimits();
+  t.after(() => clearRateLimits());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
+  await loadRwaList({ fetch: async () => new Response(rwaList) });
+  const statuses: number[] = [];
+  for (let minute = 0; minute < 2; minute++) {
+    for (let i = 0; i < 30; i++) statuses.push((await newsRequest("no-such-brand", { "x-forwarded-for": "203.0.113.40" })).status);
+    t.mock.timers.tick(60_000);
+  }
+  assert.deepEqual(statuses, Array(60).fill(404));
+  const limited = await newsRequest("no-such-brand", { "x-forwarded-for": "203.0.113.40" });
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, "RATE_LIMITED");
+  assert.equal((await newsRequest("no-such-brand", { "x-forwarded-for": "203.0.113.41" })).status, 404);
+  t.mock.timers.tick(DAY_MS);
+  await loadRwaList({ fetch: async () => new Response(rwaList) });
+  assert.equal((await newsRequest("no-such-brand", { "x-forwarded-for": "203.0.113.40" })).status, 404);
+});
