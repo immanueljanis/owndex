@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
-import { claudeClient, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { enforceBudget } from "./rate-limit.ts";
@@ -19,10 +19,16 @@ const DEFAULT_AI_DAILY_CAP = 2000;
 const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
 const MAX_TEXT_LENGTH = 200;
+const MAX_URL_LENGTH = 2048;
 const MAX_TOKENS = 8192;
 const REQUEST_TIMEOUT_MS = 90_000;
 const REPORT_TOOL = "report_news";
 
+/**
+ * The web search server tool and the client tool that carries the answer. `report_news` has no `strict: true`: strict tools
+ * are structured outputs, which the API rejects with a 400 together with citations, and web search text carries citations.
+ * `toItems` checks every field of the input instead.
+ */
 const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
   { type: "web_search_20260318", name: "web_search", max_uses: 3 },
   {
@@ -30,7 +36,6 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
     description:
       "Reports the news to the app. Call it once, after your searches, with up to 3 items about the company from the last 30 days, most important first. " +
       "Call it with an empty list when you find no such news.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
@@ -63,13 +68,6 @@ const PROMPT = [
 ].join(" ");
 
 /**
- * Removes control characters (each run becomes one space), trims, and cuts the text to 200 characters.
- */
-function clean(text: string): string {
-  return text.replace(/\p{Cc}+/gu, " ").trim().slice(0, MAX_TEXT_LENGTH);
-}
-
-/**
  * The hostname of an https URL without a leading `www.`, or null for any other scheme or a URL that does not parse.
  */
 function httpsHost(url: string): string | null {
@@ -82,12 +80,16 @@ function httpsHost(url: string): string | null {
 }
 
 /**
- * Adds every result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
+ * Adds every usable result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
+ * A result is usable when its url is a string of at most 2048 characters and its title is a string.
  */
 function collectResults(content: Block[], results: Map<string, SearchResult>): void {
   for (const block of content) {
     if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
-    for (const result of block.content) if (!results.has(result.url)) results.set(result.url, result);
+    for (const result of block.content) {
+      if (typeof result.url !== "string" || result.url.length > MAX_URL_LENGTH || typeof result.title !== "string") continue;
+      if (!results.has(result.url)) results.set(result.url, result);
+    }
   }
 }
 
@@ -95,19 +97,31 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
  * Builds the news items from the first `report_news` call. An item is kept only when its url is exactly the url of a
  * search result of this turn, uses https, is not a duplicate, and has a reason. Title and date come from the search
  * result and the source from its hostname; only `whyItMatters` comes from the model. At most 3 items are kept.
+ * When it drops a reported item, or finds no `report_news` call with an `items` list, it logs one line with counts only:
+ * `news: kept K of N reported items`.
  */
 function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem[] {
   const call = content.find((block) => block.type === "tool_use" && block.name === REPORT_TOOL);
   const input = call?.type === "tool_use" ? (call.input as { items?: unknown }) : undefined;
+  const reported = Array.isArray(input?.items) ? input.items : null;
   const items: NewsItem[] = [];
-  for (const raw of Array.isArray(input?.items) ? input.items : []) {
+  for (const raw of reported ?? []) {
     const { url, whyItMatters } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
-    const why = typeof whyItMatters === "string" ? clean(whyItMatters) : "";
+    const why = typeof whyItMatters === "string" ? cleanText(whyItMatters, MAX_TEXT_LENGTH) : "";
     if (!result || !source || !why || items.some((item) => item.url === result.url)) continue;
-    items.push({ title: clean(result.title), url: result.url, source, publishedAt: clean(result.page_age ?? "") || null, whyItMatters: why });
+    items.push({
+      title: cleanText(result.title, MAX_TEXT_LENGTH),
+      url: result.url,
+      source,
+      publishedAt: typeof result.page_age === "string" ? cleanText(result.page_age, MAX_TEXT_LENGTH) || null : null,
+      whyItMatters: why,
+    });
     if (items.length === MAX_ITEMS) break;
+  }
+  if (reported === null || items.length < reported.length) {
+    console.error(`news: kept ${items.length} of ${reported?.length ?? 0} reported items`);
   }
   return items;
 }
@@ -170,9 +184,13 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined): Promise
  * Returns up to 3 recent news items about the company of an RWA list id, each with a link and one line on why it matters.
  * An id that is not in the cached RWA list throws NOT_FOUND before any Claude call, so cache keys come only from that list.
  * Cost model: a cache miss makes one Claude call with up to 3 paid web searches. A `pause_turn` adds at most one
- * continuation call, and `max_uses` counts per call, so the worst case is 2 calls and 6 searches. Each call spends one
- * `news` and one `ai` budget unit. The answer, an empty list included, is cached for 6 hours per brand; concurrent misses
- * for one brand share one call; a failure is not cached. A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls no Claude.
+ * continuation call, and `max_uses` counts per call, so without fallbacks the worst case is 2 calls and 6 searches.
+ * Each call spends one `news` and one `ai` budget unit. For an Opus model, a server-side fallback retries a declined call
+ * on another model inside the same call, and so inside the same budget unit, and that model can search again.
+ * When the continuation finds a budget used up, it throws BUSY and the paid first call is lost: nothing is cached, and
+ * the next miss starts again from the first call.
+ * The answer, an empty list included, is cached for 6 hours per brand; concurrent misses for one brand share one call;
+ * a failure is not cached. A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls no Claude.
  * Links come only from the web search results of the same turn, never from model text, so the model cannot invent a link.
  * Without `deps.client` the key comes from ANTHROPIC_API_KEY. The key is checked before any budget unit is spent, also with
  * a fake client, so a missing key throws CONFIG_MISSING and spends nothing.
