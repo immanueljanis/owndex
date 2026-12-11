@@ -102,7 +102,8 @@ async function main(): Promise<number> {
       continue;
     }
     const failures = judge(check, reply);
-    console.log(`${failures.length === 0 ? "PASS" : "FAIL"} ${check.name} ${reply.status} ${check.show(reply.body)}`);
+    const fields = reply.status === 200 ? ` ${check.show(reply.body)}` : "";
+    console.log(`${failures.length === 0 ? "PASS" : "FAIL"} ${check.name} ${reply.status}${fields}`);
     for (const failure of failures) console.log(`  - ${failure}`);
     if (failures.length > 0) failed++;
   }
