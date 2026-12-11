@@ -18,6 +18,10 @@ const stranger = Keypair.generate().publicKey;
 const parties = { feePayer, taker };
 const JUPITER = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
 const MEMO = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+const ATA = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const TOKEN_2022 = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+const mint = Keypair.generate().publicKey;
 const recorded = JSON.parse(readFileSync(new URL("./__fixtures__/jup-order-tx.json", import.meta.url), "utf8"));
 
 function swap(signers: PublicKey[] = [taker]): TransactionInstruction {
@@ -32,6 +36,21 @@ function swap(signers: PublicKey[] = [taker]): TransactionInstruction {
 function build(instructions: TransactionInstruction[], payerKey = feePayer): VersionedTransaction {
   const message = new TransactionMessage({ payerKey, recentBlockhash: PublicKey.default.toBase58(), instructions });
   return new VersionedTransaction(message.compileToV0Message());
+}
+
+function ataCreate(funder: PublicKey, owner: PublicKey, data: number[] = [1]): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ATA,
+    keys: [
+      { pubkey: funder, isSigner: true, isWritable: true },
+      { pubkey: stranger, isSigner: false, isWritable: true },
+      { pubkey: owner, isSigner: false, isWritable: false },
+      { pubkey: mint, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_2022, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
 }
 
 const budget = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });
@@ -91,7 +110,7 @@ test("checkStructure rejects a program outside the allowlist", () => {
 
 test("checkStructure rejects a System transfer from the fee payer", () => {
   const drain = SystemProgram.transfer({ fromPubkey: feePayer, toPubkey: stranger, lamports: 1_000_000 });
-  assertRejected(checkStructure(build([budget, swap(), drain]), parties), /System instruction lists the fee payer/);
+  assertRejected(checkStructure(build([budget, swap(), drain]), parties), /11111111111111111111111111111111 may not list the fee payer/);
 });
 
 test("checkStructure accepts the recorded Jupiter order", () => {
@@ -123,12 +142,59 @@ test("checkStructure rejects a program id outside the static keys", () => {
 
 test("checkStructure rejects a System instruction that lists the fee payer in any position", () => {
   const refund = SystemProgram.transfer({ fromPubkey: taker, toPubkey: feePayer, lamports: 1 });
-  assertRejected(checkStructure(build([budget, swap(), refund]), parties), /System instruction lists the fee payer/);
+  assertRejected(checkStructure(build([budget, swap(), refund]), parties), /11111111111111111111111111111111 may not list the fee payer/);
 });
 
 test("checkStructure accepts a System instruction that does not list the fee payer", () => {
   const tip = SystemProgram.transfer({ fromPubkey: taker, toPubkey: stranger, lamports: 1 });
   assert.deepEqual(checkStructure(build([budget, swap(), tip]), parties), { ok: true });
+});
+
+test("checkStructure accepts an Associated Token create with the fee payer as the funding account", () => {
+  for (const data of [[], [0], [1]]) {
+    assert.deepEqual(checkStructure(build([budget, ataCreate(feePayer, taker, data), swap()]), parties), { ok: true });
+  }
+});
+
+test("checkStructure rejects the fee payer listed by a Jupiter instruction", () => {
+  const route = new TransactionInstruction({
+    programId: JUPITER,
+    keys: [
+      { pubkey: taker, isSigner: true, isWritable: false },
+      { pubkey: feePayer, isSigner: false, isWritable: true },
+    ],
+  });
+  assertRejected(checkStructure(build([budget, route]), parties), new RegExp(`${JUPITER.toBase58()} may not list the fee payer`));
+});
+
+test("checkStructure rejects the fee payer in every program but the Associated Token program", () => {
+  for (const programId of [TOKEN, TOKEN_2022, ComputeBudgetProgram.programId, SystemProgram.programId]) {
+    const ix = new TransactionInstruction({ programId, keys: [{ pubkey: feePayer, isSigner: false, isWritable: true }], data: Buffer.from([0]) });
+    assertRejected(checkStructure(build([budget, swap(), ix]), parties), new RegExp(`${programId.toBase58()} may not list the fee payer`));
+  }
+});
+
+test("checkStructure rejects the fee payer at Associated Token position 2", () => {
+  assertRejected(checkStructure(build([budget, ataCreate(taker, feePayer), swap()]), parties), /funding account/);
+});
+
+test("checkStructure rejects the fee payer at the funding position and at another position", () => {
+  assertRejected(checkStructure(build([budget, ataCreate(feePayer, feePayer), swap()]), parties), /funding account/);
+});
+
+test("checkStructure rejects Associated Token RecoverNested and unknown instructions that list the fee payer", () => {
+  for (const kind of [2, 3, 255]) {
+    const tx = build([budget, ataCreate(feePayer, taker, [kind]), swap()]);
+    assertRejected(checkStructure(tx, parties), new RegExp(`associated token instruction ${kind} may not list the fee payer`));
+  }
+});
+
+test("checkStructure reads an account index past the static keys as not the fee payer", () => {
+  const tx = build([budget, ataCreate(feePayer, taker), swap()]);
+  tx.message.compiledInstructions[1].accountKeyIndexes[3] = tx.message.staticAccountKeys.length + 7;
+  assert.deepEqual(checkStructure(tx, parties), { ok: true });
+  tx.message.compiledInstructions[1].accountKeyIndexes[0] = tx.message.staticAccountKeys.length;
+  assert.deepEqual(checkStructure(tx, parties), { ok: true });
 });
 
 test("checkStructure returns a rejection for an unreadable transaction instead of throwing", () => {

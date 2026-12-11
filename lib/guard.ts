@@ -1,4 +1,4 @@
-import { SystemProgram, type PublicKey, type VersionedTransaction } from "@solana/web3.js";
+import type { PublicKey, VersionedTransaction } from "@solana/web3.js";
 
 /**
  * The only programs a sponsored swap may call at the top level: Compute Budget, Associated Token Account,
@@ -17,7 +17,13 @@ export const ALLOWED_PROGRAMS: ReadonlySet<string> = new Set([
 export type GuardResult = { ok: true } | { ok: false; reason: string };
 
 const REQUIRED_SIGNATURES = 2;
-const SYSTEM_PROGRAM = SystemProgram.programId.toBase58();
+const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+
+/**
+ * Associated Token instruction kinds that may use the fee payer as the funding account: 0 is Create and 1 is
+ * CreateIdempotent. Empty data is the old form of Create. RecoverNested (2) and any other kind are excluded.
+ */
+const FUNDED_KINDS: ReadonlySet<number> = new Set([0, 1]);
 
 function reject(reason: string): GuardResult {
   return { ok: false, reason };
@@ -26,8 +32,8 @@ function reject(reason: string): GuardResult {
 /**
  * Returns the first broken structure rule, or null when the transaction keeps all of them.
  * Program ids resolve against the static keys only. An index past them points into a lookup table, which a
- * program id must never do, so it is a rejection. A System instruction account that resolves into a lookup table
- * cannot be the fee payer, because the runtime refuses a transaction that loads one address twice.
+ * program id must never do, so it is a rejection. An account index past the static keys is not the fee payer:
+ * the fee payer is static key 0, and the runtime refuses a transaction that loads one address twice.
  */
 function brokenRule(tx: VersionedTransaction, feePayer: PublicKey, taker: PublicKey): string | null {
   if (taker.equals(feePayer)) return "taker is the fee payer";
@@ -41,9 +47,11 @@ function brokenRule(tx: VersionedTransaction, feePayer: PublicKey, taker: Public
     const program = keys[ix.programIdIndex];
     if (program === undefined) return `program index ${ix.programIdIndex} is outside the static keys`;
     if (!ALLOWED_PROGRAMS.has(program)) return `program ${program} is not allowed`;
-    if (program === SYSTEM_PROGRAM && ix.accountKeyIndexes.some((index) => keys[index] === payer)) {
-      return "a System instruction lists the fee payer";
-    }
+    const lists = ix.accountKeyIndexes.map((index) => keys[index] === payer);
+    if (!lists.includes(true)) continue;
+    if (program !== ASSOCIATED_TOKEN_PROGRAM) return `program ${program} may not list the fee payer`;
+    if (lists.lastIndexOf(true) !== 0) return "fee payer is not only the funding account of the associated token instruction";
+    if (ix.data.length > 0 && !FUNDED_KINDS.has(ix.data[0])) return `associated token instruction ${ix.data[0]} may not list the fee payer`;
   }
   return null;
 }
@@ -51,7 +59,12 @@ function brokenRule(tx: VersionedTransaction, feePayer: PublicKey, taker: Public
 /**
  * Checks the shape of a sponsored swap before the fee payer signs it:
  * (1) static key 0 is the fee payer; (2) exactly 2 signatures, from the fee payer and the taker, who differ;
- * (3) every top-level program is in `ALLOWED_PROGRAMS`; (4) no top-level System instruction lists the fee payer.
+ * (3) every top-level program is in `ALLOWED_PROGRAMS`; (4) and (5) a top-level instruction lists the fee payer only
+ * when it is an Associated Token Create or CreateIdempotent and the fee payer is its funding account (position 0)
+ * and no other account. Thus no System, Token, Jupiter or Compute Budget instruction lists the fee payer.
+ * A program can move lamports only from an account its instruction lists, so no call path, CPI included, can
+ * spend the fee payer's SOL except the transaction fee and the rent of a new token account. This holds even when execution differs from
+ * the simulation in `checkPayerLoss`.
  * It never throws: a transaction it cannot read is a rejection.
  */
 export function checkStructure(tx: VersionedTransaction, p: { feePayer: PublicKey; taker: PublicKey }): GuardResult {
@@ -70,6 +83,9 @@ export function checkStructure(tx: VersionedTransaction, p: { feePayer: PublicKe
  * Rejects when the loss is over `maxLossLamports`, when the simulation error is anything but null, when a
  * balance is not a finite number, when the limit is not a finite non-negative number, and when any step throws.
  * The balance and the simulation run at the same time, so both read the chain at about the same moment.
+ * Known limit: they are still two reads. A top-up of T between them lets a loss of at most T + maxLossLamports
+ * pass, so the fee wallet's net loss stays bounded by maxLossLamports, and the funding rule in `checkStructure`
+ * removes the drain path itself.
  */
 export async function checkPayerLoss(
   tx: VersionedTransaction,
