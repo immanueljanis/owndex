@@ -1024,8 +1024,10 @@ test("a swap that lands after a settle pass gave its caps back takes them again"
   now += 120000;
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  const joined = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
   releaseExecute(SUCCESS);
   assert.deepEqual(await running, { ...SUCCESS, requestId: a.requestId });
+  assert.deepEqual(await joined, { ...SUCCESS, requestId: a.requestId });
   assert.equal(swapStateSize().caps, 2);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });

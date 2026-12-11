@@ -411,10 +411,10 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (bytes.length > MAX_TX_BYTES) throw invalid("signedTransaction is too large");
   prune(deps.now());
   const done = results.get(requestId);
-  if (done?.value === "expired") throw orderExpired();
-  if (done) return done.value;
+  if (done && done.value !== "expired") return done.value;
   const running = inFlight.get(requestId);
   if (running) return running;
+  if (done) throw orderExpired();
   const order = pending.get(requestId) ?? settling.get(requestId)?.order;
   if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
   if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
@@ -427,7 +427,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
  * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
- * A call for an order already in flight joins that run, even after the order's 2 minutes passed, like a stored result. An order in the settle list, past its 2 minutes, takes the same checks
+ * A call for an order already in flight joins that run, even after the order's 2 minutes passed or a settle pass
+ * found it dead, because the run can still land. An order in the settle list, past its 2 minutes, takes the same checks
  * and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
