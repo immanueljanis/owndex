@@ -39,6 +39,7 @@ const TIMEOUT_MS = 8000;
 const EXECUTE_TIMEOUT_MS = 40000;
 const QUOTE_TTL_MS = 20000;
 const NO_ROUTE_ERROR = "Failed to get quotes";
+const NO_QUOTE_WITH_PAYER_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
 
 /**
  * A sponsored order is always built by Metis: a payer disables Dflow and OKX, and Owndex excludes JupiterZ.
@@ -154,7 +155,9 @@ export function quote(
 /**
  * Builds an unsigned swap transaction where `taker` pays the input and `payer` pays the network fees.
  * Never cached, because every order has its own request id and block height.
- * No route throws NO_ROUTE. An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
+ * No route throws NO_ROUTE and logs one fixed line, without any Jupiter text: a payer order that answers "Failed to get quotes"
+ * can mean that the fee wallet holds too little SOL, which a quote without a payer does not show.
+ * An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
  * "Insufficient funds" message, which means the taker cannot fund the swap, and NO_ROUTE in every other case.
  * A router other than Metis, or a missing field, throws UPSTREAM_ERROR.
  */
@@ -171,7 +174,10 @@ export async function getOrder(
     excludeRouters: ORDER_EXCLUDED_ROUTERS,
   });
   const reply = await call(`/order?${query}`, {}, deps.fetch ?? fetch);
-  if (isNoRoute(reply)) throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
+  if (isNoRoute(reply)) {
+    console.error(NO_QUOTE_WITH_PAYER_LOG);
+    throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
+  }
   const body = recordBody(reply);
   if (body.transaction === null || body.transaction === "") {
     if (isInsufficientFunds(body)) throw new AppError("INSUFFICIENT_FUNDS", "Not enough balance for this swap");
