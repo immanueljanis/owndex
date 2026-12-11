@@ -93,8 +93,8 @@ const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, 
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running executes. `settleRun` is the one settle
- * pass that runs, or null, and `lastPassAt` is the time the last pass started.
+ * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running
+ * executes. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
