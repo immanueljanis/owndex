@@ -129,12 +129,14 @@ function toDetection(text: string): Detection | null {
  * confidence 0) and logs the stop reason only. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
  * Without `deps.client` the key comes from ANTHROPIC_API_KEY; a missing key throws CONFIG_MISSING before any request.
+ * The client does not retry (`maxRetries: 0`), because the `ai` budget in `handleDetect` counts Claude calls: one budget
+ * unit pays for exactly one billed attempt, and a retry is a new request that spends a new unit.
  */
 export async function detectBrand(
   image: DetectImage,
   deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
 ): Promise<Detection> {
-  const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 1 });
+  const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 });
   const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages
     .create({
