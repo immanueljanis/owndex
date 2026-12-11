@@ -24,7 +24,7 @@ function runScript(cwd: string, script = SCRIPT): { status: number | null; outpu
 function gitRepo(t: TestContext, files: Record<string, string>): string {
   const dir = tempDir(t);
   execFileSync("git", ["init", "-q"], { cwd: dir });
-  for (const [name, content] of Object.entries({ ".gitignore": ".env\n.next/\n", ...files })) {
+  for (const [name, content] of Object.entries({ ".gitignore": ".env*\n.next/\n", ...files })) {
     mkdirSync(join(dir, name, ".."), { recursive: true });
     writeFileSync(join(dir, name), content);
   }
@@ -64,6 +64,29 @@ test("findSecrets reads large and binary files too", (t) => {
   writeFileSync(text, Buffer.concat([Buffer.alloc(size, "a"), Buffer.from(SECRET)]));
   writeFileSync(small, Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(SECRET)]));
   assert.deepEqual(findSecrets([SECRET], [binary, text, small]), [binary, text, small]);
+});
+
+test("findSecrets finds a value stored as UTF-16LE", (t) => {
+  const dir = tempDir(t);
+  const wide = join(dir, "wide.txt");
+  const plain = join(dir, "plain.txt");
+  writeFileSync(wide, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`key=${SECRET}`, "utf16le")]));
+  writeFileSync(plain, "nothing here\n");
+  assert.deepEqual(findSecrets([SECRET], [wide, plain]), [wide]);
+});
+
+test("findSecrets skips a symlink", (t) => {
+  const dir = tempDir(t);
+  const target = join(dir, "target.txt");
+  const link = join(dir, "link.txt");
+  writeFileSync(target, `${SECRET}\n`);
+  try {
+    symlinkSync(target, link, "file");
+  } catch (err) {
+    t.skip(`cannot create a file symlink here: ${(err as Error).message}`);
+    return;
+  }
+  assert.deepEqual(findSecrets([SECRET], [link, target]), [target]);
 });
 
 test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => {
@@ -124,6 +147,24 @@ test("the script searches the client build output", (t) => {
   const run = runScript(dir);
   assert.equal(run.status, 1);
   assert.match(run.output, /app\.js/);
+  assert.ok(!run.output.includes(SECRET));
+});
+
+test("the script reads values from .env.local, .env.production and .env.production.local", (t) => {
+  for (const name of [".env.local", ".env.production", ".env.production.local"]) {
+    const dir = gitRepo(t, { [name]: `API_KEY=${SECRET}\n`, "leak.txt": `${SECRET}\n` });
+    const run = runScript(dir);
+    assert.equal(run.status, 1, name);
+    assert.match(run.output, /^leak\.txt$/m, name);
+    assert.ok(!run.output.includes(SECRET), name);
+  }
+});
+
+test("the script searches the server-rendered pages in the build output", (t) => {
+  const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, ".next/server/app/index.html": `<p>${SECRET}</p>` });
+  const run = runScript(dir);
+  assert.equal(run.status, 1);
+  assert.match(run.output, /index\.html/);
   assert.ok(!run.output.includes(SECRET));
 });
 

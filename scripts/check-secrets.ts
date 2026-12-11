@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 
 const MIN_VALUE_LENGTH = 8;
-const STATIC_DIR = ".next/static";
+const ENV_FILES = [".env", ".env.local", ".env.production", ".env.production.local"];
+const BUILD_DIRS = [".next/static", ".next/server/app"];
 
 /**
  * Keys whose values are public by design: they appear in code defaults, the README or the client bundle.
@@ -40,27 +41,36 @@ export function secretValues(env: Record<string, string | undefined>): string[] 
  * Returns the paths of the files that contain at least one of `values`.
  * It returns paths only: no value is ever returned, printed or put in an error message.
  * Values shorter than 8 characters are ignored, because a short value matches by chance.
- * A path that is missing or is not a regular file is skipped.
+ * Each value is searched as UTF-8 and as UTF-16LE.
+ * A path that is missing, is a symlink or is not a regular file is skipped.
  * Every regular file is read whole, binary or not, so a large binary cannot hide a value.
  */
 export function findSecrets(values: string[], files: string[]): string[] {
-  const needles = [...new Set(values)].filter(isCheckable).map((value) => Buffer.from(value));
+  const needles = [...new Set(values)]
+    .filter(isCheckable)
+    .flatMap((value) => [Buffer.from(value), Buffer.from(value, "utf16le")]);
   if (needles.length === 0) return [];
   return files.filter((file) => {
-    if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
     const content = readFileSync(file);
     return needles.some((needle) => content.includes(needle));
   });
 }
 
+/**
+ * Collects the secret values of every env file that is present: `.env`, `.env.local`, `.env.production` and `.env.production.local`.
+ */
 function readEnvValues(): string[] {
-  if (!existsSync(".env")) return [];
-  return secretValues(parseEnv(readFileSync(".env", "utf8")));
+  return ENV_FILES.filter((file) => existsSync(file)).flatMap((file) => secretValues(parseEnv(readFileSync(file, "utf8"))));
 }
 
-function listStaticFiles(): string[] {
-  if (!existsSync(STATIC_DIR)) return [];
-  return readdirSync(STATIC_DIR, { recursive: true, encoding: "utf8" }).map((entry) => join(STATIC_DIR, entry));
+/**
+ * Lists the client bundle (`.next/static`) and the rendered pages and route code (`.next/server/app`) when they exist.
+ */
+function listBuildFiles(): string[] {
+  return BUILD_DIRS.filter((dir) => existsSync(dir)).flatMap((dir) =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" }).map((entry) => join(dir, entry)),
+  );
 }
 
 /**
@@ -76,7 +86,7 @@ function listGitFiles(): string[] {
 }
 
 /**
- * Checks that no secret `.env` value of 8 or more characters appears in the client build (`.next/static`) or in a file that git tracks.
+ * Checks that no secret value of 8 or more characters from the env files appears in the build output (`.next/static`, `.next/server/app`) or in a file that git lists.
  * Prints file paths only, never a value. Returns the process exit code: 0 for no match or nothing to check, 1 for a match.
  */
 function main(): number {
@@ -85,7 +95,7 @@ function main(): number {
     console.log("secrets: no .env values to check");
     return 0;
   }
-  const files = [...new Set([...listStaticFiles(), ...listGitFiles()])];
+  const files = [...new Set([...listBuildFiles(), ...listGitFiles()])];
   const hits = findSecrets(values, files);
   if (hits.length === 0) {
     console.log("secrets: 0 matches");
