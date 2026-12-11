@@ -119,8 +119,9 @@ function toDetection(text: string): Detection | null {
 /**
  * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
  * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
- * The answer is constrained by a JSON schema (structured outputs). Server-side fallbacks (`fallbacks: "default"`) retry a
- * declined request on the model Anthropic picks for the refusal category.
+ * The answer is constrained by a JSON schema (structured outputs). For a `claude-opus-*` model, server-side fallbacks
+ * (`fallbacks: "default"`) retry a declined request on the model Anthropic picks for the refusal category. Other models get
+ * no `fallbacks` field: Claude Haiku 5.5 has no server-side fallback, and its docs say not to send the parameter.
  * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
@@ -128,18 +129,22 @@ function toDetection(text: string): Detection | null {
  * confidence 0) and logs the stop reason only. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
  * Without `deps.client` the key comes from ANTHROPIC_API_KEY; a missing key throws CONFIG_MISSING before any request.
+ * The client does not retry (`maxRetries: 0`), because the `ai` budget in `handleDetect` counts Claude calls: one budget
+ * unit pays for exactly one billed attempt, and a retry is a new request that spends a new unit.
+ * The client log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request
+ * body, which holds the image.
  */
 export async function detectBrand(
   image: DetectImage,
   deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
 ): Promise<Detection> {
-  const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 1 });
+  const client = deps.client ?? new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: REQUEST_TIMEOUT_MS, maxRetries: 0, logLevel: "warn" });
+  const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages
     .create({
-      model: deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL,
+      model,
       max_tokens: MAX_TOKENS,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...(model.startsWith("claude-opus-") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       system: PROMPT,
       messages: [
@@ -209,7 +214,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  * budget or Claude call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
- * the match stays, with `tradable` and `priceUsd` null.
+ * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
@@ -218,7 +223,10 @@ export async function handleDetect(body: unknown, deps: DetectDeps): Promise<Det
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
   if (!entry) return { ...detection, match: null, tradable: null, priceUsd: null, attribution: ATTRIBUTION };
-  const brand = await deps.getBrand(entry.id).catch(() => null);
+  const brand = await deps.getBrand(entry.id).catch(() => {
+    console.error("detect: brand lookup failed");
+    return null;
+  });
   return {
     ...detection,
     match: { id: entry.id, name: entry.name, symbol: entry.symbol },

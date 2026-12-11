@@ -1,6 +1,8 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
@@ -26,6 +28,8 @@ const saved = {
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
   DETECT_MODEL: process.env.DETECT_MODEL,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  ANTHROPIC_LOG: process.env.ANTHROPIC_LOG,
 };
 
 beforeEach(() => {
@@ -33,6 +37,8 @@ beforeEach(() => {
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.DETECT_MODEL;
   delete process.env.AI_DAILY_CAP;
+  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.ANTHROPIC_LOG;
   clearCache();
   clearRateLimits();
 });
@@ -103,6 +109,20 @@ test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async ()
   await detectBrand(PNG_IMAGE, { client });
   await detectBrand(PNG_IMAGE, { client, model: "claude-sonnet-5-5" });
   assert.deepEqual(calls.map((c) => c.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+});
+
+test("detectBrand sends server-side fallbacks to an Opus model only", async () => {
+  const { client, calls } = fakeClient(answer(KO_ANSWER));
+  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-haiku-5-5", "claude-sonnet-5-5"]) {
+    await detectBrand(PNG_IMAGE, { client, model });
+  }
+  const sent = calls.map((c) => [c.model, c.betas, c.fallbacks, "betas" in c, "fallbacks" in c]);
+  assert.deepEqual(sent, [
+    ["claude-opus-5-5", ["server-side-fallback-2026-07-01"], "default", true, true],
+    ["claude-opus-5", ["server-side-fallback-2026-07-01"], "default", true, true],
+    ["claude-haiku-5-5", undefined, undefined, false, false],
+    ["claude-sonnet-5-5", undefined, undefined, false, false],
+  ]);
 });
 
 test("detectBrand returns nulls on a refusal", async (t) => {
@@ -184,6 +204,46 @@ test("detectBrand without ANTHROPIC_API_KEY throws CONFIG_MISSING before any req
  * Fakes for handleDetect. It also sets a placeholder ANTHROPIC_API_KEY, because handleDetect checks the key before the
  * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
  */
+/**
+ * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL.
+ * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
+ * No request leaves the machine, and no Claude call is billed.
+ */
+async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: () => number }> {
+  let count = 0;
+  const server = createServer((req, res) => {
+    count++;
+    req.resume();
+    res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
+    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  return { requests: () => count };
+}
+
+test("detectBrand makes one attempt per call, so one ai budget unit pays for one Claude request", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const api = await fakeApi(t);
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  assert.equal(api.requests(), 1);
+});
+
+test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is debug", async (t) => {
+  const logs = (["debug", "info", "log", "warn", "error"] as const).map((level) => t.mock.method(console, level, () => {}));
+  const api = await fakeApi(t);
+  process.env.ANTHROPIC_LOG = "debug";
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  assert.equal(api.requests(), 1);
+  const lines = logs.flatMap((log) => log.mock.calls.map((c) => JSON.stringify(c.arguments)));
+  assert.deepEqual(lines, ['["detect: request failed, status 500"]']);
+});
+
 function handleDeps(
   detection: Detection,
   brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
@@ -347,14 +407,16 @@ test("handleDetect gives no match and no brand call for an unknown brand", async
   assert.deepEqual(calls.brand, []);
 });
 
-test("handleDetect keeps the match with unknown price and tradable when getBrand fails", async () => {
+test("handleDetect keeps the match with unknown price and tradable when getBrand fails, and logs one fixed line", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const { deps } = handleDeps(KO, async () => {
-    throw new Error("CoinGecko down");
+    throw new Error("CoinGecko down SECRET-UPSTREAM");
   });
   const res = await handleDetect(body(PNG), deps);
   assert.deepEqual(res.match, { id: "coca-cola", name: "Coca-Cola", symbol: "KO" });
   assert.equal(res.tradable, null);
   assert.equal(res.priceUsd, null);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: brand lookup failed"]]);
 });
 
 function detectRequest(payload: string, forwardedFor: string): Request {
@@ -369,6 +431,24 @@ test("POST /api/detect rate limits one address to 60 calls a minute", async () =
   assert.equal(limited.status, 429);
   assert.equal((await limited.json()).error.code, "RATE_LIMITED");
   assert.equal((await POST(detectRequest("{}", "203.0.113.8"))).status, 400);
+});
+
+test("POST /api/detect allows one address 200 calls a day", async (t) => {
+  clearRateLimits();
+  t.after(() => clearRateLimits());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
+  const statuses: number[] = [];
+  for (let minute = 0; minute < 4; minute++) {
+    for (let i = 0; i < 50; i++) statuses.push((await POST(detectRequest("{}", "203.0.113.20"))).status);
+    t.mock.timers.tick(60_000);
+  }
+  assert.deepEqual(statuses, Array(200).fill(400));
+  const limited = await POST(detectRequest("{}", "203.0.113.20"));
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, "RATE_LIMITED");
+  assert.equal((await POST(detectRequest("{}", "203.0.113.21"))).status, 400);
+  t.mock.timers.tick(86_400_000);
+  assert.equal((await POST(detectRequest("{}", "203.0.113.20"))).status, 400);
 });
 
 test("POST /api/detect refuses a body over the detect limit", async () => {
