@@ -92,8 +92,7 @@ function takeCaps(wallet: string, deps: SwapDeps): string[] {
  */
 function refund(keys: string[]): void {
   for (const key of keys) {
-    const count = caps.get(key);
-    if (count === undefined) continue;
+    const count = caps.get(key) ?? 0;
     if (count > 1) caps.set(key, count - 1);
     else caps.delete(key);
   }

@@ -224,6 +224,14 @@ test("createOrder gives the caps back when it fails before the fee payer signs",
   await createOrder(buy(), fake({ dailyCap: 1, globalDailyCap: 1 }).deps);
 });
 
+test("createOrder gives back only its own count when other orders of the wallet stand", async () => {
+  const { deps } = fake({ dailyCap: 2 });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy("0.5"), deps), { code: "AMOUNT_TOO_SMALL" });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
 test("createOrder keeps the caps spent after the fee payer signs, even when the swap fails", async () => {
   const failed: ExecuteResult = { status: "Failed", signature: "f4il", code: -1000, error: "slippage" };
   const first = fake({ dailyCap: 1, globalDailyCap: 2, execute: async () => failed });
