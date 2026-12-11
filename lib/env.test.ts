@@ -1,7 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AppError } from "./http.ts";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { intEnv, optionalEnv, requireEnv } from "./env.ts";
+
+test("intEnv returns a positive integer and falls back otherwise", (t) => {
+  t.after(() => {
+    delete process.env.OWNDEX_TEST_VAR;
+  });
+  delete process.env.OWNDEX_TEST_VAR;
+  assert.equal(intEnv("OWNDEX_TEST_VAR", 400), 400);
+  for (const bad of ["", "abc", "0", "-5", "1.5"]) {
+    process.env.OWNDEX_TEST_VAR = bad;
+    assert.equal(intEnv("OWNDEX_TEST_VAR", 400), 400, bad);
+  }
+  process.env.OWNDEX_TEST_VAR = "2";
+  assert.equal(intEnv("OWNDEX_TEST_VAR", 400), 2);
+});
 
 test("requireEnv names the missing variable", (t) => {
   const saved = process.env.COINGECKO_API_KEY;

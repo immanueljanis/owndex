@@ -23,10 +23,26 @@ test("STATUS maps every error code to its HTTP status", () => {
     ORDER_EXPIRED: 410,
     TX_MISMATCH: 400,
     INSUFFICIENT_FUNDS: 400,
+    FORBIDDEN: 403,
     UPSTREAM_ERROR: 502,
+    BUSY: 503,
     CONFIG_MISSING: 500,
     INTERNAL: 500,
   });
+});
+
+test("json sets no-store", () => {
+  assert.equal(json({ a: 1 }).headers.get("cache-control"), "no-store");
+  assert.equal(json({ a: 1 }, { status: 201, headers: { "x-test": "1" } }).headers.get("cache-control"), "no-store");
+});
+
+test("json keeps a Cache-Control header that the caller sets", () => {
+  const res = json({ a: 1 }, { headers: { "Cache-Control": "public, max-age=60" } });
+  assert.equal(res.headers.get("cache-control"), "public, max-age=60");
+});
+
+test("toResponse sets no-store on an error body", () => {
+  assert.equal(toResponse(new AppError("BUSY")).headers.get("cache-control"), "no-store");
 });
 
 test("toResponse maps AppError to status and body", async () => {
