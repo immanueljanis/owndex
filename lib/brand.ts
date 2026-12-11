@@ -49,6 +49,7 @@ type Raw = Record<string, any>;
 type Listed = { coinId: string; issuer: string; mint: string };
 
 const BRAND_TTL_MS = 60 * 1000;
+const DEGRADED_BRAND_TTL_MS = 10 * 1000;
 const QUOTE_PROBE_AMOUNT = 1000000n;
 
 /**
@@ -140,8 +141,10 @@ function toVersion(listed: Listed, attributes: Raw | undefined): Version {
  * because the keyless Jupiter limit is 0.5 requests per second.
  * A version is tradable when a quote returns an output amount above 0.
  * A quote that has no route or throws leaves that version not tradable and never fails the brand.
+ * It returns true when at least one quote threw, because a throw is a failed probe and a no-route answer is a real answer.
  */
-async function markTradable(versions: Version[], quote: typeof jupiterQuote): Promise<void> {
+async function markTradable(versions: Version[], quote: typeof jupiterQuote): Promise<boolean> {
+  let threw = false;
   for (const version of versions) {
     if (version.reserveUsd <= 0) continue;
     try {
@@ -149,29 +152,36 @@ async function markTradable(versions: Version[], quote: typeof jupiterQuote): Pr
       version.tradable = result !== null && result.outAmount > 0n;
     } catch {
       version.tradable = false;
+      threw = true;
     }
   }
+  return threw;
 }
 
 /**
  * Reads the holder count series of a token. The default window is 7 days, oldest point first.
  * A CoinGecko failure on this secondary figure gives nulls instead of failing the brand.
+ * `failed` is true after UPSTREAM_ERROR, which can pass. It is false after NOT_FOUND, because a token with no chart is a final answer.
  */
-async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number | null; before: number | null }> {
+async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number | null; before: number | null; failed: boolean }> {
   try {
     const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart`, {}, { fetch: doFetch });
     const list = raw(raw(raw(body).data).attributes).token_holders_list;
     const counts = (Array.isArray(list) ? list : []).map((point) => toNumber(point?.[1]));
-    return { now: counts[counts.length - 1] ?? null, before: counts[0] ?? null };
+    return { now: counts[counts.length - 1] ?? null, before: counts[0] ?? null, failed: false };
   } catch (err) {
-    if (err instanceof AppError && (err.code === "UPSTREAM_ERROR" || err.code === "NOT_FOUND")) return { now: null, before: null };
+    if (err instanceof AppError && (err.code === "UPSTREAM_ERROR" || err.code === "NOT_FOUND")) {
+      return { now: null, before: null, failed: err.code === "UPSTREAM_ERROR" };
+    }
     throw err;
   }
 }
 
 type BrandDeps = { fetch?: Fetch; quote: typeof jupiterQuote; now: () => number; loadRwaList: typeof loadRwaEntries };
 
-async function loadBrand(id: string, deps: BrandDeps): Promise<BrandData> {
+type LoadedBrand = { brand: BrandData; degraded: boolean };
+
+async function loadBrand(id: string, deps: BrandDeps): Promise<LoadedBrand> {
   const list = await deps.loadRwaList({ fetch: deps.fetch });
   if (!list.some((entry) => entry.id === id)) throw new AppError("NOT_FOUND", "Unknown brand");
   const [rwaBody, chartBody] = await Promise.all([
@@ -187,12 +197,12 @@ async function loadBrand(id: string, deps: BrandDeps): Promise<BrandData> {
   const onchain = listed.length > 0 ? await loadOnchain(listed.map((t) => t.mint), deps.fetch) : new Map<string, Raw>();
   const versions = listed.map((t) => toVersion(t, onchain.get(t.mint))).sort((a, b) => b.reserveUsd - a.reserveUsd);
   const top = versions[0] && versions[0].reserveUsd > 0 ? versions[0] : null;
-  const [holders] = await Promise.all([top ? loadHolders(top.mint, deps.fetch) : null, markTradable(versions, deps.quote)]);
+  const [holders, probeThrew] = await Promise.all([top ? loadHolders(top.mint, deps.fetch) : null, markTradable(versions, deps.quote)]);
 
   const market = raw(rwa.tokenized_market_data);
   const perps = raw(rwa.perps_market_data);
   const reserveUsd = top?.reserveUsd ?? 0;
-  return {
+  const brand: BrandData = {
     id,
     name: toText(rwa.name) ?? id,
     symbol: (toText(rwa.symbol) ?? id).toUpperCase(),
@@ -216,10 +226,13 @@ async function loadBrand(id: string, deps: BrandDeps): Promise<BrandData> {
     tradable: versions.some((v) => v.tradable),
     attribution: ATTRIBUTION,
   };
+  return { brand, degraded: probeThrew || (holders?.failed ?? false) };
 }
 
 /**
  * Builds the data of one brand for the preview card and the answer cards, and caches it for 60 seconds.
+ * A brand that is built while a Jupiter quote threw or the holders call failed is cached for 10 seconds only,
+ * so a short Jupiter 429 does not hold a wrong `tradable: false` for a minute. A quote with no route is a real answer and keeps the 60 seconds.
  * An `id` that is not a lower-case slug throws INVALID_INPUT before any request, because it goes into a request path.
  * An id that is not in the cached RWA list throws NOT_FOUND before any CoinGecko request for that id,
  * so an unknown id costs no upstream call once the list is loaded. A CoinGecko failure throws UPSTREAM_ERROR.
@@ -229,16 +242,14 @@ async function loadBrand(id: string, deps: BrandDeps): Promise<BrandData> {
  * Only versions with a pool are quoted on Jupiter, so a brand with no pool makes no Jupiter call.
  * Holders are read for the most liquid version only, and are null when no version has a pool.
  */
-export function getBrand(
-  id: string,
-  deps: Partial<BrandDeps> = {},
-): Promise<BrandData> {
-  if (!SLUG_ID.test(id)) return Promise.reject(new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -"));
+export async function getBrand(id: string, deps: Partial<BrandDeps> = {}): Promise<BrandData> {
+  if (!SLUG_ID.test(id)) throw new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -");
   const resolved: BrandDeps = {
     fetch: deps.fetch,
     quote: deps.quote ?? jupiterQuote,
     now: deps.now ?? Date.now,
     loadRwaList: deps.loadRwaList ?? loadRwaEntries,
   };
-  return cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
+  const { brand } = await cached(`brand:${id}`, (r) => (r.degraded ? DEGRADED_BRAND_TTL_MS : BRAND_TTL_MS), () => loadBrand(id, resolved));
+  return brand;
 }
