@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
-import { loadRwaList } from "./rwa.ts";
+import { loadRwaList, type RwaEntry } from "./rwa.ts";
 import { DETECT_BODY_BYTES, detectBrand, handleDetect, type Detection } from "./detect.ts";
 import { POST } from "../app/api/detect/route.ts";
 
@@ -180,7 +180,16 @@ test("detectBrand without ANTHROPIC_API_KEY throws CONFIG_MISSING before any req
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "CONFIG_MISSING" });
 });
 
-function handleDeps(detection: Detection, brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 })) {
+/**
+ * Fakes for handleDetect. It also sets a placeholder ANTHROPIC_API_KEY, because handleDetect checks the key before the
+ * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
+ */
+function handleDeps(
+  detection: Detection,
+  brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
+  list: () => Promise<RwaEntry[]> = () => loadRwaList({ fetch: async () => new Response(rwaList) }),
+) {
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
   const calls = { detect: 0, list: 0, brand: [] as string[] };
   const deps = {
     detect: async () => {
@@ -189,7 +198,7 @@ function handleDeps(detection: Detection, brand: () => Promise<{ tradable: boole
     },
     loadRwaList: async () => {
       calls.list++;
-      return loadRwaList({ fetch: async () => new Response(rwaList) });
+      return list();
     },
     getBrand: async (id: string) => {
       calls.brand.push(id);
@@ -257,6 +266,44 @@ test("handleDetect spends the ai budget after validation and before the Claude c
   await handleDetect(body(PNG), deps);
   await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
   assert.equal(calls.detect, 1);
+});
+
+test("handleDetect without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+  process.env.AI_DAILY_CAP = "1";
+  const { calls, deps } = handleDeps(KO);
+  delete process.env.ANTHROPIC_API_KEY;
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  assert.equal(calls.detect, 0);
+  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  assert.equal((await handleDetect(body(PNG), deps)).ticker, "KO");
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
+});
+
+test("handleDetect keeps a paid detection when the brand match fails", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const failures: Array<() => Promise<RwaEntry[]>> = [
+    async () => {
+      throw new Error("CoinGecko body SECRET-UPSTREAM");
+    },
+    async () => [null as never],
+  ];
+  for (const list of failures) {
+    const { calls, deps } = handleDeps(KO, undefined, list);
+    assert.deepEqual(await handleDetect(body(PNG), deps), {
+      ...KO,
+      match: null,
+      tradable: null,
+      priceUsd: null,
+      attribution: "Data by CoinGecko",
+    });
+    assert.equal(calls.detect, 1);
+    assert.deepEqual(calls.brand, []);
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [
+    ["detect: brand match failed, answering without a match"],
+    ["detect: brand match failed, answering without a match"],
+  ]);
 });
 
 test("handleDetect gives no match under confidence 0.5", async () => {

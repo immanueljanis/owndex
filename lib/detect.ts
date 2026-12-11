@@ -188,21 +188,35 @@ function toImage(body: unknown): DetectImage {
 }
 
 /**
- * Handles one detect request body: validates the image, spends one unit of the `ai` budget
- * (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up), asks `deps.detect`, then matches the brand.
- * An invalid body throws INVALID_INPUT before any budget or Claude call.
- * Under confidence 0.5 there is no match and no lookup. Otherwise `matchBrand` runs on the RWA list with the ticker,
- * the parent company and the brand. On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is
- * tradable); when `getBrand` fails the match stays, with `tradable` and `priceUsd` null.
+ * Finds the RWA entry of a detection: null under confidence 0.5, else `matchBrand` with the ticker, the parent company
+ * and the brand. A failure of the list or the match logs one fixed line and gives null, because the Claude call is
+ * already paid and its detection must still reach the client.
+ */
+async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEntry | null> {
+  if (detection.confidence < MIN_CONFIDENCE) return null;
+  try {
+    return matchBrand(await deps.loadRwaList(), { ticker: detection.ticker, parentCompany: detection.parentCompany, name: detection.brand });
+  } catch {
+    console.error("detect: brand match failed, answering without a match");
+    return null;
+  }
+}
+
+/**
+ * Handles one detect request body, in this order: validates the image, checks that ANTHROPIC_API_KEY is set,
+ * spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up), asks `deps.detect`,
+ * then matches the brand. An invalid body throws INVALID_INPUT and a missing key throws CONFIG_MISSING, both before any
+ * budget or Claude call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
+ * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
+ * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
+ * the match stays, with `tradable` and `priceUsd` null.
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
+  requireEnv("ANTHROPIC_API_KEY");
   enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), AI_WINDOW_MS);
   const detection = await deps.detect(image);
-  const entry =
-    detection.confidence < MIN_CONFIDENCE
-      ? null
-      : matchBrand(await deps.loadRwaList(), { ticker: detection.ticker, parentCompany: detection.parentCompany, name: detection.brand });
+  const entry = await findEntry(detection, deps);
   if (!entry) return { ...detection, match: null, tradable: null, priceUsd: null, attribution: ATTRIBUTION };
   const brand = await deps.getBrand(entry.id).catch(() => null);
   return {
