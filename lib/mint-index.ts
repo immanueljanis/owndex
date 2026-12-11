@@ -1,6 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
+import { DAY_MS, SLUG_ID, isSolanaAddress } from "./parse.ts";
 import { loadRwaList, matchBrand, type RwaEntry } from "./rwa.ts";
 
 export type MintInfo = {
@@ -15,11 +16,9 @@ export type MintInfo = {
 
 type Issuer = { id: string; name: string };
 
-const INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+const INDEX_TTL_MS = DAY_MS;
 const PARTIAL_INDEX_TTL_MS = 10 * 60 * 1000;
 const CONCURRENCY = 4;
-const ISSUER_ID = /^[a-z0-9-]{1,100}$/;
-export const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /**
  * Removes the issuer label from a token name, to leave the brand name.
@@ -37,7 +36,7 @@ export function stripIssuerWords(tokenName: string): string {
 function toIssuers(body: unknown): Issuer[] {
   const issuers: Issuer[] = [];
   for (const e of Array.isArray(body) ? body : []) {
-    if (typeof e?.id === "string" && ISSUER_ID.test(e.id)) {
+    if (typeof e?.id === "string" && SLUG_ID.test(e.id)) {
       issuers.push({ id: e.id, name: typeof e.name === "string" ? e.name : e.id });
     }
   }
@@ -61,7 +60,7 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
   const issuerName = typeof body?.name === "string" && body.name ? body.name : issuer.name;
   for (const t of Array.isArray(body?.tokens) ? body.tokens : []) {
     const mint = t?.platforms?.solana;
-    if (typeof mint !== "string" || !SOLANA_ADDRESS.test(mint) || index.has(mint)) continue;
+    if (typeof mint !== "string" || !isSolanaAddress(mint) || index.has(mint)) continue;
     if (typeof t.id !== "string" || typeof t.symbol !== "string" || typeof t.name !== "string") continue;
     index.set(mint, {
       mint,
