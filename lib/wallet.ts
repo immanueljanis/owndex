@@ -12,7 +12,7 @@ import { isValidAddress } from "./solana.ts";
  * `valueUsd` is the `value_usd` field, and it is null when CoinGecko cannot price the token.
  * `pnlUsd` is the `unrealized_pnl_usd` field of the PnL row of the same mint, the gain or loss on the position the wallet still holds.
  * It is null when the PnL call fails or has no unrealized value for the mint.
- * `image` is always null: neither wallet endpoint returns a logo.
+ * A holding has no image: the client gets the image of a holding from `/api/brand/[rwaId]`, the one source of images.
  */
 export type Holding = {
   mint: string;
@@ -22,7 +22,6 @@ export type Holding = {
   name: string;
   uiAmount: number;
   valueUsd: number | null;
-  image: string | null;
   pnlUsd: number | null;
 };
 
@@ -90,7 +89,6 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
       name: info.name,
       uiAmount,
       valueUsd: toNumber(row.value_usd),
-      image: null,
       pnlUsd: unrealized.get(info.mint) ?? null,
     });
   }
