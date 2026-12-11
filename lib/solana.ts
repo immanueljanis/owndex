@@ -134,8 +134,11 @@ export async function getSignatureStatus(
 }
 
 /**
- * Reads with `isBlockhashValid` at finalized commitment whether a transaction with `blockhash` (base58) can still land:
- * false means the finalized bank already counts the blockhash as expired, so no later block can take the transaction.
+ * Reads with `isBlockhashValid` at finalized commitment whether the RPC node's finalized bank holds `blockhash` (base58)
+ * as a valid recent blockhash. True means that a transaction with it can still land. False has two causes: the
+ * blockhash expired, so no later block can take the transaction, or the finalized bank does not hold it yet, because
+ * the blockhash is newer than that bank or the node lags. Thus false alone does not prove an expiry; a caller must
+ * rule out the second cause, for example by the age of the blockhash.
  * A result without a boolean `value` throws UPSTREAM_ERROR. Callers pass a blockhash from a message the server signed.
  */
 export async function isBlockhashValid(blockhash: string, deps: { fetch?: Fetch } = {}): Promise<boolean> {
