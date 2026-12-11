@@ -42,7 +42,13 @@ function orderFor(p: OrderParams, programId = JUPITER): Order {
 }
 
 function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
-  const calls = { getOrder: [] as OrderParams[], execute: [] as { signedTransaction: string; requestId: string }[], checkLoss: 0, status: [] as string[] };
+  const calls = {
+    getOrder: [] as OrderParams[],
+    execute: [] as { signedTransaction: string; requestId: string }[],
+    checkLoss: 0,
+    status: [] as string[],
+    blockhash: [] as string[],
+  };
   const orders: Order[] = [];
   const deps: SwapDeps = {
     isStockMint: async (mint) => mint === MINT,
@@ -66,6 +72,10 @@ function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
     getSignatureStatus: async (signature) => {
       calls.status.push(signature);
       return null;
+    },
+    isBlockhashValid: async (blockhash) => {
+      calls.blockhash.push(blockhash);
+      return false;
     },
     now: () => NOW,
     dailyCap: 10,
@@ -1262,17 +1272,102 @@ test("after one send to Jupiter, a failed or processed lookup never sends the or
   assert.equal(sent, 2);
 });
 
-test("realSwapDeps reads the block height at finalized commitment", async () => {
+function blockhashOf(transaction: string): string {
+  return VersionedTransaction.deserialize(Buffer.from(transaction, "base64")).message.recentBlockhash;
+}
+
+test("executeOrder calls an order dead only when its blockhash expired too, and checks it before the last lookup", async () => {
+  let check: SwapDeps["isBlockhashValid"] = async () => true;
+  const events: string[] = [];
+  const { deps, calls } = fake({
+    dailyCap: 1,
+    globalDailyCap: 1,
+    getBlockHeight: async () => {
+      events.push("height");
+      return LAST_VALID + 1;
+    },
+    getSignatureStatus: async () => {
+      events.push("status");
+      return null;
+    },
+    isBlockhashValid: (blockhash) => {
+      events.push(`blockhash ${blockhash}`);
+      return check(blockhash);
+    },
+  });
+  const a = await ordered(deps);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const unknown: SwapDeps["isBlockhashValid"][] = [
+    async () => true,
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+  ];
+  for (const next of unknown) {
+    check = next;
+    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  }
+  await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
+  check = async () => false;
+  events.length = 0;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(events, ["status", "height", `blockhash ${blockhashOf(a.transaction)}`, "status"]);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("settling never refunds an order whose blockhash is still valid or whose blockhash check fails", async () => {
+  let now = NOW;
+  let check: SwapDeps["isBlockhashValid"] = async () => true;
+  const checked: string[] = [];
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    isBlockhashValid: (blockhash) => {
+      checked.push(blockhash);
+      return check(blockhash);
+    },
+  });
+  const a = await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  check = async () => {
+    throw new AppError("UPSTREAM_ERROR", "rpc down");
+  };
+  now += 5000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  assert.equal(calls.status.length, 0);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  check = async () => false;
+  now += 5000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  assert.equal(calls.status.length, 1);
+  assert.deepEqual(checked, Array(3).fill(blockhashOf(a.transaction)));
+});
+
+test("realSwapDeps reads the block height and checks the blockhash at finalized commitment", async () => {
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
-  const bodies: unknown[] = [];
+  const bodies: { method: string }[] = [];
   const fetchMock = mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
-    bodies.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 123 }));
+    const body = JSON.parse(String(init.body));
+    bodies.push(body);
+    const result = body.method === "getBlockHeight" ? 123 : { context: { slot: 1 }, value: false };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
   });
   try {
-    assert.equal(await realSwapDeps().getBlockHeight(), 123);
-    assert.deepEqual(bodies, [{ jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] }]);
+    const deps = realSwapDeps();
+    assert.equal(await deps.getBlockHeight(), 123);
+    assert.equal(await deps.isBlockhashValid("11111111111111111111111111111111"), false);
+    assert.deepEqual(bodies, [
+      { jsonrpc: "2.0", id: 1, method: "getBlockHeight", params: [{ commitment: "finalized" }] },
+      { jsonrpc: "2.0", id: 1, method: "isBlockhashValid", params: ["11111111111111111111111111111111", { commitment: "finalized" }] },
+    ]);
   } finally {
     fetchMock.mock.restore();
     if (saved === undefined) delete process.env.FEE_PAYER_SECRET_KEY;
