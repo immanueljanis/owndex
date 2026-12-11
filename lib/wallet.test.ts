@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { cacheSize, clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
+import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearMintIndex, loadMintIndex } from "./mint-index.ts";
 import { getWallet as getWalletLive } from "./wallet.ts";
@@ -49,7 +50,7 @@ function getWallet(address: string, deps: Parameters<typeof getWalletLive>[1] = 
   return getWalletLive(address, { getMintInfo: async () => ({ decimals: 8, uiMultiplier: 1 }), ...deps });
 }
 
-type Setup = { balances?: unknown; pnl?: unknown; balancesStatus?: number; pnlStatus?: number };
+type Setup = { balances?: unknown; pnl?: unknown; balancesStatus?: number; pnlStatus?: number; extraTokens?: unknown[] };
 
 function fakeFetch(setup: Setup = {}) {
   const calls: string[] = [];
@@ -61,7 +62,7 @@ function fakeFetch(setup: Setup = {}) {
     if (path === "/rwas/issuers/list") return Response.json(fixture("issuers-list.json"));
     if (path === "/rwas/issuers/xstocks-ecosystem") {
       const body = fixture("issuer-xstocks.json");
-      body.tokens.push(...STOCK_ROWS);
+      body.tokens.push(...STOCK_ROWS, ...(setup.extraTokens ?? []));
       return Response.json(body);
     }
     if (path.startsWith("/rwas/issuers/")) return Response.json({ id: path, name: path, tokens: [] });
@@ -307,4 +308,51 @@ test("getWallet reads no mint for a wallet with no stocks", async () => {
   };
   await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl, getMintInfo });
   assert.deepEqual(reads, []);
+});
+
+/**
+ * `count` more stock mints for a wallet: their token rows for the mint index and their balance rows.
+ */
+function manyStocks(count: number) {
+  const mints = Array.from({ length: count }, (_, i) => bs58.encode(new Uint8Array(32).fill(i + 1)));
+  const extraTokens = mints.map((mint, i) => ({ id: `extra-${i}-xstock`, symbol: `ex${i}`, name: `Extra ${i} xStock`, platforms: { solana: mint } }));
+  const balances = balancesWith((rows) => [
+    ...rows,
+    ...mints.map((mint, i) => koxRow({ address: mint, symbol: `EX${i}`, coingecko_coin_id: `extra-${i}-xstock` })),
+  ]);
+  return { mints, extraTokens, balances };
+}
+
+test("getWallet reads at most 4 mints at once", async () => {
+  const { extraTokens, balances } = manyStocks(12);
+  let running = 0;
+  let peak = 0;
+  const getMintInfo: MintInfoRead = async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running--;
+    return { decimals: 8, uiMultiplier: 1 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ extraTokens, balances }).impl, getMintInfo });
+  assert.equal(view.holdings.length, 16);
+  assert.equal(peak, 4);
+});
+
+test("getWallet logs one fixed line for each mint read that fails, without the mint or any upstream text", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const getMintInfo: MintInfoRead = async (mint) => {
+    if (mint === TSLAX || mint === NVDAX) throw new AppError("UPSTREAM_ERROR", "Solana RPC SECRET-UPSTREAM failed");
+    return { decimals: 8, uiMultiplier: 1 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  assert.equal(view.holdings.filter((h) => h.shares === null).length, 2);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: mint read failed, shares unknown"], ["wallet: mint read failed, shares unknown"]]);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /SECRET|Xs[A-Za-z0-9]{20}/);
+});
+
+test("getWallet logs nothing when every mint read works", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  await getWallet(WALLET, { fetch: fakeFetch().impl });
+  assert.equal(log.mock.callCount(), 0);
 });
