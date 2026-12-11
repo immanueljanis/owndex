@@ -1,10 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { requireEnv } from "./env.ts";
+import { intEnv, requireEnv } from "./env.ts";
+import { enforceBudget } from "./rate-limit.ts";
 
 /**
  * The model every Claude feature uses when its own model variable is not set.
  */
 export const DEFAULT_MODEL = "claude-opus-5-5";
+
+const DAY_MS = 86_400_000;
+const DEFAULT_AI_DAILY_CAP = 2000;
 
 /**
  * Builds the SDK client for one paid Claude feature, with the key from ANTHROPIC_API_KEY (CONFIG_MISSING when unset).
@@ -44,4 +48,21 @@ export function cleanText(text: string, max: number): string {
  */
 export function errorStatus(err: unknown): number | "none" {
   return err instanceof Anthropic.APIError ? (err.status ?? "none") : "none";
+}
+
+/**
+ * Spends the budget units of one paid Claude call, in this order: one unit of the route budget `name` (the cap comes from
+ * the environment variable `capEnvKey`, else `defaultCap`, per UTC day), then one unit of the shared `ai` budget
+ * (`AI_DAILY_CAP`, default 2000). The route budget goes first, so once it is used up the route spends no `ai` unit and
+ * cannot starve the other Claude routes. Either budget used up throws BUSY. Brand detection has no route budget of its
+ * own and calls it with no arguments, which spends the `ai` unit only. Call it after the key check and the input checks,
+ * and before the SDK call, so a request that fails early spends nothing.
+ */
+export function spendAiBudget(): void;
+export function spendAiBudget(name: string, capEnvKey: string, defaultCap: number): void;
+export function spendAiBudget(name?: string, capEnvKey?: string, defaultCap?: number): void {
+  if (name !== undefined && capEnvKey !== undefined && defaultCap !== undefined) {
+    enforceBudget(name, intEnv(capEnvKey, defaultCap), DAY_MS);
+  }
+  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
 }
