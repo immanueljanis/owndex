@@ -1,0 +1,113 @@
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { AppError } from "./http.ts";
+import { clearCache } from "./cache.ts";
+import { cgGet, type Fetch } from "./cg.ts";
+
+const savedKey = process.env.COINGECKO_API_KEY;
+
+beforeEach(() => {
+  process.env.COINGECKO_API_KEY = "test-key-value";
+  clearCache();
+});
+
+after(() => {
+  if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
+  else process.env.COINGECKO_API_KEY = savedKey;
+});
+
+function fakeFetch(handler: (url: string) => Response | Promise<Response>) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const impl: Fetch = async (input, init) => {
+    calls.push({ url: String(input), init });
+    return handler(String(input));
+  };
+  return { impl, calls };
+}
+
+function isAppError(code: string, message: RegExp) {
+  return (err: unknown) => err instanceof AppError && err.code === code && message.test(err.message);
+}
+
+test("cgGet uses the pro base url and key header", async () => {
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  const body = await cgGet<{ ok: boolean }>("/rwas/list", { page: 2, tokens: true }, { fetch: impl });
+  assert.deepEqual(body, { ok: true });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.startsWith("https://pro-api.coingecko.com/api/v3/rwas/list"));
+  assert.match(calls[0].url, /[?&]page=2(&|$)/);
+  assert.match(calls[0].url, /[?&]tokens=true(&|$)/);
+  assert.doesNotMatch(calls[0].url, /test-key-value/);
+  const headers = calls[0].init?.headers as Record<string, string>;
+  assert.equal(headers["x-cg-pro-api-key"], "test-key-value");
+});
+
+test("cgGet always sends a query string, because a bare path gets a 404", async () => {
+  const { impl, calls } = fakeFetch(() => Response.json([]));
+  await cgGet("/rwas/list", undefined, { fetch: impl });
+  assert.equal(calls[0].url, "https://pro-api.coingecko.com/api/v3/rwas/list?");
+});
+
+test("cgGet maps 404 to NOT_FOUND", async () => {
+  const { impl } = fakeFetch(() => Response.json({ error: "secret upstream body" }, { status: 404 }));
+  await assert.rejects(
+    cgGet("/rwas/nope", { tokens: true }, { fetch: impl }),
+    (err) => {
+      assert.ok(isAppError("NOT_FOUND", /\(404\)/)(err));
+      assert.doesNotMatch((err as Error).message, /secret upstream body|pro-api|nope|tokens/);
+      return true;
+    },
+  );
+});
+
+test("cgGet maps 429 and 500 to UPSTREAM_ERROR", async () => {
+  for (const status of [429, 500]) {
+    const { impl } = fakeFetch(() => Response.json({ error: "secret upstream body" }, { status }));
+    await assert.rejects(
+      cgGet("/rwas/list", {}, { fetch: impl }),
+      (err) => {
+        assert.ok(isAppError("UPSTREAM_ERROR", new RegExp(`\\(${status}\\)`))(err));
+        assert.doesNotMatch((err as Error).message, /secret upstream body|pro-api/);
+        return true;
+      },
+    );
+  }
+});
+
+test("cgGet maps a network failure to UPSTREAM_ERROR", async () => {
+  const impl: Fetch = async () => {
+    throw new TypeError("connect ECONNREFUSED 10.0.0.1:443");
+  };
+  await assert.rejects(
+    cgGet("/rwas/list", {}, { fetch: impl }),
+    (err) => {
+      assert.ok(isAppError("UPSTREAM_ERROR", /request failed/)(err));
+      assert.doesNotMatch((err as Error).message, /ECONNREFUSED|10\.0\.0\.1/);
+      return true;
+    },
+  );
+});
+
+test("cgGet maps a body that is not JSON to UPSTREAM_ERROR", async () => {
+  const { impl } = fakeFetch(() => new Response("<html>gateway</html>", { status: 200 }));
+  await assert.rejects(cgGet("/rwas/list", {}, { fetch: impl }), isAppError("UPSTREAM_ERROR", /not valid JSON/));
+});
+
+test("cgGet fails with CONFIG_MISSING before any request when the key is unset", async () => {
+  delete process.env.COINGECKO_API_KEY;
+  const { impl, calls } = fakeFetch(() => Response.json({}));
+  await assert.rejects(cgGet("/rwas/list", {}, { fetch: impl }), isAppError("CONFIG_MISSING", /COINGECKO_API_KEY/));
+  assert.equal(calls.length, 0);
+});
+
+test("cgGet caches by full url only when ttlMs is set", async () => {
+  const { impl, calls } = fakeFetch(() => Response.json({ n: 1 }));
+  await cgGet("/a", { x: 1 }, { fetch: impl, ttlMs: 60000 });
+  await cgGet("/a", { x: 1 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 1);
+  await cgGet("/a", { x: 2 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 2);
+  await cgGet("/b", {}, { fetch: impl });
+  await cgGet("/b", {}, { fetch: impl });
+  assert.equal(calls.length, 4);
+});
