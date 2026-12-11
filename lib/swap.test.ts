@@ -229,6 +229,7 @@ test("createOrder gives the caps back when it fails before the fee payer signs",
     [{ isStockMint: upstream }, buy(), "UPSTREAM_ERROR"],
     [{ getOrder: noRoute }, buy(), "NO_ROUTE"],
     [{ getOrder: async (p) => ({ ...orderFor(p), transaction: "AAAA" }) }, buy(), "UPSTREAM_ERROR"],
+    [{ getOrder: async (p) => ({ ...orderFor(p), requestId: "bad id!" }) }, buy(), "UPSTREAM_ERROR"],
     [{ getOrder: async (p) => orderFor(p, MEMO) }, buy(), "GUARD_REJECTED"],
     [{ checkLoss: upstream }, buy(), "UPSTREAM_ERROR"],
   ];

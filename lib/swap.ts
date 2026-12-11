@@ -146,6 +146,7 @@ function guardRejected(reason: string): AppError {
 
 /**
  * Builds the order with Jupiter, checks it with both guards and signs it with the fee payer.
+ * A request id that `executeOrder` would refuse throws UPSTREAM_ERROR before the signature, so the caps are given back.
  * The guards and the signature use the one transaction object read from Jupiter's answer, so the fee payer signs
  * exactly the bytes that passed the checks.
  */
@@ -155,6 +156,7 @@ async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: Versi
   const [inputMint, outputMint] = input.side === "buy" ? [USDC_MINT, input.mint] : [input.mint, USDC_MINT];
   const payer = deps.feePayer.publicKey;
   const order = await deps.getOrder({ inputMint, outputMint, amount, taker: input.wallet, payer: payer.toBase58() });
+  if (!REQUEST_ID.test(order.requestId)) throw new AppError("UPSTREAM_ERROR", "Jupiter returned an invalid request id");
   let tx: VersionedTransaction;
   try {
     tx = VersionedTransaction.deserialize(Buffer.from(order.transaction, "base64"));
