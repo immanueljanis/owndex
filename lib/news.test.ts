@@ -570,6 +570,44 @@ test("getNews returns the CoinGecko items without a Claude call when another Coi
   assert.equal(cg.calls.length, 4);
 });
 
+test("getNews keeps only CoinGecko news of type news that relate to at most 3 coins", async () => {
+  const many = ["a-xstock", "b-xstock", "c-xstock", "d-xstock"];
+  const cg = fakeCg({
+    "/news coca-cola-xstock": [
+      { ...cgNews("Guide", "https://a.example/guide", 1), type: "guide" },
+      { ...cgNews("No type", "https://a.example/none", 1), type: undefined },
+      { ...cgNews("Other type", "https://a.example/other", 1), type: "News" },
+      { ...cgNews("Three coins", "https://a.example/three", 1), related_coin_ids: many.slice(0, 3) },
+      { ...cgNews("Four coins", "https://a.example/four", 1), related_coin_ids: many },
+      { ...cgNews("No coins list", "https://a.example/nolist", 1), related_coin_ids: undefined },
+      { ...cgNews("Coins text", "https://a.example/text", 1), related_coin_ids: "coca-cola-xstock" },
+      { ...cgNews("No coins", "https://a.example/empty", 1), related_coin_ids: [] },
+    ],
+  });
+  const { client } = fakeClient(answer([], []));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(items.map((item) => item.title).sort(), ["No coins", "Three coins"]);
+});
+
+test("getNews keeps the type and coin count rules for news only, not for insights", async () => {
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [{ ...insight("Many coins insight", 1), related_coin_ids: ["a", "b", "c", "d", "e"], type: "guide" }],
+  });
+  const { client } = fakeClient(answer([], []));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(items.map((item) => item.title), ["Many coins insight"]);
+});
+
+test("getNews drops a CoinGecko item dated more than 1 hour in the future and keeps one that is up to 1 hour ahead", async () => {
+  const cg = fakeCg({
+    "/insights coca-cola-xstock": [insight("Insight tomorrow", -1), insight("Insight in 30 minutes", -(30 / 1440)), insight("Insight in 2 hours", -(120 / 1440))],
+    "/news coca-cola-xstock": [cgNews("News tomorrow", "https://a.example/tomorrow", -1), cgNews("News in 59 minutes", "https://a.example/soon", -(59 / 1440)), cgNews("News in 61 minutes", "https://a.example/later", -(61 / 1440))],
+  });
+  const { client } = fakeClient(answer([], []));
+  const { items } = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(items.map((item) => item.title).sort(), ["Insight in 30 minutes", "News in 59 minutes"]);
+});
+
 test("getNews drops an item whose url is not in the search results", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const real = "https://www.reuters.com/business/coca-cola-1";
