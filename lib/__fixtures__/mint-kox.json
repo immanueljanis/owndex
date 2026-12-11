@@ -1,0 +1,94 @@
+{
+  "jsonrpc": "2.0",
+  "result": {
+    "context": {
+      "apiVersion": "4.5.0-rc.1",
+      "slot": 480079496
+    },
+    "value": {
+      "data": {
+        "parsed": {
+          "info": {
+            "decimals": 8,
+            "extensions": [
+              {
+                "extension": "metadataPointer",
+                "state": {
+                  "authority": "5aMNNLQJwAEeoemTEMkv5NVjqKwvvefRYCQ5Z67HFvEq",
+                  "metadataAddress": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ"
+                }
+              },
+              {
+                "extension": "permanentDelegate",
+                "state": {
+                  "delegate": "5aMNNLQJwAEeoemTEMkv5NVjqKwvvefRYCQ5Z67HFvEq"
+                }
+              },
+              {
+                "extension": "defaultAccountState",
+                "state": {
+                  "accountState": "initialized"
+                }
+              },
+              {
+                "extension": "scaledUiAmountConfig",
+                "state": {
+                  "authority": "S7vYFFWH6BjJyEsdrPQpqpYTqLTrPRK6KW3VwsJuRaS",
+                  "multiplier": "1.0225601246249238",
+                  "newMultiplier": "1.026514364839541",
+                  "newMultiplierEffectiveTimestamp": 1796088600
+                }
+              },
+              {
+                "extension": "pausableConfig",
+                "state": {
+                  "authority": "JDq14BWvqCRFNu1krb12bcRpbGtJZ1FLEakMw6FdxJNs",
+                  "paused": false
+                }
+              },
+              {
+                "extension": "confidentialTransferMint",
+                "state": {
+                  "auditorElgamalPubkey": null,
+                  "authority": "5aMNNLQJwAEeoemTEMkv5NVjqKwvvefRYCQ5Z67HFvEq",
+                  "autoApproveNewAccounts": false
+                }
+              },
+              {
+                "extension": "transferHook",
+                "state": {
+                  "authority": "5aMNNLQJwAEeoemTEMkv5NVjqKwvvefRYCQ5Z67HFvEq",
+                  "programId": null
+                }
+              },
+              {
+                "extension": "tokenMetadata",
+                "state": {
+                  "additionalMetadata": [],
+                  "mint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
+                  "name": "Coca-Cola xStock",
+                  "symbol": "KOx",
+                  "updateAuthority": "5aMNNLQJwAEeoemTEMkv5NVjqKwvvefRYCQ5Z67HFvEq",
+                  "uri": "https://xstocks-metadata.backed.fi/tokens/Solana/KOx/metadata.json"
+                }
+              }
+            ],
+            "freezeAuthority": "JDq14BWvqCRFNu1krb12bcRpbGtJZ1FLEakMw6FdxJNs",
+            "isInitialized": true,
+            "mintAuthority": "7pt9tkctJPK7PPNQJ77GKg8ZffSF6QxoMiCFYHxrtaCj",
+            "supply": "21122210090314"
+          },
+          "type": "mint"
+        },
+        "program": "spl-token-2022",
+        "space": 678
+      },
+      "executable": false,
+      "lamports": 6321854,
+      "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "rentEpoch": 18446744073709552000,
+      "space": 678
+    }
+  },
+  "id": 1
+}

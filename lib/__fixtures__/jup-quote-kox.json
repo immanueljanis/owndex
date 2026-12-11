@@ -1,0 +1,51 @@
+{
+  "swapType": "aggregator",
+  "inAmount": "1000000",
+  "outAmount": "1018489",
+  "otherAmountThreshold": "1018489",
+  "swapMode": "ExactIn",
+  "slippageBps": 0,
+  "priceImpactPct": "-0.0013754862074233174",
+  "routePlan": [
+    {
+      "percent": 100,
+      "bps": 10000,
+      "usdValue": 0.9996645782302274,
+      "swapInfo": {
+        "ammKey": "HwFVDs5f79oZk1J8QH9oc8t3VA5VrWDCGWHihj747xGC",
+        "label": "Whirlpool",
+        "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "outputMint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
+        "inAmount": "1000000",
+        "outAmount": "1019508"
+      }
+    }
+  ],
+  "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "feeBps": 10,
+  "platformFee": {
+    "feeBps": 10,
+    "feeMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+  },
+  "signatureFeeLamports": 0,
+  "signatureFeePayer": null,
+  "prioritizationFeeLamports": 0,
+  "prioritizationFeePayer": null,
+  "rentFeeLamports": 0,
+  "rentFeePayer": null,
+  "transaction": null,
+  "gasless": false,
+  "jitOptimized": false,
+  "taker": null,
+  "inputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "outputMint": "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ",
+  "router": "metis",
+  "guaranteedPrice": false,
+  "requestId": "01a26381-4785-76de-9a5b-02afb0c0d929",
+  "inUsdValue": 0.9996645782302274,
+  "outUsdValue": 0.998289553390822,
+  "swapUsdValue": 0.9996645782302274,
+  "priceImpact": -0.13754862074233173,
+  "mode": "manual",
+  "totalTime": 13
+}
