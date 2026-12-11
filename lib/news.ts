@@ -307,7 +307,7 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
   let partial = failed;
   if (busy !== null) {
     if (fromCoinGecko.length === 0) throw busy;
-    console.error("news: web search skipped, CoinGecko BUSY");
+    if (fromCoinGecko.length < MAX_ITEMS) console.error("news: web search skipped, CoinGecko BUSY");
   } else if (fromCoinGecko.length < MAX_ITEMS) {
     try {
       web = await fetchNews(entry, deps.client, MAX_ITEMS - fromCoinGecko.length, new Set(fromCoinGecko.map((item) => item.url)));
