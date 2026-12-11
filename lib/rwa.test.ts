@@ -85,6 +85,13 @@ test("matchBrand matches the exact normalized name before a prefix", async () =>
   assert.equal(matchBrand(list, { name: "Meta" })?.id, "meta-platforms");
 });
 
+test("matchBrand matches a prefix only at a word boundary", () => {
+  const metalla: RwaEntry = { id: "metalla-royalty", symbol: "MTAL", name: "Metalla Royalty", assetType: "stock" };
+  const meta: RwaEntry = { id: "meta-platforms", symbol: "META", name: "Meta Platforms", assetType: "stock" };
+  assert.equal(matchBrand([metalla, meta], { name: "Meta" })?.id, "meta-platforms");
+  assert.equal(matchBrand([metalla], { name: "Meta" }), null);
+});
+
 test("matchBrand tries the parent company before the name", async () => {
   const list = await load();
   assert.equal(matchBrand(list, { parentCompany: "Nike, Inc.", name: "Starbucks" })?.id, "nike");
