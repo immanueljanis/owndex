@@ -41,7 +41,7 @@ type Pending = {
   counts: "held" | "kept" | "refunded";
 };
 
-type Settling = { order: Pending; attempts: number };
+type Settling = { order: Pending; since: number };
 
 const PENDING_TTL_MS = 120000;
 const RESULT_TTL_MS = 600000;
@@ -56,7 +56,7 @@ const LANDED_FAILED_CODE = -1;
 const LOG_TEXT_LIMIT = 200;
 const SETTLING_MAX = 1000;
 const SETTLE_BATCH = 20;
-const SETTLE_ATTEMPTS = 3;
+const SETTLE_GIVE_UP_MS = 600000;
 const SETTLE_INTERVAL_MS = 5000;
 
 /**
@@ -100,7 +100,7 @@ function utcDay(now: number): string {
 function prune(now: number): void {
   const today = `:${utcDay(now)}`;
   for (const key of caps.keys()) if (!key.endsWith(today)) caps.delete(key);
-  for (const [id, entry] of pending) if (entry.expiresAt <= now) startSettling(id, entry);
+  for (const [id, entry] of pending) if (entry.expiresAt <= now) startSettling(id, entry, now);
   for (const [id, entry] of results) if (entry.expiresAt <= now) results.delete(id);
 }
 
@@ -108,10 +108,10 @@ function prune(now: number): void {
  * Moves an order past its 2 minutes from `pending` to `settling`. A full list first drops its oldest order without
  * a refund, so the list never holds more than 1000 orders and a lost order keeps its count.
  */
-function startSettling(id: string, order: Pending): void {
+function startSettling(id: string, order: Pending, now: number): void {
   pending.delete(id);
   if (settling.size >= SETTLING_MAX) settling.delete(settling.keys().next().value as string);
-  settling.set(id, { order, attempts: 0 });
+  settling.set(id, { order, since: now });
 }
 
 /**
@@ -258,8 +258,8 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * The caps count the order before the first await, and they are given back when the order fails before the fee payer signs.
  * A signed order keeps both counts unless it is dead: its fee payer signature is not found in the full history after
  * the finalized block height passed `lastValidBlockHeight`. A dead order gives both counts back once, through
- * `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order, a final result, 3 failed lookups or a full settle
- * list keep the counts.
+ * `executeOrder` (ORDER_EXPIRED) or a settle pass; a landed order, a final result, an outcome still unknown 10 minutes
+ * after the order entered the settle list, or a full settle list keep the counts.
  * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
  * funded and keep its rent.
  * The signed order waits 2 minutes for `executeOrder` and then moves to the settle list. A guard rejection has a fixed
@@ -455,10 +455,11 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
  * block height is still valid, it waits without a lookup. Past it, landed stores its result and keeps the counts, also
  * when execute ended the order during the lookup (a refunded order takes its counts again, a kept one stays kept and
  * its result follows the chain); not found gives the counts back once; an unknown outcome (a failed lookup or a
- * processed status) waits for a later pass and, after 3 such lookups, leaves with its counts kept.
+ * processed status) waits for a later pass, and when it is still unknown 10 minutes after the order entered the list,
+ * the order leaves with its counts kept. `now` is the time the pass started.
  * Apart from a landing, an order that left the list during the lookup stays as it is.
  */
-async function settleOne(id: string, entry: Settling, height: number, deps: SwapDeps): Promise<void> {
+async function settleOne(id: string, entry: Settling, height: number, now: number, deps: SwapDeps): Promise<void> {
   const { order } = entry;
   if (order.counts === "held") {
     if (height <= order.lastValidBlockHeight) return;
@@ -467,10 +468,7 @@ async function settleOne(id: string, entry: Settling, height: number, deps: Swap
     else {
       if (settling.get(id) !== entry) return;
       if (status === null) expire(id, order, deps);
-      else {
-        entry.attempts += 1;
-        if (entry.attempts < SETTLE_ATTEMPTS) return;
-      }
+      else if (now - entry.since < SETTLE_GIVE_UP_MS) return;
     }
   }
   settling.delete(id);
@@ -479,10 +477,10 @@ async function settleOne(id: string, entry: Settling, height: number, deps: Swap
 /**
  * One settle pass: one block height read, then the 20 oldest orders of the settle list, one status lookup each.
  */
-async function settlePass(deps: SwapDeps): Promise<void> {
+async function settlePass(deps: SwapDeps, now: number): Promise<void> {
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
-  for (const [id, entry] of [...settling].slice(0, SETTLE_BATCH)) await settleOne(id, entry, height, deps);
+  for (const [id, entry] of [...settling].slice(0, SETTLE_BATCH)) await settleOne(id, entry, height, now, deps);
 }
 
 /**
@@ -497,7 +495,7 @@ export function settleOrders(deps: SwapDeps): Promise<void> {
   if (settleRun) return settleRun;
   if (settling.size === 0 || now - lastPassAt < SETTLE_INTERVAL_MS) return Promise.resolve();
   lastPassAt = now;
-  const started: Promise<void> = settlePass(deps)
+  const started: Promise<void> = settlePass(deps, now)
     .catch((err: unknown) => logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`))
     .finally(() => {
       if (settleRun === started) settleRun = null;
