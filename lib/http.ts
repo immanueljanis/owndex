@@ -60,10 +60,10 @@ export function json(data: unknown, init?: ResponseInit): Response {
 const MAX_BODY_BYTES = 16384;
 
 /**
- * Reads the request body as UTF-8 text, chunk by chunk, and stops at 16 KB with INVALID_INPUT,
- * so a large body never sits in memory whole.
+ * Reads the request body as UTF-8 text, chunk by chunk, and stops past `maxBytes` with INVALID_INPUT,
+ * so a body over the limit never sits in memory whole.
  */
-async function readText(req: Request): Promise<string> {
+async function readText(req: Request, maxBytes: number): Promise<string> {
   if (req.body === null) return "";
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -72,7 +72,7 @@ async function readText(req: Request): Promise<string> {
     const { done, value } = await reader.read();
     if (done) return Buffer.concat(chunks).toString("utf8");
     size += value.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       await reader.cancel();
       throw new AppError("INVALID_INPUT", "Body is too large");
     }
@@ -81,17 +81,24 @@ async function readText(req: Request): Promise<string> {
 }
 
 /**
+ * Reads a JSON body of at most `maxBytes` (default 16 KB) and returns the parsed value, of any JSON type.
+ * A larger body throws INVALID_INPUT "Body is too large"; an empty body or one that is not JSON throws INVALID_INPUT "Body must be JSON".
+ */
+export async function readJson(req: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
+  const text = await readText(req, maxBytes);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new AppError("INVALID_INPUT", "Body must be JSON");
+  }
+}
+
+/**
  * Reads a JSON object body of at most 16 KB and returns only `fields`, which must all be strings.
  * A larger body, a body that is not JSON or not an object, or one without a field as a string throws INVALID_INPUT.
  */
 export async function readStringFields<K extends string>(req: Request, fields: readonly K[]): Promise<Record<K, string>> {
-  const text = await readText(req);
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    throw new AppError("INVALID_INPUT", "Body must be JSON");
-  }
+  const body = await readJson(req);
   const record: Record<string, unknown> = typeof body === "object" && body !== null && !Array.isArray(body) ? { ...body } : {};
   if (!fields.every((field) => typeof record[field] === "string")) {
     throw new AppError("INVALID_INPUT", `Body needs the string fields ${fields.join(", ")}`);

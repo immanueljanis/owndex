@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AppError, STATUS, json, readStringFields, toResponse } from "./http.ts";
+import { AppError, STATUS, json, readJson, readStringFields, toResponse } from "./http.ts";
 
 test("json returns a JSON response with the given status", async () => {
   const res = json({ a: 1 }, { status: 201 });
@@ -82,4 +82,15 @@ test("readStringFields rejects a body over 16 KB", async () => {
   assert.equal(Buffer.byteLength(fits), 16384);
   assert.deepEqual(await readStringFields(post(fits), ["a"]), { a: "x".repeat(16376) });
   await assert.rejects(readStringFields(post(JSON.stringify({ a: "x".repeat(16384) })), ["a"]), { code: "INVALID_INPUT", message: "Body is too large" });
+});
+
+test("readJson returns any JSON value up to the given size", async () => {
+  const fits = JSON.stringify({ image: { base64: "x".repeat(20000 - 23) } });
+  assert.equal(Buffer.byteLength(fits), 20000);
+  assert.deepEqual(await readJson(post(fits), 20000), JSON.parse(fits));
+  assert.deepEqual(await readJson(post("[1,null]"), 20000), [1, null]);
+  await assert.rejects(readJson(post(fits), 19999), { code: "INVALID_INPUT", message: "Body is too large" });
+  await assert.rejects(readJson(post(fits)), { code: "INVALID_INPUT", message: "Body is too large" });
+  await assert.rejects(readJson(post("not json"), 20000), { code: "INVALID_INPUT", message: "Body must be JSON" });
+  await assert.rejects(readJson(post(null), 20000), { code: "INVALID_INPUT", message: "Body must be JSON" });
 });
