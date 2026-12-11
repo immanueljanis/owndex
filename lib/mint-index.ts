@@ -17,6 +17,7 @@ export type MintInfo = {
 type Issuer = { id: string; name: string };
 
 const INDEX_TTL_MS = DAY_MS;
+const ISSUER_TTL_MS = DAY_MS;
 const PARTIAL_INDEX_TTL_MS = 10 * 60 * 1000;
 const CONCURRENCY = 4;
 
@@ -80,6 +81,9 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
  * The token entries carry no RWA id, so `rwaId` comes from matching the token name without its issuer words.
  * An issuer id that is not a plain lower-case slug is skipped, because it goes into a request path.
  * An issuer whose request fails is skipped, so one bad issuer does not hide the other mints.
+ * A BUSY answer of the CoinGecko budget is the exception: it is rethrown and the build fails, because an index that lacks
+ * the issuers that the budget refused would look like a real one. The same holds for any error that is not an AppError.
+ * Each issuer body is cached for 24 hours by `cgGet`, so a rebuild after a failed issuer or a BUSY fetches only the issuers it lacks.
  * An index with no mint throws UPSTREAM_ERROR and is not cached, so a total outage does not stick for 24 hours.
  * When two issuers list one mint, the issuer first in the issuer list wins.
  * A complete index is cached for 24 hours.
@@ -95,9 +99,9 @@ export async function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<s
     const issuers = toIssuers(issuerBody);
     const bodies = await mapLimited(issuers, CONCURRENCY, async (issuer) => {
       try {
-        return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch });
+        return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch, ttlMs: ISSUER_TTL_MS });
       } catch (err) {
-        if (err instanceof AppError) return null;
+        if (err instanceof AppError && err.code !== "BUSY") return null;
         throw err;
       }
     });

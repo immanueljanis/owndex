@@ -122,7 +122,9 @@ The mint index lists every Solana mint of every tokenized stock. The wallet rout
 - It calls `/rwas/issuers/list` and then `/rwas/issuers/{id}` for each issuer, four at a time.
 - It uses the cached `/rwas/list` to link each token to its brand.
 - A complete index is cached for 24 hours.
+- Each issuer answer is cached for 24 hours. A rebuild of the index fetches only the issuers that it lacks.
 - An index that lacks an issuer, because its request failed, is cached for 10 minutes.
+- A `BUSY` answer of the CoinGecko budget fails the build and caches nothing, so a refused issuer never makes a partial index.
 - An index with no mint is not cached and gives `UPSTREAM_ERROR`.
 
 How the data is used:
