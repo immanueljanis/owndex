@@ -89,8 +89,8 @@ function clip(value: unknown): string | null {
 
 /**
  * Parses the JSON answer of the model. Returns null when it is not JSON or does not match the schema.
- * Text fields go through `cleanText` (invisible and line break characters removed, trimmed, cut to 100 code points;
- * empty text becomes null), a negative price becomes null,
+ * Text fields go through `cleanText`: invisible characters are removed, line breaks and control characters become one
+ * space, and the text is trimmed and cut to 100 code points. Empty text becomes null. A negative price becomes null,
  * and the confidence is clamped to [0, 1], because the schema cannot express those limits.
  */
 function toDetection(text: string): Detection | null {
