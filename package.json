@@ -7,8 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\"",
-    "check": "npm test && next build"
+    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "check": "npm test && next build && node --env-file-if-exists=.env scripts/check-secrets.ts"
   },
   "dependencies": {
     "@solana/web3.js": "1.99.0",
