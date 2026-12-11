@@ -97,11 +97,15 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
     FEE_PAYER_MAX_LOSS_LAMPORTS: "5000000",
     BASE_URL: "http://localhost:3000",
     NEWS_MODEL: "claude-opus-5-5",
+    ASK_MODEL: "claude-opus-5-5",
+    ASK_DAILY_CAP: "500000000",
   };
   assert.deepEqual(secretValues(env), []);
   assert.ok(PUBLIC_ENV_KEYS.includes("DETECT_MODEL"));
   assert.ok(PUBLIC_ENV_KEYS.includes("NEWS_MODEL"));
   assert.ok(PUBLIC_ENV_KEYS.includes("NEWS_DAILY_CAP"));
+  assert.ok(PUBLIC_ENV_KEYS.includes("ASK_MODEL"));
+  assert.ok(PUBLIC_ENV_KEYS.includes("ASK_DAILY_CAP"));
 });
 
 test("secretValues keeps API keys, the RPC URL and any new key", () => {
