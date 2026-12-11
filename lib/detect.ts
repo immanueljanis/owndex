@@ -1,10 +1,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
-import { intEnv, optionalEnv, requireEnv } from "./env.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
+import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
-import { enforceBudget } from "./rate-limit.ts";
 import { matchBrand, type RwaEntry } from "./rwa.ts";
 
 export type Detection = {
@@ -54,8 +53,6 @@ const MIN_CONFIDENCE = 0.5;
 const MAX_TEXT_LENGTH = 100;
 const MAX_TOKENS = 4096;
 const REQUEST_TIMEOUT_MS = 30_000;
-const AI_WINDOW_MS = 86_400_000;
-const DEFAULT_AI_DAILY_CAP = 2000;
 const TEXT_FIELDS = ["brand", "parentCompany", "ticker", "item"] as const;
 const EMPTY: Detection = { brand: null, parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0 };
 const NULLABLE_TEXT = { anyOf: [{ type: "string" }, { type: "null" }] };
@@ -216,7 +213,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
   requireEnv("ANTHROPIC_API_KEY");
-  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), AI_WINDOW_MS);
+  spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
   if (!entry) return { ...detection, match: null, tradable: null, priceUsd: null, attribution: ATTRIBUTION };

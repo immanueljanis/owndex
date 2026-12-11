@@ -1,10 +1,9 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getBrand as loadBrand } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams } from "./claude.ts";
-import { intEnv, optionalEnv, requireEnv } from "./env.ts";
+import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
+import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
-import { enforceBudget } from "./rate-limit.ts";
 
 type Client = Pick<Anthropic, "beta">;
 
@@ -23,9 +22,7 @@ const MAX_QUESTION_LENGTH = 500;
 const MAX_ANSWER_LENGTH = 1200;
 const MAX_TOKENS = 600;
 const REQUEST_TIMEOUT_MS = 30_000;
-const DAY_MS = 86_400_000;
 const DEFAULT_ASK_DAILY_CAP = 500;
-const DEFAULT_AI_DAILY_CAP = 2000;
 
 const PROMPT = [
   "You answer one question about one public company for an app where beginners buy tokenized stocks.",
@@ -56,16 +53,6 @@ function toQuestion(input: unknown): { id: string; question: string } {
 }
 
 /**
- * Spends one unit of the `ask` budget (`ASK_DAILY_CAP` per UTC day, default 500), then one of the shared `ai` budget
- * (`AI_DAILY_CAP`, default 2000). The ask budget goes first, so once it is used up an ask request spends no `ai` unit
- * and cannot starve brand detection or news. Either budget used up throws BUSY.
- */
-function spendBudget(): void {
-  enforceBudget("ask", intEnv("ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP), DAY_MS);
-  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
-}
-
-/**
  * Answers one question about one brand from the brand data, in plain words that fit a text-to-speech voice.
  * The model sees the `BrandData` JSON of the brand page and the question, and nothing else: no tools, no web search and
  * no conversation history. It explains data only. The system prompt says `Never tell the user to buy or sell.` and says
@@ -89,7 +76,7 @@ export async function ask(
   const { id, question } = toQuestion(input);
   requireEnv("ANTHROPIC_API_KEY");
   const brand = await (deps.getBrand ?? loadBrand)(id);
-  spendBudget();
+  spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
   const client = deps.client ?? claudeClient(REQUEST_TIMEOUT_MS);
   const model = optionalEnv("ASK_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages
