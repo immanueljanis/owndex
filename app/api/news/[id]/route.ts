@@ -12,6 +12,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   try {
     enforceRateLimit(req, "news", 30);
     enforceRateLimit(req, "news-day", 60, 86400000);
+    enforceRateLimit(req, "upstream", 30);
     const { id } = await ctx.params;
     return json(await getNews(id));
   } catch (err) {
