@@ -5,7 +5,7 @@ import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
-import { isStockMint, loadMintIndex, stripIssuerWords } from "./mint-index.ts";
+import { clearMintIndex, isStockMint, loadMintIndex, stripIssuerWords } from "./mint-index.ts";
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8"));
@@ -18,6 +18,7 @@ const savedKey = process.env.COINGECKO_API_KEY;
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
   clearCache();
+  clearMintIndex();
   clearRateLimits();
 });
 
@@ -323,4 +324,73 @@ test("loadMintIndex keeps each issuer body for 24 hours and fetches it again aft
   } finally {
     mock.timers.reset();
   }
+});
+
+test("loadMintIndex serves the last complete index when the rebuild after 24 hours fails, and tries again after 10 minutes", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  const logged = t.mock.method(console, "error", () => {});
+  try {
+    const first = await loadMintIndex({ fetch: fakeFetch().impl });
+    assert.equal(first.get(KOX)?.rwaId, "coca-cola");
+    mock.timers.tick(DAY_MS + 1);
+    const down = fakeFetch({ failAll: true });
+    const stale = await loadMintIndex({ fetch: down.impl });
+    assert.equal(stale, first);
+    const attempts = issuerBodyCalls(down.calls).length;
+    assert.ok(attempts > 0);
+    assert.equal(logged.mock.calls.length, 1);
+    assert.equal(logged.mock.calls[0].arguments[0], "mint index: rebuild failed (UPSTREAM_ERROR), serving the last complete index");
+    mock.timers.tick(PARTIAL_MS - 2);
+    assert.equal(await loadMintIndex({ fetch: down.impl }), first);
+    assert.equal(issuerBodyCalls(down.calls).length, attempts);
+    mock.timers.tick(2);
+    assert.equal(await loadMintIndex({ fetch: down.impl }), first);
+    assert.ok(issuerBodyCalls(down.calls).length > attempts);
+    mock.timers.tick(PARTIAL_MS + 1);
+    const healed = fakeFetch({
+      tokensById: { "dinari-ecosystem": [{ id: "zzz-xstock", symbol: "zzzx", name: "Zzz xStock", platforms: { solana: ZZZ } }] },
+    });
+    const fresh = await loadMintIndex({ fetch: healed.impl });
+    assert.notEqual(fresh, first);
+    assert.equal(fresh.has(ZZZ), true);
+    assert.equal(fresh.has(KOX), true);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex serves the last complete index when the rebuild answers BUSY", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  t.mock.method(console, "error", () => {});
+  try {
+    const first = await loadMintIndex({ fetch: fakeFetch().impl });
+    mock.timers.tick(DAY_MS + 1);
+    process.env.CG_MINUTE_CAP = "1";
+    assert.equal(await loadMintIndex({ fetch: fakeFetch().impl }), first);
+    assert.equal(await isStockMint(KOX, { fetch: fakeFetch().impl }), true);
+  } finally {
+    delete process.env.CG_MINUTE_CAP;
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex does not keep a partial index as the last complete one", async (t) => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  t.mock.method(console, "error", () => {});
+  try {
+    assert.equal((await loadMintIndex({ fetch: withoutXstocks().impl })).has(KOX), false);
+    mock.timers.tick(PARTIAL_MS + 1);
+    process.env.CG_MINUTE_CAP = "1";
+    await assert.rejects(loadMintIndex({ fetch: fakeFetch().impl }), (err) => err instanceof AppError && err.code === "BUSY");
+  } finally {
+    delete process.env.CG_MINUTE_CAP;
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex still throws when the first build fails, with nothing to serve", async () => {
+  await assert.rejects(
+    loadMintIndex({ fetch: fakeFetch({ failAll: true }).impl }),
+    (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR",
+  );
 });

@@ -5,7 +5,7 @@ import { cacheSize, clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import { AppError } from "./http.ts";
-import { loadMintIndex } from "./mint-index.ts";
+import { clearMintIndex, loadMintIndex } from "./mint-index.ts";
 import { getWallet as getWalletLive } from "./wallet.ts";
 
 function fixture(name: string): any {
@@ -34,6 +34,7 @@ const savedKey = process.env.COINGECKO_API_KEY;
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
   clearCache();
+  clearMintIndex();
   clearRateLimits();
 });
 
