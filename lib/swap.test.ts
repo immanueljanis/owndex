@@ -738,10 +738,12 @@ test("settling gives up after 3 failed lookups and keeps the count", async () =>
   for (let pass = 1; pass <= 2; pass++) {
     await settleOrders(deps);
     assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 }, `pass ${pass}`);
+    now += 5000;
   }
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
   lookup = async () => null;
+  now += 5000;
   await settleOrders(deps);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
@@ -755,6 +757,7 @@ test("settling waits on a processed order and gives the caps back once it is not
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
   status = null;
+  now += 5000;
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
 });
@@ -769,6 +772,7 @@ test("settling waits while the block height is still valid, without a lookup", a
   assert.equal(calls.status.length, 0);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
   height = LAST_VALID + 1;
+  now += 5000;
   await settleOrders(deps);
   assert.equal(calls.status.length, 1);
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
@@ -875,7 +879,10 @@ test("the settling list keeps at most 1000 orders and drops the oldest without a
   assert.equal(swapStateSize().settling, 1000);
   releaseOldest(null);
   await pass;
-  for (let next = 0; next < 50; next++) await settleOrders(deps);
+  for (let next = 0; next < 50; next++) {
+    now += 5000;
+    await settleOrders(deps);
+  }
   assert.equal(swapStateSize().settling, 0);
   deps.dailyCap = 1;
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
@@ -899,6 +906,7 @@ test("a settle pass reads the block height once and looks up at most 20 orders",
   now += 120000;
   await settleOrders(deps);
   assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [1, 20, 5]);
+  now += 5000;
   await settleOrders(deps);
   assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [2, 25, 0]);
 });
@@ -934,6 +942,7 @@ test("a failed settle pass is logged, never rejects, and keeps its orders", asyn
   assert.deepEqual(logged(), ["swap: settle pass failed: UPSTREAM_ERROR"]);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
   readHeight = async () => LAST_VALID + 1;
+  now += 5000;
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
 });
@@ -1073,4 +1082,27 @@ test("a repeat execute of an order found dead answers ORDER_EXPIRED for 10 minut
   assert.equal(calls.status.length, reads);
   now += 600000;
   for (const input of inputs) await assert.rejects(executeOrder(input, deps), { code: "ORDER_NOT_FOUND" });
+});
+
+test("settle passes start at most once per 5 seconds", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  const { deps } = fake({
+    now: () => now,
+    getBlockHeight: async () => {
+      heightReads += 1;
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+  });
+  const garbage = { requestId: "bad id!", signedTransaction: "" };
+  await createOrder(buy(), deps);
+  now += 120000;
+  for (let i = 0; i < 50; i++) await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  assert.equal(heightReads, 1);
+  now += 4999;
+  await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  assert.equal(heightReads, 1);
+  now += 1;
+  await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  assert.equal(heightReads, 2);
 });
