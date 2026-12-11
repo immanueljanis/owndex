@@ -232,3 +232,87 @@ test("loadMintIndex does not treat a skipped invalid issuer id as a failed issue
     mock.timers.reset();
   }
 });
+
+const MID_MINUTE = Date.UTC(2026, 11, 11, 9, 0, 30);
+
+const DINARI_TOKEN = { id: "zzz-xstock", symbol: "zzzx", name: "Zzz xStock", platforms: { solana: ZZZ } };
+
+function withoutXstocks() {
+  return fakeFetch({ failIds: ["xstocks-ecosystem"], tokensById: { "dinari-ecosystem": [DINARI_TOKEN] } });
+}
+
+function issuerBodyCalls(calls: string[]): string[] {
+  return calls.filter((url) => /\/rwas\/issuers\/(?!list\?)/.test(url));
+}
+
+test("loadMintIndex rethrows BUSY, caches no index, and a rebuild fetches each issuer only once in all", async () => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  process.env.CG_MINUTE_CAP = "5";
+  try {
+    const fake = fakeFetch();
+    await assert.rejects(loadMintIndex({ fetch: fake.impl }), (err) => err instanceof AppError && err.code === "BUSY");
+    assert.equal(fake.calls.length, 5);
+    assert.equal(issuerBodyCalls(fake.calls).length, 3);
+    delete process.env.CG_MINUTE_CAP;
+    const index = await loadMintIndex({ fetch: fake.impl });
+    assert.equal(index.get(KOX)?.rwaId, "coca-cola");
+    const bodies = issuerBodyCalls(fake.calls);
+    assert.equal(bodies.length, fixture("issuers-list.json").length);
+    assert.equal(new Set(bodies).size, bodies.length);
+  } finally {
+    delete process.env.CG_MINUTE_CAP;
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex does not turn a BUSY issuer call into a partial index that is cached for 10 minutes", async () => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  process.env.CG_MINUTE_CAP = "4";
+  try {
+    await assert.rejects(loadMintIndex({ fetch: fakeFetch().impl }), (err) => err instanceof AppError && err.code === "BUSY");
+    delete process.env.CG_MINUTE_CAP;
+    const later = fakeFetch();
+    assert.equal((await loadMintIndex({ fetch: later.impl })).has(KOX), true);
+    assert.ok(issuerListCalls(later.calls) >= 1);
+  } finally {
+    delete process.env.CG_MINUTE_CAP;
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex rebuilds a partial index by fetching only the issuer that failed", async () => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  try {
+    const partial = withoutXstocks();
+    assert.equal((await loadMintIndex({ fetch: partial.impl })).has(KOX), false);
+    assert.equal(issuerBodyCalls(partial.calls).length, fixture("issuers-list.json").length);
+    mock.timers.tick(PARTIAL_MS + 1);
+    const healed = fakeFetch();
+    assert.equal((await loadMintIndex({ fetch: healed.impl })).has(KOX), true);
+    assert.deepEqual(
+      issuerBodyCalls(healed.calls).map((url) => new URL(url).pathname),
+      ["/api/v3/rwas/issuers/xstocks-ecosystem"],
+    );
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex keeps each issuer body for 24 hours and fetches it again after that", async () => {
+  mock.timers.enable({ apis: ["Date"], now: MID_MINUTE });
+  try {
+    const fake = withoutXstocks();
+    await loadMintIndex({ fetch: fake.impl });
+    const total = fixture("issuers-list.json").length;
+    mock.timers.tick(DAY_MS - 1);
+    const almost = fakeFetch();
+    await loadMintIndex({ fetch: almost.impl });
+    assert.equal(issuerBodyCalls(almost.calls).length, 1);
+    mock.timers.tick(DAY_MS);
+    const next = fakeFetch();
+    await loadMintIndex({ fetch: next.impl });
+    assert.equal(issuerBodyCalls(next.calls).length, total);
+  } finally {
+    mock.timers.reset();
+  }
+});

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AppError } from "./http.ts";
-import type { Version } from "./brand.ts";
+import type { BrandData, Version } from "./brand.ts";
 import { USDC_MINT, type Quote } from "./jupiter.ts";
-import { pickBest } from "./best.ts";
+import { getBest, pickBest } from "./best.ts";
 
 const MINT_A = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const MINT_B = "e6G4pfFcrdKxJuZ4YXixRFfMbpMvgXG2Mjcus71ondo";
@@ -193,4 +193,49 @@ test("pickBest quotes only tradable versions, one after another", async () => {
   await pickBest(versions, 5, null, { quote: slowQuote, getMintInfo: info.impl });
   assert.equal(peak, 1);
   assert.deepEqual(quoted, [MINT_A, MINT_C]);
+});
+
+function fakeBrand(versions: Version[]) {
+  const calls: string[] = [];
+  const impl = async (id: string) => {
+    calls.push(id);
+    return { versions, price: { usd: 96 } } as unknown as BrandData;
+  };
+  return { impl, calls };
+}
+
+test("getBest checks usd before it loads the brand, quotes or reads a mint", async () => {
+  const brand = fakeBrand([version(MINT_A, "xStocks")]);
+  const q = fakeQuote({ [MINT_A]: 5200000n });
+  const info = fakeMintInfo({ [MINT_A]: { decimals: 8, uiMultiplier: 1 } });
+  const deps = { getBrand: brand.impl, quote: q.impl, getMintInfo: info.impl };
+  for (const usd of ["1e1", "0x10", "5.1234567", "", "-5", " 5", "05", "Infinity", "10001"]) {
+    await assert.rejects(getBest("coca-cola", usd, deps), isAppError("INVALID_INPUT"), JSON.stringify(usd));
+  }
+  for (const usd of ["0", "0.5", "0.99"]) await assert.rejects(getBest("coca-cola", usd, deps), isAppError("AMOUNT_TOO_SMALL"), usd);
+  assert.deepEqual(brand.calls, []);
+  assert.equal(q.calls.length, 0);
+  assert.equal(info.calls.length, 0);
+});
+
+test("getBest loads the brand and picks the best version for a valid usd text", async () => {
+  const brand = fakeBrand([version(MINT_A, "xStocks"), version(MINT_B, "Ondo")]);
+  const q = fakeQuote({ [MINT_A]: 5200000n, [MINT_B]: 5100000n });
+  const info = fakeMintInfo({ [MINT_A]: { decimals: 8, uiMultiplier: 1 }, [MINT_B]: { decimals: 8, uiMultiplier: 1 } });
+  const result = await getBest("coca-cola", "5", { getBrand: brand.impl, quote: q.impl, getMintInfo: info.impl });
+  assert.deepEqual(brand.calls, ["coca-cola"]);
+  assert.equal(result.usd, 5);
+  assert.equal(result.best?.mint, MINT_A);
+  assert.equal(result.refPriceUsd, 96);
+  assert.deepEqual(q.calls.map((c) => c.amount), [5000000n, 5000000n]);
+});
+
+test("getBest passes the error of the brand load on", async () => {
+  const failing = async () => {
+    throw new AppError("NOT_FOUND", "Unknown brand");
+  };
+  const q = fakeQuote({});
+  const info = fakeMintInfo({});
+  await assert.rejects(getBest("nope", "5", { getBrand: failing, quote: q.impl, getMintInfo: info.impl }), isAppError("NOT_FOUND"));
+  assert.equal(q.calls.length, 0);
 });

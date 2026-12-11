@@ -33,9 +33,10 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `ANTHROPIC_API_KEY` | Required for `/api/detect`, `/api/news/{id}` and `/api/ask` | Key for the Claude calls that read a photo, find news and answer questions. Without it, detect and ask answer `CONFIG_MISSING`. News then gives only CoinGecko items, and answers `CONFIG_MISSING` when it finds none. |
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
 | `SOLANA_RPC_URL` | Required for the swap routes | Solana RPC endpoint. Without it, both swap routes answer `CONFIG_MISSING`. The other routes then use the public mainnet-beta endpoint. Set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
-| `JUPITER_API_KEY` | Optional | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows 0.5 requests per second. |
+| `JUPITER_API_KEY` | Required in production | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows about 30 calls per minute (0.5 requests per second) for the whole server. A busy server then gets Jupiter 429 answers, and its brands show as not tradable. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
+| `CG_DAILY_CAP` | Optional | Most CoinGecko calls the whole server sends per UTC day. Default 15000. A used-up budget answers `BUSY` (503). |
 | `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Detect, news and ask calls all count. Default 2000. A used-up budget answers `BUSY` (503). |
 | `DETECT_MODEL` | Optional | Claude model for brand detection. Default `claude-opus-5-5`. |
 | `NEWS_DAILY_CAP` | Optional | Most Claude calls for company news per UTC day. Default 200. Each call also spends one `AI_DAILY_CAP` unit. News calls Claude only when CoinGecko gives fewer than 3 items. A used-up budget answers `BUSY` (503), or gives only the CoinGecko items when there are some. |
@@ -53,12 +54,14 @@ A cap variable that is empty, zero, negative or not a whole number falls back to
 
 Each limit counts requests per client IP address. A request over the limit gets 429 `RATE_LIMITED`.
 
+The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each new id or address. They also share one limit of 30 calls per minute per IP address. A call counts against it after the limit of its own route accepts it. Thus one address cannot use the shared CoinGecko and Jupiter budgets alone. The table lists 120 per minute for brand and best, but for them the effective limit is 30 per minute. Search reads the cached RWA list, and detect reads cached brand data after its Claude call, so they keep only their own limits. Thus the camera scan can send one frame per second.
+
 | Method | Path | Returns | Limit per IP |
 | --- | --- | --- | --- |
 | GET | `/api/search?q=` | Up to 8 tokenized stocks and ETFs whose name or symbol matches `q` (1 to 60 characters). | 120 per minute |
 | GET | `/api/brand/{id}` | The data of one brand. It holds the price and changes, the 1 year chart, the "if you bought" figure and every Solana version with its pool size. It also holds the liquidity level, holders, perps volume and a `tradable` flag. Jupiter decides `tradable`. | 120 per minute |
-| GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd` (1 to 10000), the other versions and the saving. | 120 per minute |
-| GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. | 30 per minute |
+| GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd`, the other versions and the saving. `usd` is a plain decimal from 1 to 10000 with at most 6 decimals, the same rule as the buy amount of a swap order. Text such as `1e1`, `0x10` or `.5` gives `INVALID_INPUT`, and the server checks it before any upstream call. | 120 per minute |
+| GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. Each holding has `uiAmount`, `rawAmount`, `decimals` and `shares`. `uiAmount` counts tokens (`rawAmount / 10^decimals`), not shares. `rawAmount` is the whole number of token units as text, and a "Sell 100%" order sends it as `amount`. `shares` is `uiAmount` times the scaled UI multiplier of the mint, or `null` when the mint read fails. | 30 per minute |
 | GET | `/api/news/{id}` | Up to 3 news items from the last 30 days about one brand: `{ items: [{ title, url, source, publishedAt, whyItMatters, from }], attribution }`. CoinGecko comes first: the insights and news of up to 3 versions of the stock, for example xStock and Ondo. Insights come before news, with one item per title. The CoinGecko items are newest first. Claude web search fills only the free places, after the CoinGecko items. `from` is `"coingecko"` or `"web"`. A CoinGecko insight has `url` null, `source` "CoinGecko" and its summary as `whyItMatters`. A CoinGecko news item has its link and source name, and `whyItMatters` null. For a CoinGecko item, `publishedAt` is an ISO time. A web item has the exact link of a search result. Its title, source and `publishedAt` come from that result. Its `publishedAt` is the age text of the search, for example "2 days ago", or null. Its `whyItMatters` is one plain sentence from Claude. `attribution` is "Data by CoinGecko" and is present only when the list holds a CoinGecko item. Without `ANTHROPIC_API_KEY`, or when Claude fails or is busy, the route gives the CoinGecko items. With no CoinGecko item, it then answers `CONFIG_MISSING`, `BUSY` or `UPSTREAM_ERROR`. An empty list is a valid answer. | 30 per minute and 60 per day |
 | POST | `/api/detect` | The brand, parent company, ticker and item price that a photo shows. When a stock matches, it also returns that stock, its price and a `tradable` flag. Body: `{ image: { base64, mediaType } }`. `mediaType` is `image/jpeg`, `image/png` or `image/webp`. `base64` has at most 2,000,000 characters. | 60 per minute and 200 per day |
 | POST | `/api/ask` | A short answer to one question about one brand: `{ answer, attribution }`. Body: `{ id, question }`. `question` has 1 to 500 characters. Claude answers only from the brand data of `/api/brand/{id}`, without the raw 1 year chart. The `ifBought` figure keeps the 1 year summary. The answer has two to four plain sentences that a voice can read aloud. The system prompt tells Claude to explain data only and never to tell the user to buy or sell. This is a prompt rule, not a filter on the answer. A refusal, an answer that stops before its end and an empty answer return a fixed sentence. Each call is one paid Claude request, and the server keeps no history and no cache. | 20 per minute and 100 per day |
@@ -99,16 +102,16 @@ Every error has the same body:
 
 The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`). The browser never calls it. The key stays on the server and goes only in the `x-cg-pro-api-key` header, never in a URL.
 
-All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`). A call that would pass the budget is not sent, and the route answers `BUSY` with status 503. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
+All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`) and 15000 per UTC day (`CG_DAILY_CAP`). A call that would pass a budget is not sent, and the route answers `BUSY` with status 503. The minute budget is checked first, so a call that it refuses does not use a daily unit. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
 
 Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/best/{id}`, `/api/wallet/{address}`, `/api/detect` and `/api/ask`. The body of `/api/news/{id}` carries it when the list holds a CoinGecko item. The web client must show that credit wherever the data appears. A news body with web items only has no attribution field.
 
 | Route | CoinGecko endpoints | Cache time |
 | --- | --- | --- |
 | `/api/search` | `/rwas/list` | 24 hours. The search runs in memory on the cached list. |
-| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand. |
+| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand, or 10 seconds when a Jupiter quote threw or the holders call failed. |
 | `/api/best/{id}` | The same calls as `/api/brand/{id}`. Jupiter quotes give the shares of the best pick. The CoinGecko price of the brand is the reference for the unit check and the saving. | 60 seconds for the brand data |
-| `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below | 30 seconds per address |
+| `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below. The Solana RPC mint read of each held stock gives `shares`. | 30 seconds per address. The mint read 1 hour per mint. |
 | `/api/detect` | `/rwas/list` to match the detected brand, then the brand calls above for the price and the `tradable` flag | The list 24 hours. The brand data 60 seconds. |
 | `/api/news/{id}` | `/rwas/list` (rejects an unknown id before any other call). The mint index below gives the coin ids of the stock versions. Then `/insights` and `/news` with `coin_id` for up to 3 coin ids, so 6 calls at most. | The list and the mint index 24 hours. The news answer 6 hours per brand, an empty answer included. An answer with CoinGecko items after a Claude failure 10 minutes only. |
 | `/api/ask` | The same calls as `/api/brand/{id}`: `/rwas/list` (rejects an unknown id before any Claude call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The brand data 60 seconds. The answer is not cached. |
@@ -119,7 +122,9 @@ The mint index lists every Solana mint of every tokenized stock. The wallet rout
 - It calls `/rwas/issuers/list` and then `/rwas/issuers/{id}` for each issuer, four at a time.
 - It uses the cached `/rwas/list` to link each token to its brand.
 - A complete index is cached for 24 hours.
+- Each issuer answer is cached for 24 hours. A rebuild of the index fetches only the issuers that it lacks.
 - An index that lacks an issuer, because its request failed, is cached for 10 minutes.
+- A `BUSY` answer of the CoinGecko budget fails the build and caches nothing, so a refused issuer never makes a partial index.
 - An index with no mint is not cached and gives `UPSTREAM_ERROR`.
 
 How the data is used:
@@ -129,8 +134,9 @@ How the data is used:
 - Pool size, price per version and holders come from the onchain endpoints. A version with a pool is one with a reserve above 0.
 - Jupiter decides `tradable`. A version is tradable only when a Jupiter quote for 1 USDC returns an output. The brand is tradable when one version is.
 - A stock with a pool but no Jupiter route has `tradable: false` and keeps its liquidity level from the pool.
+- A Jupiter quote that fails (a 429 or a 5xx) also gives `tradable: false`. The server then keeps that brand for 10 seconds, not 60, so the next load probes Jupiter again soon.
 - A stock with no pool has liquidity level `none` and `tradable: false`. The server sends no Jupiter request for it.
-- Wallet holdings come from the balances and PnL endpoints. A failed PnL call keeps the holdings and sets each `pnlUsd` to `null`.
+- Wallet holdings come from the balances and PnL endpoints. A failed PnL call keeps the holdings and sets each `pnlUsd` to `null`. A balance row without a `balance_raw` of digits only, or without whole `decimals` from 0 to 255, is not a holding. `shares` of a holding comes from the cached mint read of `/api/best`, so it adds no new RPC path.
 
 ## How Solana is used
 
@@ -207,6 +213,17 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - A wallet holds at most 2 open orders. An open order is signed by the fee wallet and not yet settled. A third order answers `SPONSOR_LIMIT`.
 - The order route does not prove that the caller owns the wallet. Thus a third party can place 2 open orders for any wallet and block its orders for about 2 minutes. The wallet proof comes with the login of the app.
 - A user can close the token account that the fee wallet funded and keep its rent. The global daily cap bounds this loss.
+
+## Deploy
+
+The repository has a `Dockerfile` for Easypanel.
+
+1. Build the app from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`. The second stage keeps the production modules and the build, runs as the user `node` and starts `npm start` on port 3000.
+2. Set every variable of the [Environment](#environment) table in the environment of the Easypanel app. The image holds no `.env` file, because `.dockerignore` leaves out every `.env*` file except `.env.example`.
+3. Run one replica. Caps, pending orders and caches live in process memory.
+4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
+5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+6. Put no CDN or other proxy in front of the proxy of the app. The per-IP limits read the last entry of `x-forwarded-for`. A second proxy puts its own address last, so all clients then share one address and one limit.
 
 ## Security
 

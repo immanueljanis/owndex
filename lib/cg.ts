@@ -1,6 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { intEnv, requireEnv } from "./env.ts";
+import { DAY_MS } from "./parse.ts";
 import { enforceBudget } from "./rate-limit.ts";
 
 export type Fetch = typeof fetch;
@@ -10,9 +11,11 @@ export const ATTRIBUTION = "Data by CoinGecko";
 const BASE_URL = "https://pro-api.coingecko.com/api/v3";
 const TIMEOUT_MS = 8000;
 const DEFAULT_MINUTE_CAP = 400;
+const DEFAULT_DAILY_CAP = 15000;
 
 async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> {
   enforceBudget("coingecko", intEnv("CG_MINUTE_CAP", DEFAULT_MINUTE_CAP), 60000);
+  enforceBudget("coingecko-day", intEnv("CG_DAILY_CAP", DEFAULT_DAILY_CAP), DAY_MS);
   let res: Response;
   try {
     res = await doFetch(url, { headers: { "x-cg-pro-api-key": key }, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -37,8 +40,10 @@ async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> 
  * A 404 maps to NOT_FOUND. Any other failure, a timeout or a body that is not JSON maps to UPSTREAM_ERROR.
  * Error messages are fixed text: they never carry the upstream body or the URL.
  * With `ttlMs` the result is cached by full URL, so callers must pass a bounded set of URLs.
- * Each call that reaches the upstream (not a cache hit) spends one unit of the process-wide budget of `CG_MINUTE_CAP` calls per minute (default 400).
- * When the budget is used up the call throws BUSY and sends nothing.
+ * Each call that reaches the upstream (not a cache hit) spends one unit of the process-wide budget of `CG_MINUTE_CAP` calls per minute (default 400)
+ * and one unit of the budget of `CG_DAILY_CAP` calls per UTC day (default 15000).
+ * The minute budget is checked first, so a call that it refuses spends no daily unit.
+ * When a budget is used up the call throws BUSY and sends nothing.
  */
 export async function cgGet<T>(
   path: string,

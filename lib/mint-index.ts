@@ -1,6 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
+import { DAY_MS, SLUG_ID, isSolanaAddress } from "./parse.ts";
 import { loadRwaList, matchBrand, type RwaEntry } from "./rwa.ts";
 
 export type MintInfo = {
@@ -15,11 +16,10 @@ export type MintInfo = {
 
 type Issuer = { id: string; name: string };
 
-const INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+const INDEX_TTL_MS = DAY_MS;
+const ISSUER_TTL_MS = DAY_MS;
 const PARTIAL_INDEX_TTL_MS = 10 * 60 * 1000;
 const CONCURRENCY = 4;
-const ISSUER_ID = /^[a-z0-9-]{1,100}$/;
-export const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /**
  * Removes the issuer label from a token name, to leave the brand name.
@@ -37,7 +37,7 @@ export function stripIssuerWords(tokenName: string): string {
 function toIssuers(body: unknown): Issuer[] {
   const issuers: Issuer[] = [];
   for (const e of Array.isArray(body) ? body : []) {
-    if (typeof e?.id === "string" && ISSUER_ID.test(e.id)) {
+    if (typeof e?.id === "string" && SLUG_ID.test(e.id)) {
       issuers.push({ id: e.id, name: typeof e.name === "string" ? e.name : e.id });
     }
   }
@@ -61,7 +61,7 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
   const issuerName = typeof body?.name === "string" && body.name ? body.name : issuer.name;
   for (const t of Array.isArray(body?.tokens) ? body.tokens : []) {
     const mint = t?.platforms?.solana;
-    if (typeof mint !== "string" || !SOLANA_ADDRESS.test(mint) || index.has(mint)) continue;
+    if (typeof mint !== "string" || !isSolanaAddress(mint) || index.has(mint)) continue;
     if (typeof t.id !== "string" || typeof t.symbol !== "string" || typeof t.name !== "string") continue;
     index.set(mint, {
       mint,
@@ -81,6 +81,9 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
  * The token entries carry no RWA id, so `rwaId` comes from matching the token name without its issuer words.
  * An issuer id that is not a plain lower-case slug is skipped, because it goes into a request path.
  * An issuer whose request fails is skipped, so one bad issuer does not hide the other mints.
+ * A BUSY answer of the CoinGecko budget is the exception: it is rethrown and the build fails, because an index that lacks
+ * the issuers that the budget refused would look like a real one. The same holds for any error that is not an AppError.
+ * Each issuer body is cached for 24 hours by `cgGet`, so a rebuild after a failed issuer or a BUSY fetches only the issuers it lacks.
  * An index with no mint throws UPSTREAM_ERROR and is not cached, so a total outage does not stick for 24 hours.
  * When two issuers list one mint, the issuer first in the issuer list wins.
  * A complete index is cached for 24 hours.
@@ -96,9 +99,9 @@ export async function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<s
     const issuers = toIssuers(issuerBody);
     const bodies = await mapLimited(issuers, CONCURRENCY, async (issuer) => {
       try {
-        return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch });
+        return await cgGet<unknown>(`/rwas/issuers/${issuer.id}`, {}, { fetch: deps.fetch, ttlMs: ISSUER_TTL_MS });
       } catch (err) {
-        if (err instanceof AppError) return null;
+        if (err instanceof AppError && err.code !== "BUSY") return null;
         throw err;
       }
     });

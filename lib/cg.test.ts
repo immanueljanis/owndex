@@ -10,12 +10,14 @@ const savedKey = process.env.COINGECKO_API_KEY;
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
   delete process.env.CG_MINUTE_CAP;
+  delete process.env.CG_DAILY_CAP;
   clearCache();
   clearRateLimits();
 });
 
 after(() => {
   delete process.env.CG_MINUTE_CAP;
+  delete process.env.CG_DAILY_CAP;
   if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
   else process.env.COINGECKO_API_KEY = savedKey;
 });
@@ -177,4 +179,45 @@ test("a BUSY rejection is not cached, so the same call works in the next window"
   t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 60000);
   assert.deepEqual(await cgGet("/a", { n: 2 }, opts), { ok: true });
   assert.equal(calls.length, 2);
+});
+
+test("cgGet stops at the daily CoinGecko budget and starts again the next UTC day", async (t) => {
+  freezeTime(t);
+  process.env.CG_DAILY_CAP = "3";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 3; i++) await cgGet("/a", { n: i }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 3 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 3);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 60000);
+  await assert.rejects(cgGet("/a", { n: 4 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 3);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 12, 0, 0, 1));
+  assert.deepEqual(await cgGet("/a", { n: 5 }, { fetch: impl }), { ok: true });
+  assert.equal(calls.length, 4);
+});
+
+test("cgGet allows 15000 upstream calls a day by default", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "20000";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 15000; i++) await cgGet("/a", { n: i }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 15000 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 15000);
+});
+
+test("a call that the minute budget refuses spends no unit of the daily budget", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "1";
+  process.env.CG_DAILY_CAP = "3";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  await cgGet("/a", { n: 1 }, { fetch: impl });
+  for (let i = 0; i < 5; i++) await assert.rejects(cgGet("/a", { n: 100 + i }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 60000);
+  await cgGet("/a", { n: 2 }, { fetch: impl });
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 120000);
+  await cgGet("/a", { n: 3 }, { fetch: impl });
+  assert.equal(calls.length, 3);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 180000);
+  await assert.rejects(cgGet("/a", { n: 4 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 3);
 });

@@ -4,6 +4,9 @@ import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
+import { isRecord, isSolanaAddress as isValidAddress } from "./parse.ts";
+
+export { isValidAddress };
 
 const DEFAULT_RPC_URL = "https://api.mainnet-beta.solana.com";
 const TIMEOUT_MS = 8000;
@@ -12,10 +15,6 @@ const SECRET_NAME = "FEE_PAYER_SECRET_KEY";
 
 type ScaledUiAmount = { multiplier: number; newMultiplier: number; effectiveSeconds: number };
 type MintAccount = { decimals: number; scaled: ScaledUiAmount | null };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function badMint(): AppError {
   return new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid mint account");
@@ -220,20 +219,6 @@ export async function getMintInfo(
   const nowSeconds = (deps.now ?? Date.now)() / 1000;
   const uiMultiplier = scaled === null ? 1 : nowSeconds >= scaled.effectiveSeconds ? scaled.newMultiplier : scaled.multiplier;
   return { decimals: account.decimals, uiMultiplier };
-}
-
-/**
- * The one shared Solana address check: base58 text that decodes to exactly 32 bytes.
- * It does not test the curve, so mints and program derived addresses pass.
- * The length check runs first, so a long string never reaches the decoder.
- */
-export function isValidAddress(s: string): boolean {
-  if (typeof s !== "string" || s.length < 32 || s.length > 44) return false;
-  try {
-    return bs58.decode(s).length === 32;
-  } catch {
-    return false;
-  }
 }
 
 function decodeJsonSecret(raw: string): Uint8Array {

@@ -13,6 +13,7 @@ export async function POST(req: Request): Promise<Response> {
   try {
     enforceRateLimit(req, "ask", 20);
     enforceRateLimit(req, "ask-day", 100, 86400000);
+    enforceRateLimit(req, "upstream", 30);
     const body = await readJson(req, ASK_BODY_BYTES);
     return json(await ask(body));
   } catch (err) {

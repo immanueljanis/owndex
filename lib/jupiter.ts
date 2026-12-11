@@ -2,12 +2,14 @@ import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { optionalEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
+import { isRecord, toText } from "./parse.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 const MIN_USD = 1;
 const MAX_USD = 10000;
 const USDC_UNITS = 1e6;
+const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 
 /**
  * Turns a USD buy amount into raw USDC units (6 decimals), rounded to the nearest unit.
@@ -21,11 +23,23 @@ export function toRawUsdc(usd: number): bigint {
   return BigInt(Math.round(usd * USDC_UNITS));
 }
 
+/**
+ * Turns the text of a USD amount into raw USDC units. The text must be a plain decimal: digits without a leading zero
+ * (`0` alone is allowed), then at most 6 decimals after a dot. Any other text, such as `1e1`, `0x10`, `.5`, `5.`, a sign,
+ * a space or an empty text, throws INVALID_INPUT. The value then goes through `toRawUsdc`, so its limits apply:
+ * under 1 USD throws AMOUNT_TOO_SMALL and over 10000 USD throws INVALID_INPUT.
+ */
+export function parseUsd(text: string): bigint {
+  if (!USD_TEXT.test(text)) throw new AppError("INVALID_INPUT", "usd must be a USD amount with at most 6 decimals");
+  return toRawUsdc(Number(text));
+}
+
 const BASE_URL = "https://api.jup.ag/swap/v2";
 const TIMEOUT_MS = 8000;
 const EXECUTE_TIMEOUT_MS = 40000;
 const QUOTE_TTL_MS = 20000;
 const NO_ROUTE_ERROR = "Failed to get quotes";
+const NO_QUOTE_WITH_PAYER_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
 
 /**
  * A sponsored order is always built by Metis: a payer disables Dflow and OKX, and Owndex excludes JupiterZ.
@@ -47,10 +61,6 @@ export type ExecuteResult = { status: "Success" | "Failed"; signature: string | 
 
 type Reply = { ok: boolean; status: number; body: unknown };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function upstream(message: string): AppError {
   return new AppError("UPSTREAM_ERROR", message);
 }
@@ -66,10 +76,6 @@ function badResponse(): AppError {
 function toAmount(value: unknown): bigint {
   if (typeof value !== "string" || !/^\d+$/.test(value)) throw badResponse();
   return BigInt(value);
-}
-
-function toText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
 }
 
 /**
@@ -149,7 +155,9 @@ export function quote(
 /**
  * Builds an unsigned swap transaction where `taker` pays the input and `payer` pays the network fees.
  * Never cached, because every order has its own request id and block height.
- * No route throws NO_ROUTE. An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
+ * No route throws NO_ROUTE and logs one fixed line, without any Jupiter text: a payer order that answers "Failed to get quotes"
+ * can mean that the fee wallet holds too little SOL, which a quote without a payer does not show.
+ * An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
  * "Insufficient funds" message, which means the taker cannot fund the swap, and NO_ROUTE in every other case.
  * A router other than Metis, or a missing field, throws UPSTREAM_ERROR.
  */
@@ -166,7 +174,10 @@ export async function getOrder(
     excludeRouters: ORDER_EXCLUDED_ROUTERS,
   });
   const reply = await call(`/order?${query}`, {}, deps.fetch ?? fetch);
-  if (isNoRoute(reply)) throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
+  if (isNoRoute(reply)) {
+    console.error(NO_QUOTE_WITH_PAYER_LOG);
+    throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
+  }
   const body = recordBody(reply);
   if (body.transaction === null || body.transaction === "") {
     if (isInsufficientFunds(body)) throw new AppError("INSUFFICIENT_FUNDS", "Not enough balance for this swap");
