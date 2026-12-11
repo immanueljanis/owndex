@@ -20,7 +20,7 @@ export const REFUSAL_ANSWER = "I can only explain this company's data, and I can
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_ANSWER_LENGTH = 1200;
-const MAX_TOKENS = 600;
+const MAX_TOKENS = 2048;
 const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_ASK_DAILY_CAP = 500;
 
@@ -113,7 +113,7 @@ export async function ask(
     .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
     .map((block) => block.text)
     .join("");
-  const answer = response.stop_reason === "refusal" ? "" : cleanText(text, MAX_ANSWER_LENGTH);
+  const answer = response.stop_reason === "end_turn" ? cleanText(text, MAX_ANSWER_LENGTH) : "";
   if (!answer) console.error(`ask: no usable answer, stop_reason ${response.stop_reason}`);
   return { answer: answer || REFUSAL_ANSWER, attribution: ATTRIBUTION };
 }
