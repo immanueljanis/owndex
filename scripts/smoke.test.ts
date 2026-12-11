@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CHECKS, judge, type Reply } from "./smoke.ts";
+import { CHECKS, judge, launchState, main, type Reply } from "./smoke.ts";
 
 function find(name: string) {
   const found = CHECKS.find((check) => check.name === name);
@@ -89,4 +89,74 @@ test("show prints key fields and survives an odd body", () => {
     assert.equal(typeof check.show({}), "string");
     assert.equal(typeof check.show(null), "string");
   }
+});
+
+const PASSING: Record<string, object> = {
+  search: SEARCH_OK,
+  "brand coca-cola": { tradable: true },
+  "brand starbucks": { tradable: false },
+  "best coca-cola": { best: { coinId: "x" } },
+  wallet: { holdings: [{ symbol: "SPYX" }] },
+};
+
+const HOST = "http://smoke-host.test";
+
+function reply200(name: string, body: object = PASSING[name]): Response {
+  return new Response(JSON.stringify({ ...body, attribution: "Data by CoinGecko" }), {
+    status: 200,
+    headers: { "cache-control": "no-store" },
+  });
+}
+
+function serve(overrides: Record<string, () => Response> = {}): typeof fetch {
+  return (async (url: string) => {
+    const check = CHECKS.find((candidate) => url === `${HOST}${candidate.path}`);
+    assert.ok(check, `unexpected url ${url}`);
+    return (overrides[check.name] ?? (() => reply200(check.name)))();
+  }) as typeof fetch;
+}
+
+async function run(fetchImpl: typeof fetch): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await main({ baseUrl: `${HOST}/`, fetch: fetchImpl, log: (line) => lines.push(line) });
+  return { code, lines };
+}
+
+test("main returns 0 when every check passes, and never prints the base URL", async () => {
+  const { code, lines } = await run(serve());
+  assert.equal(code, 0);
+  assert.equal(lines.filter((line) => line.startsWith("PASS ")).length, 5);
+  assert.equal(lines.at(-1), "smoke: 5/5 passed");
+  assert.ok(lines.every((line) => !line.includes("smoke-host")));
+});
+
+test("main returns 1 when one check fails and names the broken rule", async () => {
+  const { code, lines } = await run(serve({ "brand starbucks": () => reply200("brand starbucks", { tradable: true }) }));
+  assert.equal(code, 1);
+  assert.ok(lines.includes("  - tradable is not false"));
+  assert.equal(lines.at(-1), "smoke: 4/5 passed");
+});
+
+test("main returns 1 when a request throws, with fixed text and without the error message", async () => {
+  const { code, lines } = await run(
+    serve({
+      wallet: () => {
+        throw new Error("connect ECONNREFUSED secret-detail");
+      },
+    }),
+  );
+  assert.equal(code, 1);
+  assert.ok(lines.includes("FAIL wallet: the request failed or timed out"));
+  assert.ok(lines.every((line) => !line.includes("secret-detail")));
+});
+
+test("launchState runs the checks when Node reports the file as the entry, and skips an import", () => {
+  assert.equal(launchState(true, "/repo/scripts/smoke.ts", "/repo/scripts/smoke.ts"), "run");
+  assert.equal(launchState(false, "/repo/scripts/smoke.test.ts", "/repo/scripts/smoke.ts"), "skip");
+});
+
+test("launchState reports an old Node only when the file is the entry and import.meta.main is missing", () => {
+  assert.equal(launchState(undefined, "/repo/scripts/smoke.ts", "/repo/scripts/smoke.ts"), "unsupported");
+  assert.equal(launchState(undefined, "/repo/scripts/smoke.test.ts", "/repo/scripts/smoke.ts"), "skip");
+  assert.equal(launchState(undefined, undefined, "/repo/scripts/smoke.ts"), "skip");
 });

@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 const DEFAULT_BASE_URL = "http://localhost:3000";
 const REQUEST_TIMEOUT_MS = 60000;
 const ATTRIBUTION = "Data by CoinGecko";
@@ -78,37 +81,67 @@ export function judge(check: Check, reply: Reply): string[] {
   return failures;
 }
 
-async function fetchReply(url: string): Promise<Reply> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+async function fetchReply(url: string, doFetch: typeof fetch): Promise<Reply> {
+  const res = await doFetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   return { status: res.status, cacheControl: res.headers.get("cache-control"), body: await res.json().catch(() => null) };
 }
+
+export type MainDeps = { baseUrl?: string; fetch?: typeof fetch; log?: (line: string) => void };
 
 /**
  * Calls the running server at `BASE_URL` (default http://localhost:3000), one route after another, and prints one line per check:
  * PASS or FAIL, the name, the status and the key fields, then one indented line per broken rule.
  * It reads no other variable, sends only GET requests, never prints `BASE_URL` or a header value, and sends no swap request.
  * Returns 1 when any check fails or any request cannot be sent, else 0.
+ * `deps` replaces the base URL, the fetch function and the output, so a test needs no server and no environment.
  */
-async function main(): Promise<number> {
-  const base = (process.env.BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
+export async function main(deps: MainDeps = {}): Promise<number> {
+  const base = (deps.baseUrl ?? (process.env.BASE_URL || DEFAULT_BASE_URL)).replace(/\/+$/, "");
+  const doFetch = deps.fetch ?? fetch;
+  const log = deps.log ?? console.log;
   let failed = 0;
   for (const check of CHECKS) {
     let reply: Reply;
     try {
-      reply = await fetchReply(`${base}${check.path}`);
+      reply = await fetchReply(`${base}${check.path}`, doFetch);
     } catch {
-      console.log(`FAIL ${check.name}: the request failed or timed out`);
+      log(`FAIL ${check.name}: the request failed or timed out`);
       failed++;
       continue;
     }
     const failures = judge(check, reply);
     const fields = reply.status === 200 ? ` ${check.show(reply.body)}` : "";
-    console.log(`${failures.length === 0 ? "PASS" : "FAIL"} ${check.name} ${reply.status}${fields}`);
-    for (const failure of failures) console.log(`  - ${failure}`);
+    log(`${failures.length === 0 ? "PASS" : "FAIL"} ${check.name} ${reply.status}${fields}`);
+    for (const failure of failures) log(`  - ${failure}`);
     if (failures.length > 0) failed++;
   }
-  console.log(`smoke: ${CHECKS.length - failed}/${CHECKS.length} passed`);
+  log(`smoke: ${CHECKS.length - failed}/${CHECKS.length} passed`);
   return failed === 0 ? 0 : 1;
 }
 
-if ((import.meta as ImportMeta & { main?: boolean }).main) process.exitCode = await main();
+/**
+ * Decides what to do at load time. `import.meta.main` is true for the entry file and false for an import, from Node 24.2 on.
+ * An older Node leaves it undefined, and then a silent skip would look like a pass, so the file that Node started as the program
+ * gets "unsupported" and every other file gets "skip". The two paths are real paths.
+ */
+export function launchState(mainFlag: boolean | undefined, entry: string | undefined, self: string): "run" | "skip" | "unsupported" {
+  if (mainFlag !== undefined) return mainFlag ? "run" : "skip";
+  return entry === self ? "unsupported" : "skip";
+}
+
+function realPath(path: string | undefined): string | undefined {
+  try {
+    return path === undefined ? undefined : realpathSync.native(path);
+  } catch {
+    return undefined;
+  }
+}
+
+const meta = import.meta as ImportMeta & { main?: boolean };
+const state = launchState(meta.main, realPath(process.argv[1]), realPath(fileURLToPath(meta.url)) ?? "");
+if (state === "unsupported") {
+  console.error("smoke: needs Node 24.2 or later, because import.meta.main is missing");
+  process.exitCode = 1;
+} else if (state === "run") {
+  process.exitCode = await main();
+}
