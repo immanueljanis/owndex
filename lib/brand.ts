@@ -117,7 +117,7 @@ function listSolanaTokens(rwa: Raw): Listed[] {
 }
 
 async function loadOnchain(mints: string[], doFetch?: Fetch): Promise<Map<string, Raw>> {
-  const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/multi/${mints.join(",")}`, {}, { fetch: doFetch });
+  const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/multi/${mints.join(",")}`, {}, { fetch: doFetch, ttlMs: BRAND_TTL_MS });
   const byMint = new Map<string, Raw>();
   for (const entry of Array.isArray(raw(body).data) ? raw(body).data : []) {
     const attributes = raw(entry?.attributes);
@@ -177,7 +177,7 @@ async function markTradable(versions: Version[], quote: typeof jupiterQuote): Pr
  */
 async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number | null; before: number | null }> {
   try {
-    const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart`, {}, { fetch: doFetch });
+    const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart`, {}, { fetch: doFetch, ttlMs: BRAND_TTL_MS });
     const list = raw(raw(raw(body).data).attributes).token_holders_list;
     const counts = (Array.isArray(list) ? list : []).map((point) => toNumber(point?.[1]));
     return { now: counts[counts.length - 1] ?? null, before: counts[0] ?? null };
@@ -195,8 +195,8 @@ async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<Br
   const list = await deps.loadRwaList({ fetch: deps.fetch });
   if (!list.some((entry) => entry.id === id)) throw new AppError("NOT_FOUND", "Unknown brand");
   const [rwaBody, chartBody] = await Promise.all([
-    cgGet<unknown>(`/rwas/${id}`, { tokens: true, tokenized_market_data: true, perps_market_data: true }, { fetch: deps.fetch }),
-    cgGet<unknown>(`/rwas/${id}/market_chart`, { days: 365 }, { fetch: deps.fetch }),
+    cgGet<unknown>(`/rwas/${id}`, { tokens: true, tokenized_market_data: true, perps_market_data: true }, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }),
+    cgGet<unknown>(`/rwas/${id}/market_chart`, { days: 365 }, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }),
   ]);
   const rwa = raw(rwaBody);
   const nowMs = deps.now();
@@ -252,6 +252,8 @@ async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<Br
  * when the chart is shorter than 7 days or shorter than one year.
  * Only versions with a pool are quoted on Jupiter, so a brand with no pool makes no Jupiter call.
  * Holders are read for the most liquid version only, and are null when no version has a pool.
+ * Each CoinGecko read is also kept by `cgGet`: an answer for 60 seconds and a failure for 10 seconds. Thus a CoinGecko outage
+ * sends one request per read every 10 seconds, not one per load, and does not use up the daily CoinGecko budget.
  */
 export async function getBrand(id: string, deps: Partial<BrandDeps> = {}): Promise<BrandData> {
   if (!SLUG_ID.test(id)) throw new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -");
