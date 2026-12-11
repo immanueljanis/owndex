@@ -108,6 +108,31 @@ export async function simulateAccounts(
   return { err: value.err, lamports: accounts.map(accountLamports) };
 }
 
+function badStatus(): AppError {
+  return new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid signature status");
+}
+
+/**
+ * Reads the status of one transaction signature (base58) with `getSignatureStatuses` and `searchTransactionHistory: true`,
+ * so an older landed signature is still found. Returns null when the RPC does not know the signature.
+ * `landed` is true at `confirmed` or `finalized` and false at `processed`. `err` is the transaction error, null on success.
+ * A result that is not exactly one status, or a status without an `err` field, throws UPSTREAM_ERROR.
+ * Callers pass a signature the server made, and it travels in the request body, never in the URL.
+ */
+export async function getSignatureStatus(
+  signature: string,
+  deps: { fetch?: Fetch } = {},
+): Promise<{ landed: boolean; err: unknown } | null> {
+  const result = await rpc<unknown>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], deps);
+  const values = isRecord(result) && Array.isArray(result.value) ? result.value : [];
+  if (values.length !== 1) throw badStatus();
+  const status: unknown = values[0];
+  if (status === null) return null;
+  if (!isRecord(status) || status.err === undefined) throw badStatus();
+  const landed = status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized";
+  return { landed, err: status.err };
+}
+
 function positive(value: unknown): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) throw badMint();

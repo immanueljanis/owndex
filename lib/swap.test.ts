@@ -1,0 +1,923 @@
+import { beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { createPublicKey, randomUUID, verify } from "node:crypto";
+import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
+import { AppError } from "./http.ts";
+import { checkStructure, type GuardResult } from "./guard.ts";
+import { USDC_MINT, type ExecuteResult, type Order } from "./jupiter.ts";
+import { createOrder, executeOrder, resetSwapState, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
+
+const MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
+const JUPITER = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+const MEMO = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+const DAY_MS = 86400000;
+const NOW = Date.UTC(2026, 11, 11, 12);
+const LAST_VALID = 1000;
+const SUCCESS: ExecuteResult = { status: "Success", signature: "5ig", code: 0, error: null };
+const feePayer = Keypair.generate();
+const user = Keypair.generate();
+const wallet = user.publicKey.toBase58();
+const GUARD_MESSAGE = "Swap transaction failed the fee payer check";
+const log = mock.method(console, "error", () => {});
+
+type OrderParams = Parameters<SwapDeps["getOrder"]>[0];
+
+function b64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function unsignedTx(taker: string, programId = JUPITER): string {
+  const ix = new TransactionInstruction({
+    programId,
+    keys: [{ pubkey: new PublicKey(taker), isSigner: true, isWritable: true }],
+    data: Buffer.from([1]),
+  });
+  const message = new TransactionMessage({ payerKey: feePayer.publicKey, recentBlockhash: PublicKey.default.toBase58(), instructions: [ix] });
+  return b64(new VersionedTransaction(message.compileToV0Message()).serialize());
+}
+
+function orderFor(p: OrderParams, programId = JUPITER): Order {
+  return { transaction: unsignedTx(p.taker, programId), requestId: randomUUID(), outAmount: 4242n, lastValidBlockHeight: LAST_VALID, router: "metis" };
+}
+
+function fake(over: Partial<SwapDeps> = {}, programId = JUPITER) {
+  const calls = { getOrder: [] as OrderParams[], execute: [] as { signedTransaction: string; requestId: string }[], checkLoss: 0, status: [] as string[] };
+  const orders: Order[] = [];
+  const deps: SwapDeps = {
+    isStockMint: async (mint) => mint === MINT,
+    getOrder: async (p) => {
+      calls.getOrder.push(p);
+      const order = orderFor(p, programId);
+      orders.push(order);
+      return order;
+    },
+    execute: async (p) => {
+      calls.execute.push(p);
+      return SUCCESS;
+    },
+    feePayer,
+    checkStructure,
+    checkLoss: async () => {
+      calls.checkLoss += 1;
+      return { ok: true };
+    },
+    getBlockHeight: async () => LAST_VALID - 10,
+    getSignatureStatus: async (signature) => {
+      calls.status.push(signature);
+      return null;
+    },
+    now: () => NOW,
+    dailyCap: 10,
+    globalDailyCap: 200,
+    ...over,
+  };
+  return { deps, calls, orders };
+}
+
+function buy(amount = "5", taker = wallet): OrderInput {
+  return { wallet: taker, side: "buy", mint: MINT, amount };
+}
+
+function userSigned(transaction: string, signer = user): string {
+  const tx = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
+  tx.sign([signer]);
+  return b64(tx.serialize());
+}
+
+async function ordered(deps: SwapDeps, signer = user) {
+  const order = await createOrder(buy("5", signer.publicKey.toBase58()), deps);
+  return { ...order, signed: userSigned(order.transaction, signer) };
+}
+
+function ed25519Key(key: PublicKey) {
+  return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(key.toBytes()).toString("base64url") }, format: "jwk" });
+}
+
+function newWallet(): string {
+  return Keypair.generate().publicKey.toBase58();
+}
+
+function logged(): string[] {
+  return log.mock.calls.map((call) => call.arguments.join(" "));
+}
+
+beforeEach(() => {
+  resetSwapState();
+  log.mock.resetCalls();
+});
+
+test("createOrder rejects a bad wallet, mint and amount", async () => {
+  const { deps, calls } = fake();
+  await assert.rejects(createOrder(buy("5", "abc"), deps), { code: "INVALID_INPUT" });
+  await assert.rejects(createOrder({ ...buy(), side: "hold" as "buy" }, deps), { code: "INVALID_INPUT" });
+  await assert.rejects(createOrder({ ...buy(), mint: newWallet() }, deps), { code: "UNKNOWN_MINT" });
+  await assert.rejects(createOrder(buy("0.99"), deps), { code: "AMOUNT_TOO_SMALL" });
+  await assert.rejects(createOrder({ ...buy("1.5"), side: "sell" }, deps), { code: "INVALID_INPUT" });
+  assert.equal(calls.getOrder.length, 0);
+});
+
+test("createOrder takes a buy amount of 1 to 10000 USD with at most 6 decimals", async () => {
+  const { deps, calls } = fake();
+  for (const amount of ["5.1234567", "05", "1e3", " 5", "-5", "5.", ".5", "0x10", "10000.000001", "Infinity", ""]) {
+    await assert.rejects(createOrder(buy(amount), deps), { code: "INVALID_INPUT" }, amount);
+  }
+  await assert.rejects(createOrder(buy("0"), deps), { code: "AMOUNT_TOO_SMALL" });
+  for (const amount of ["1", "5.25", "1.000001", "10000"]) await createOrder(buy(amount), deps);
+  assert.deepEqual(calls.getOrder.map((p) => p.amount), [1000000n, 5250000n, 1000001n, 10000000000n]);
+});
+
+test("createOrder takes a sell amount of 1 to the u64 maximum in raw token units", async () => {
+  const { deps, calls } = fake();
+  const sell = (amount: string): OrderInput => ({ ...buy(), side: "sell", amount });
+  for (const amount of ["0", "01", "1.5", "-1", "1e3", " 1", "18446744073709551616", "99999999999999999999999", ""]) {
+    await assert.rejects(createOrder(sell(amount), deps), { code: "INVALID_INPUT" }, amount);
+  }
+  await createOrder(sell("1"), deps);
+  await createOrder(sell("18446744073709551615"), deps);
+  assert.deepEqual(
+    calls.getOrder.map((p) => [p.inputMint, p.outputMint, p.amount]),
+    [
+      [MINT, USDC_MINT, 1n],
+      [MINT, USDC_MINT, 18446744073709551615n],
+    ],
+  );
+});
+
+test("createOrder asks for USDC to mint with the fee payer", async () => {
+  const { deps, calls, orders } = fake();
+  const result = await createOrder(buy("5"), deps);
+  assert.deepEqual(calls.getOrder, [{ inputMint: USDC_MINT, outputMint: MINT, amount: 5000000n, taker: wallet, payer: feePayer.publicKey.toBase58() }]);
+  assert.equal(result.requestId, orders[0].requestId);
+  assert.equal(result.outAmount, "4242");
+  assert.equal(result.lastValidBlockHeight, LAST_VALID);
+});
+
+test("createOrder signs as fee payer only", async () => {
+  const { deps } = fake();
+  const result = await createOrder(buy(), deps);
+  const tx = VersionedTransaction.deserialize(Buffer.from(result.transaction, "base64"));
+  const [payerSignature, userSignature] = tx.signatures;
+  assert.ok(payerSignature.some((byte) => byte !== 0));
+  assert.ok(verify(null, tx.message.serialize(), ed25519Key(feePayer.publicKey), payerSignature));
+  assert.ok(userSignature.every((byte) => byte === 0));
+  assert.equal(result.signature, bs58.encode(payerSignature));
+});
+
+test("createOrder guards the same transaction object that it signs", async () => {
+  const seen: VersionedTransaction[] = [];
+  const { deps } = fake({
+    checkStructure: (tx, p) => {
+      seen.push(tx);
+      return checkStructure(tx, p);
+    },
+    checkLoss: async (tx) => {
+      seen.push(tx);
+      return { ok: true };
+    },
+  });
+  const result = await createOrder(buy(), deps);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0], seen[1]);
+  assert.equal(b64(seen[0].serialize()), result.transaction);
+});
+
+test("createOrder enforces the daily cap", async () => {
+  let now = NOW;
+  const { deps } = fake({ now: () => now });
+  for (let i = 0; i < 10; i++) await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  await createOrder(buy("5", newWallet()), deps);
+  now += DAY_MS;
+  await createOrder(buy(), deps);
+});
+
+test("createOrder resets the daily cap at UTC midnight", async () => {
+  let now = Date.UTC(2026, 11, 11, 23, 59, 59, 999);
+  const { deps } = fake({ dailyCap: 1, now: () => now });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  now += 1;
+  await createOrder(buy(), deps);
+});
+
+test("createOrder enforces the global daily cap", async () => {
+  const { deps } = fake({ globalDailyCap: 3 });
+  for (let i = 0; i < 3; i++) await createOrder(buy("5", newWallet()), deps);
+  await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("createOrder does not spend the cap on a guard rejection", async () => {
+  let verdict: GuardResult = { ok: false, reason: "fee payer would lose 9000000 lamports" };
+  const { deps } = fake({ dailyCap: 1, globalDailyCap: 1, checkLoss: async () => verdict });
+  for (let i = 0; i < 3; i++) await assert.rejects(createOrder(buy(), deps), { code: "GUARD_REJECTED" });
+  verdict = { ok: true };
+  await createOrder(buy(), deps);
+});
+
+test("createOrder gives the caps back when it fails before the fee payer signs", async () => {
+  const upstream = async (): Promise<never> => {
+    throw new AppError("UPSTREAM_ERROR", "down");
+  };
+  const noRoute = async (): Promise<never> => {
+    throw new AppError("NO_ROUTE", "none");
+  };
+  const failures: [Partial<SwapDeps>, OrderInput, string][] = [
+    [{}, { ...buy(), mint: USDC_MINT }, "UNKNOWN_MINT"],
+    [{}, buy("0.5"), "AMOUNT_TOO_SMALL"],
+    [{}, { ...buy(), side: "sell", amount: "0" }, "INVALID_INPUT"],
+    [{ isStockMint: upstream }, buy(), "UPSTREAM_ERROR"],
+    [{ getOrder: noRoute }, buy(), "NO_ROUTE"],
+    [{ getOrder: async (p) => ({ ...orderFor(p), transaction: "AAAA" }) }, buy(), "UPSTREAM_ERROR"],
+    [{ getOrder: async (p) => ({ ...orderFor(p), requestId: "bad id!" }) }, buy(), "UPSTREAM_ERROR"],
+    [{ getOrder: async (p) => orderFor(p, MEMO) }, buy(), "GUARD_REJECTED"],
+    [{ checkLoss: upstream }, buy(), "UPSTREAM_ERROR"],
+  ];
+  for (const [over, input, code] of failures) {
+    await assert.rejects(createOrder(input, fake({ dailyCap: 1, globalDailyCap: 1, ...over }).deps), { code }, code);
+  }
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+  await createOrder(buy(), fake({ dailyCap: 1, globalDailyCap: 1 }).deps);
+});
+
+test("createOrder gives back only its own count when other orders of the wallet stand", async () => {
+  const { deps } = fake({ dailyCap: 2 });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy("0.5"), deps), { code: "AMOUNT_TOO_SMALL" });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("createOrder keeps the caps spent after the fee payer signs, even when the swap fails", async () => {
+  const failed: ExecuteResult = { status: "Failed", signature: "f4il", code: -1005, error: "expired" };
+  const first = fake({ dailyCap: 1, globalDailyCap: 2, execute: async () => failed });
+  const a = await ordered(first.deps);
+  assert.equal((await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, first.deps)).status, "Failed");
+  await assert.rejects(createOrder(buy(), first.deps), { code: "SPONSOR_LIMIT" });
+  const second = fake({
+    dailyCap: 1,
+    globalDailyCap: 2,
+    execute: async () => {
+      throw new AppError("UPSTREAM_ERROR", "timeout");
+    },
+  });
+  const other = Keypair.generate();
+  const b = await ordered(second.deps, other);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, second.deps), { code: "UPSTREAM_ERROR" });
+  await assert.rejects(createOrder(buy("5", other.publicKey.toBase58()), second.deps), { code: "SPONSOR_LIMIT" });
+  await assert.rejects(createOrder(buy("5", newWallet()), second.deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("createOrder lets exactly 10 of 11 parallel calls through", async () => {
+  const { deps, calls } = fake();
+  const settled = await Promise.allSettled(Array.from({ length: 11 }, () => createOrder(buy(), deps)));
+  assert.equal(settled.filter((s) => s.status === "fulfilled").length, 10);
+  const rejected = settled.filter((s): s is PromiseRejectedResult => s.status === "rejected");
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, "SPONSOR_LIMIT");
+  assert.equal(calls.getOrder.length, 10);
+});
+
+test("createOrder lets exactly 3 of 4 parallel calls from different wallets through the global cap", async () => {
+  const { deps } = fake({ globalDailyCap: 3 });
+  const settled = await Promise.allSettled(Array.from({ length: 4 }, () => createOrder(buy("5", newWallet()), deps)));
+  assert.equal(settled.filter((s) => s.status === "fulfilled").length, 3);
+});
+
+test("createOrder stores nothing when the guard rejects", async () => {
+  const loss = fake({ checkLoss: async () => ({ ok: false, reason: "simulation failed" }) });
+  await assert.rejects(createOrder(buy(), loss.deps), { code: "GUARD_REJECTED" });
+  const structure = fake({}, MEMO);
+  await assert.rejects(createOrder(buy(), structure.deps), { code: "GUARD_REJECTED" });
+  assert.equal(structure.calls.checkLoss, 0);
+  for (const { orders, deps } of [loss, structure]) {
+    const signedTransaction = userSigned(orders[0].transaction);
+    await assert.rejects(executeOrder({ requestId: orders[0].requestId, signedTransaction }, deps), { code: "ORDER_NOT_FOUND" });
+  }
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});
+
+test("executeOrder rejects an unknown requestId", async () => {
+  const { deps, calls } = fake();
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder rejects a malformed requestId or a transaction over 4096 bytes", async () => {
+  const { deps, calls } = fake();
+  const { requestId, signed } = await ordered(deps);
+  for (const id of ["", "a b", "../x", "x".repeat(101)]) {
+    await assert.rejects(executeOrder({ requestId: id, signedTransaction: signed }, deps), { code: "INVALID_INPUT" }, id);
+  }
+  for (const big of [Buffer.alloc(4097, 1).toString("base64"), "!".repeat(6000)]) {
+    await assert.rejects(executeOrder({ requestId, signedTransaction: big }, deps), { code: "INVALID_INPUT" });
+  }
+  const largest = Buffer.alloc(4096, 1).toString("base64");
+  await assert.rejects(executeOrder({ requestId, signedTransaction: largest }, deps), { code: "TX_MISMATCH" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder rejects a changed message", async () => {
+  const { deps, calls } = fake();
+  const { requestId, transaction } = await ordered(deps);
+  const tx = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
+  tx.message.recentBlockhash = newWallet();
+  tx.sign([user]);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: b64(tx.serialize()) }, deps), { code: "TX_MISMATCH" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder rejects a fee payer signature that differs from the stored one", async () => {
+  const { deps, calls } = fake();
+  const { requestId, transaction } = await ordered(deps);
+  const tx = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
+  tx.signatures[0] = new Uint8Array(64).fill(7);
+  tx.sign([user]);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: b64(tx.serialize()) }, deps), { code: "TX_MISMATCH" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder rejects a transaction it cannot parse", async () => {
+  const { deps, calls } = fake();
+  const { requestId, signed } = await ordered(deps);
+  const trailing = b64(Buffer.concat([Buffer.from(signed, "base64"), Buffer.from([0])]));
+  for (const signedTransaction of ["", "AAAA", "!!!!", signed.slice(0, 100), trailing]) {
+    await assert.rejects(executeOrder({ requestId, signedTransaction }, deps), { code: "TX_MISMATCH" }, signedTransaction);
+  }
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder sends Jupiter the bytes it checked, not the text it received", async () => {
+  const { deps, calls } = fake();
+  const { requestId, signed } = await ordered(deps);
+  await executeOrder({ requestId, signedTransaction: `${signed}AAAA` }, deps);
+  assert.deepEqual(calls.execute, [{ signedTransaction: signed, requestId }]);
+});
+
+test("executeOrder rejects a transaction the user did not sign", async () => {
+  const { deps, calls } = fake();
+  const { requestId, transaction } = await ordered(deps);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: transaction }, deps), { code: "TX_MISMATCH" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder ends an expired order that never landed, then answers ORDER_NOT_FOUND with no RPC call", async () => {
+  let height = Number.NaN;
+  let heightReads = 0;
+  const { deps, calls } = fake({
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return height;
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  height = LAST_VALID + 1;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+  const reads = calls.status.length + heightReads;
+  await assert.rejects(executeOrder(input, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(calls.status.length + heightReads, reads);
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder still sends an order at its last valid block height", async () => {
+  const { deps, calls } = fake({ getBlockHeight: async () => LAST_VALID });
+  const { requestId, signed } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.equal(calls.execute.length, 1);
+});
+
+test("executeOrder keeps an expired order whose outcome is unknown and reports it once the signature lands", async () => {
+  let lookup: SwapDeps["getSignatureStatus"] = async () => {
+    throw new AppError("UPSTREAM_ERROR", "rpc down");
+  };
+  const { deps, calls } = fake({ getSignatureStatus: (signature) => lookup(signature), getBlockHeight: async () => LAST_VALID + 1 });
+  const { requestId, signed, signature } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  lookup = async () => ({ landed: false, err: null });
+  await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  lookup = async () => ({ landed: true, err: null });
+  assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder calls Jupiter once for a repeated requestId", async () => {
+  const { deps, calls } = fake();
+  const { requestId, signed } = await ordered(deps);
+  const first = await executeOrder({ requestId, signedTransaction: signed }, deps);
+  const second = await executeOrder({ requestId, signedTransaction: signed }, deps);
+  assert.deepEqual(first, { ...SUCCESS, requestId });
+  assert.deepEqual(second, first);
+  assert.deepEqual(calls.execute, [{ signedTransaction: signed, requestId }]);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 0 });
+});
+
+test("executeOrder calls Jupiter once for parallel calls", async () => {
+  const { deps, calls } = fake();
+  const { requestId, signed } = await ordered(deps);
+  const [a, b] = await Promise.all([
+    executeOrder({ requestId, signedTransaction: signed }, deps),
+    executeOrder({ requestId, signedTransaction: signed }, deps),
+  ]);
+  assert.deepEqual(a, { ...SUCCESS, requestId });
+  assert.deepEqual(b, a);
+  assert.equal(calls.execute.length, 1);
+});
+
+test("executeOrder lets a retry through when Jupiter gives no result", async () => {
+  let runs = 0;
+  const { deps } = fake({
+    execute: async () => {
+      runs += 1;
+      if (runs === 1) throw new AppError("UPSTREAM_ERROR", "timeout");
+      return SUCCESS;
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "UPSTREAM_ERROR" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.equal(runs, 2);
+});
+
+test("swap state drops old cap days, orders after 2 minutes and results after 10 minutes", async () => {
+  let now = NOW;
+  const { deps } = fake({ now: () => now });
+  const done = await ordered(deps);
+  await executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps);
+  const open = await ordered(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
+  now += 119999;
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
+  now += 1;
+  await assert.rejects(executeOrder({ requestId: open.requestId, signedTransaction: open.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 1 });
+  now = NOW + 600000;
+  await assert.rejects(executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  now = NOW + DAY_MS;
+  await createOrder(buy("5", newWallet()), deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 1 });
+});
+
+test("a guard rejection logs its reason and keeps the response message generic", async () => {
+  const reason = `fee payer would lose 9000000 lamports ${"x".repeat(300)}`;
+  await assert.rejects(createOrder(buy(), fake({ checkLoss: async () => ({ ok: false, reason }) }).deps), { code: "GUARD_REJECTED", message: GUARD_MESSAGE });
+  await assert.rejects(createOrder(buy(), fake({}, MEMO).deps), { code: "GUARD_REJECTED", message: GUARD_MESSAGE });
+  const lines = logged();
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].startsWith("swap: guard rejected: fee payer would lose 9000000 lamports"));
+  assert.ok(lines[0].length <= "swap: ".length + 200);
+  assert.ok(lines[1].startsWith(`swap: guard rejected: program ${MEMO.toBase58()} is not allowed`));
+});
+
+test("executeOrder never returns Jupiter's error text and logs it, cut to 200 characters", async () => {
+  const upstreamText = `Simulation failed: custom program error 0x1771 ${"y".repeat(400)}`;
+  const failed = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error: upstreamText }) });
+  const a = await ordered(failed.deps);
+  const result = await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, failed.deps);
+  assert.deepEqual(result, { status: "Failed", signature: "f4il", code: -1005, error: "The swap failed", requestId: a.requestId });
+  assert.doesNotMatch(JSON.stringify(result), /Simulation failed/);
+  const lines = logged();
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].startsWith(`swap: order ${a.requestId} failed with code -1005: Simulation failed: custom program error 0x1771`));
+  assert.ok(lines[0].length <= "swap: ".length + 200);
+  const succeeded = fake({ execute: async () => ({ ...SUCCESS, error: "note from upstream" }) });
+  const b = await ordered(succeeded.deps, Keypair.generate());
+  assert.equal((await executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, succeeded.deps)).error, null);
+});
+
+test("executeOrder returns Success without a Jupiter call when the payer signature already landed", async () => {
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err: null }) });
+  const { requestId, signed, signature } = await ordered(deps);
+  const expected = { status: "Success", signature, code: 0, error: null, requestId };
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), expected);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), expected);
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 0 });
+});
+
+test("executeOrder returns Failed without a Jupiter call when the payer signature landed with an error", async () => {
+  const err = { InstructionError: [3, { Custom: 6001 }] };
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err }) });
+  const { requestId, signed, signature } = await ordered(deps);
+  const result = await executeOrder({ requestId, signedTransaction: signed }, deps);
+  assert.deepEqual(result, { status: "Failed", signature, code: -1, error: "The swap failed", requestId });
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(logged(), [`swap: order ${requestId} landed with error {"InstructionError":[3,{"Custom":6001}]}`]);
+});
+
+test("executeOrder reports a landed swap even after its block height passed", async () => {
+  const { deps, calls } = fake({ getSignatureStatus: async () => ({ landed: true, err: null }), getBlockHeight: async () => LAST_VALID + 50 });
+  const { requestId, signed, signature } = await ordered(deps);
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { status: "Success", signature, code: 0, error: null, requestId });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("executeOrder looks up the payer signature and calls Jupiter when it is unknown, unconfirmed or the lookup fails", async () => {
+  const lookups: SwapDeps["getSignatureStatus"][] = [
+    async () => null,
+    async () => ({ landed: false, err: null }),
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+  ];
+  for (const getSignatureStatus of lookups) {
+    resetSwapState();
+    const { deps, calls } = fake({ getSignatureStatus });
+    const { requestId, signed } = await ordered(deps);
+    assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+    assert.equal(calls.execute.length, 1);
+  }
+  const { deps, calls } = fake();
+  const { requestId, signed, signature } = await ordered(deps);
+  await executeOrder({ requestId, signedTransaction: signed }, deps);
+  assert.deepEqual(calls.status, [signature]);
+});
+
+test("executeOrder keeps the order when a Jupiter failure leaves the outcome unknown", async () => {
+  for (const code of [-1000, -1001, -1004, -1, -2000, -9999]) {
+    resetSwapState();
+    let landed = false;
+    let sent = 0;
+    const { deps } = fake({
+      execute: async () => {
+        sent += 1;
+        return { status: "Failed", signature: null, code, error: "Failed to land" };
+      },
+      getSignatureStatus: async () => (landed ? { landed: true, err: null } : null),
+    });
+    const { requestId, signed, signature } = await ordered(deps);
+    const input = { requestId, signedTransaction: signed };
+    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" }, String(code));
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+    landed = true;
+    assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
+    assert.equal(sent, 1);
+  }
+});
+
+test("executeOrder stores a Jupiter failure with a definite code as final", async () => {
+  for (const code of [-2, -3, -1002, -1003, -1005]) {
+    resetSwapState();
+    let sent = 0;
+    const { deps } = fake({
+      execute: async () => {
+        sent += 1;
+        return { status: "Failed", signature: "f4il", code, error: "refused" };
+      },
+    });
+    const { requestId, signed } = await ordered(deps);
+    const input = { requestId, signedTransaction: signed };
+    const expected = { status: "Failed", signature: "f4il", code, error: "The swap failed", requestId };
+    assert.deepEqual(await executeOrder(input, deps), expected);
+    assert.deepEqual(await executeOrder(input, deps), expected);
+    assert.equal(sent, 1);
+  }
+});
+
+test("executeOrder reports the payer signature when Jupiter gives none", async () => {
+  const answers: ExecuteResult[] = [
+    { status: "Failed", signature: null, code: -1005, error: "expired" },
+    { status: "Success", signature: null, code: 0, error: null },
+  ];
+  for (const answer of answers) {
+    resetSwapState();
+    const { deps } = fake({ execute: async () => answer });
+    const { requestId, signed, signature } = await ordered(deps);
+    assert.equal((await executeOrder({ requestId, signedTransaction: signed }, deps)).signature, signature);
+  }
+});
+
+test("executeOrder rejects a user signature that does not verify, and accepts the real one later", async () => {
+  const { deps, calls } = fake();
+  const { requestId, transaction, signed } = await ordered(deps);
+  const forged = VersionedTransaction.deserialize(Buffer.from(transaction, "base64"));
+  for (const signature of [new Uint8Array(64).fill(5), forged.signatures[0]]) {
+    forged.signatures[1] = signature;
+    await assert.rejects(executeOrder({ requestId, signedTransaction: b64(forged.serialize()) }, deps), { code: "TX_MISMATCH" });
+  }
+  assert.equal(calls.execute.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  assert.deepEqual(await executeOrder({ requestId, signedTransaction: signed }, deps), { ...SUCCESS, requestId });
+  assert.equal(calls.execute.length, 1);
+});
+
+test("executeOrder joins a running execute even after the order's 2 minutes passed", async () => {
+  let now = NOW;
+  let sent = 0;
+  let release: (result: ExecuteResult) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    execute: () => {
+      sent += 1;
+      return new Promise<ExecuteResult>((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  const { requestId, signed } = await ordered(deps);
+  const input = { requestId, signedTransaction: signed };
+  const first = executeOrder(input, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent, 1);
+  now += 120000;
+  const second = executeOrder(input, deps);
+  release(SUCCESS);
+  assert.deepEqual(await second, { ...SUCCESS, requestId });
+  assert.deepEqual(await first, { ...SUCCESS, requestId });
+  assert.equal(sent, 1);
+});
+
+test("a newline or other control character in upstream text never reaches the log line", async () => {
+  const error = "line one\nswap: forged line\r\u0000\u001b[31m\u2028end";
+  const { deps } = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error }) });
+  const { requestId, signed } = await ordered(deps);
+  await executeOrder({ requestId, signedTransaction: signed }, deps);
+  const lines = logged();
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /[\p{Cc}\p{Zl}\p{Zp}]/u);
+  assert.ok(lines[0].endsWith("line one swap: forged line   [31m end"));
+});
+
+type Status = { landed: boolean; err: unknown } | null;
+
+test("settling gives the caps back for orders that never land", async () => {
+  let now = NOW;
+  let height = LAST_VALID - 10;
+  const { deps, calls } = fake({ now: () => now, globalDailyCap: 10, getBlockHeight: async () => height });
+  const victim = newWallet();
+  for (let i = 0; i < 10; i++) await createOrder(buy("5", victim), deps);
+  await assert.rejects(createOrder(buy("5", victim), deps), { code: "SPONSOR_LIMIT" });
+  await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
+  now += 120000;
+  height = LAST_VALID + 1;
+  await settleOrders(deps);
+  assert.equal(calls.status.length, 10);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+  await createOrder(buy("5", victim), deps);
+  await createOrder(buy("5", newWallet()), deps);
+});
+
+test("settling keeps the count of an order that landed, with or without an error", async () => {
+  const landed: Status[] = [
+    { landed: true, err: null },
+    { landed: true, err: { InstructionError: [0, { Custom: 1 }] } },
+  ];
+  for (const status of landed) {
+    resetSwapState();
+    let now = NOW;
+    const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: async () => status });
+    await createOrder(buy(), deps);
+    now += 120000;
+    await settleOrders(deps);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
+    await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  }
+});
+
+test("settling gives up after 3 failed lookups and keeps the count", async () => {
+  let now = NOW;
+  let lookup: SwapDeps["getSignatureStatus"] = async () => {
+    throw new AppError("UPSTREAM_ERROR", "rpc down");
+  };
+  const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: (s) => lookup(s) });
+  await createOrder(buy(), deps);
+  now += 120000;
+  for (let pass = 1; pass <= 2; pass++) {
+    await settleOrders(deps);
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 }, `pass ${pass}`);
+  }
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
+  lookup = async () => null;
+  await settleOrders(deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("settling waits on a processed order and gives the caps back once it is not found", async () => {
+  let now = NOW;
+  let status: Status = { landed: false, err: null };
+  const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: async () => status });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  status = null;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});
+
+test("settling waits while the block height is still valid, without a lookup", async () => {
+  let now = NOW;
+  let height = LAST_VALID;
+  const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => height });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(calls.status.length, 0);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  height = LAST_VALID + 1;
+  await settleOrders(deps);
+  assert.equal(calls.status.length, 1);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});
+
+test("an order that expires through execute gives the caps back", async () => {
+  const { deps } = fake({ dailyCap: 1, globalDailyCap: 1, getBlockHeight: async () => LAST_VALID + 1 });
+  const { requestId, signed } = await ordered(deps);
+  await assert.rejects(executeOrder({ requestId, signedTransaction: signed }, deps), { code: "ORDER_EXPIRED" });
+  await createOrder(buy("5", newWallet()), deps);
+});
+
+test("an order that expires through execute and through a settle pass is refunded once", async () => {
+  let now = NOW;
+  let lookups = 0;
+  let releaseRun: (status: Status) => void = () => {};
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 2,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: () => {
+      lookups += 1;
+      if (lookups > 1) return Promise.resolve(null);
+      return new Promise<Status>((resolve) => {
+        releaseRun = resolve;
+      });
+    },
+  });
+  const a = await ordered(deps);
+  const running = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
+  now += 120000;
+  await createOrder(buy(), deps);
+  await settleOrders(deps);
+  assert.equal(lookups, 2);
+  releaseRun(null);
+  await assert.rejects(running, { code: "ORDER_EXPIRED" });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("a settle pass never refunds an order whose execute has a final result", async () => {
+  let now = NOW;
+  const heights = [LAST_VALID, LAST_VALID + 1];
+  let lookups = 0;
+  let releaseExecute: (result: ExecuteResult) => void = () => {};
+  let releaseLookup: (status: Status) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => heights.shift() ?? LAST_VALID + 1,
+    getSignatureStatus: () => {
+      lookups += 1;
+      if (lookups === 1) return Promise.resolve(null);
+      return new Promise<Status>((resolve) => {
+        releaseLookup = resolve;
+      });
+    },
+    execute: () =>
+      new Promise<ExecuteResult>((resolve) => {
+        releaseExecute = resolve;
+      }),
+  });
+  const a = await ordered(deps);
+  const running = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  now += 120000;
+  const pass = settleOrders(deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lookups, 2);
+  releaseExecute(SUCCESS);
+  assert.deepEqual(await running, { ...SUCCESS, requestId: a.requestId });
+  releaseLookup(null);
+  await pass;
+  assert.equal(swapStateSize().caps, 2);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("the settling list keeps at most 1000 orders and drops the oldest without a refund, even during its lookup", async () => {
+  let now = NOW;
+  let lookups = 0;
+  let releaseOldest: (status: Status) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 2000,
+    globalDailyCap: 2000,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: () => {
+      lookups += 1;
+      if (lookups > 1) return Promise.resolve(null);
+      return new Promise<Status>((resolve) => {
+        releaseOldest = resolve;
+      });
+    },
+  });
+  for (let i = 0; i < 1000; i++) await createOrder(buy(), deps);
+  now += 120000;
+  const pass = settleOrders(deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(lookups, 1);
+  await createOrder(buy(), deps);
+  now += 120000;
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(swapStateSize().settling, 1000);
+  releaseOldest(null);
+  await pass;
+  for (let next = 0; next < 50; next++) await settleOrders(deps);
+  assert.equal(swapStateSize().settling, 0);
+  deps.dailyCap = 1;
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  deps.dailyCap = 2;
+  await createOrder(buy(), deps);
+});
+
+test("a settle pass reads the block height once and looks up at most 20 orders", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 100,
+    globalDailyCap: 100,
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return LAST_VALID + 1;
+    },
+  });
+  for (let i = 0; i < 25; i++) await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [1, 20, 5]);
+  await settleOrders(deps);
+  assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [2, 25, 0]);
+});
+
+test("only one settle pass runs at a time", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  const { deps } = fake({
+    now: () => now,
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return LAST_VALID + 1;
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  const first = settleOrders(deps);
+  const second = settleOrders(deps);
+  assert.equal(first, second);
+  await first;
+  assert.equal(heightReads, 1);
+});
+
+test("a failed settle pass is logged, never rejects, and keeps its orders", async () => {
+  let now = NOW;
+  let readHeight: () => Promise<number> = async () => {
+    throw new AppError("UPSTREAM_ERROR", "rpc down");
+  };
+  const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: () => readHeight() });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual(logged(), ["swap: settle pass failed: UPSTREAM_ERROR"]);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  readHeight = async () => LAST_VALID + 1;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});
+
+test("createOrder and executeOrder start a settle pass in the background and never wait for it", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  let releaseHeight: (height: number) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 2,
+    getBlockHeight: () => {
+      heightReads += 1;
+      return new Promise<number>((resolve) => {
+        releaseHeight = resolve;
+      });
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await createOrder(buy(), deps);
+  assert.equal(heightReads, 1);
+  releaseHeight(LAST_VALID + 1);
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
+  now += 120000;
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(heightReads, 2);
+  releaseHeight(LAST_VALID + 1);
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});

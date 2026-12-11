@@ -6,7 +6,7 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { getBalance, getMintInfo, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import { getBalance, getMintInfo, getSignatureStatus, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -292,5 +292,39 @@ test("simulateAccounts maps a malformed result to UPSTREAM_ERROR", async () => {
   for (const result of results) {
     const { impl } = fakeFetch(() => rpcReply(result));
     await assert.rejects(simulateAccounts(TX_BASE64, [KOX_MINT], { fetch: impl }), isAppError("UPSTREAM_ERROR", /simulation/));
+  }
+});
+
+const SIGNATURE = bs58.encode(new Uint8Array(64).fill(9));
+
+test("getSignatureStatus searches the full history and counts confirmed and finalized as landed", async () => {
+  const failure = { InstructionError: [3, { Custom: 6001 }] };
+  const cases: [unknown, { landed: boolean; err: unknown } | null][] = [
+    [null, null],
+    [{ slot: 1, confirmations: 0, err: null, status: { Ok: null }, confirmationStatus: "processed" }, { landed: false, err: null }],
+    [{ slot: 1, confirmations: 5, err: null, status: { Ok: null }, confirmationStatus: "confirmed" }, { landed: true, err: null }],
+    [{ slot: 1, confirmations: null, err: failure, status: { Err: failure }, confirmationStatus: "finalized" }, { landed: true, err: failure }],
+  ];
+  for (const [status, expected] of cases) {
+    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: [status] }));
+    assert.deepEqual(await getSignatureStatus(SIGNATURE, { fetch: impl }), expected);
+    assert.equal(sentBody(calls).method, "getSignatureStatuses");
+    assert.deepEqual(sentBody(calls).params, [[SIGNATURE], { searchTransactionHistory: true }]);
+  }
+});
+
+test("getSignatureStatus maps a malformed result to UPSTREAM_ERROR", async () => {
+  const results = [
+    null,
+    { context: { slot: 1 } },
+    { context: { slot: 1 }, value: "none" },
+    { context: { slot: 1 }, value: [] },
+    { context: { slot: 1 }, value: [null, null] },
+    { context: { slot: 1 }, value: ["x"] },
+    { context: { slot: 1 }, value: [{ confirmationStatus: "confirmed" }] },
+  ];
+  for (const result of results) {
+    const { impl } = fakeFetch(() => rpcReply(result));
+    await assert.rejects(getSignatureStatus(SIGNATURE, { fetch: impl }), isAppError("UPSTREAM_ERROR", /signature status/));
   }
 });
