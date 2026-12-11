@@ -222,10 +222,11 @@ test("ask without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget",
   process.env.ASK_DAILY_CAP = "1";
   delete process.env.ANTHROPIC_API_KEY;
   const { client, calls } = fakeClient(said("Ok."));
-  const { deps } = brandDeps(client);
+  const { deps, ids } = brandDeps(client);
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   assert.equal(calls.length, 0);
+  assert.deepEqual(ids, []);
   process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
   assert.equal((await ask(QUESTION, deps)).answer, "Ok.");
   await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
