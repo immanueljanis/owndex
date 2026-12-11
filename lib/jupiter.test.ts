@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { USDC_MINT, execute, getOrder, quote } from "./jupiter.ts";
+import { USDC_MINT, execute, getOrder, parseUsd, quote } from "./jupiter.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const TAKER = "E9LBfA9FkqXnNF86WqN4fQJmDNUEevJruvGUJ1tPDA8E";
@@ -311,4 +311,21 @@ test("execute maps 429, 5xx, a body without a result code and a positive code to
       return true;
     });
   }
+});
+
+test("parseUsd turns a USD text of 1 to 10000 with at most 6 decimals into raw USDC", () => {
+  assert.equal(parseUsd("1"), 1000000n);
+  assert.equal(parseUsd("5.25"), 5250000n);
+  assert.equal(parseUsd("1.000001"), 1000001n);
+  assert.equal(parseUsd("12.34"), 12340000n);
+  assert.equal(parseUsd("10000"), 10000000000n);
+});
+
+test("parseUsd rejects text that is not a plain USD decimal with INVALID_INPUT", () => {
+  const bad = ["5.1234567", "05", "1e3", "1e1", " 5", "5 ", "-5", "5.", ".5", "0x10", "10000.000001", "10001", "Infinity", "NaN", "", "5,5", "five"];
+  for (const text of bad) assert.throws(() => parseUsd(text), { code: "INVALID_INPUT" }, JSON.stringify(text));
+});
+
+test("parseUsd rejects an amount under 1 USD with AMOUNT_TOO_SMALL", () => {
+  for (const text of ["0", "0.99", "0.5", "0.000001"]) assert.throws(() => parseUsd(text), { code: "AMOUNT_TOO_SMALL" }, text);
 });

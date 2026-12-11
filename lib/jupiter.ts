@@ -9,6 +9,7 @@ export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const MIN_USD = 1;
 const MAX_USD = 10000;
 const USDC_UNITS = 1e6;
+const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 
 /**
  * Turns a USD buy amount into raw USDC units (6 decimals), rounded to the nearest unit.
@@ -20,6 +21,17 @@ export function toRawUsdc(usd: number): bigint {
   if (usd < MIN_USD) throw new AppError("AMOUNT_TOO_SMALL", `usd must be at least ${MIN_USD}`);
   if (usd > MAX_USD) throw new AppError("INVALID_INPUT", `usd must be at most ${MAX_USD}`);
   return BigInt(Math.round(usd * USDC_UNITS));
+}
+
+/**
+ * Turns the text of a USD amount into raw USDC units. The text must be a plain decimal: digits without a leading zero
+ * (`0` alone is allowed), then at most 6 decimals after a dot. Any other text, such as `1e1`, `0x10`, `.5`, `5.`, a sign,
+ * a space or an empty text, throws INVALID_INPUT. The value then goes through `toRawUsdc`, so its limits apply:
+ * under 1 USD throws AMOUNT_TOO_SMALL and over 10000 USD throws INVALID_INPUT.
+ */
+export function parseUsd(text: string): bigint {
+  if (!USD_TEXT.test(text)) throw new AppError("INVALID_INPUT", "usd must be a USD amount with at most 6 decimals");
+  return toRawUsdc(Number(text));
 }
 
 const BASE_URL = "https://api.jup.ag/swap/v2";
