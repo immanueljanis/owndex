@@ -30,6 +30,9 @@ test("SLUG_ID accepts 1 to 100 of a-z, 0-9 and dash", () => {
 test("isSolanaAddress needs base58 text that decodes to exactly 32 bytes", () => {
   assert.equal(isSolanaAddress("XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ"), true);
   assert.equal(isSolanaAddress("11111111111111111111111111111111"), true);
+  assert.equal(isSolanaAddress("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), true);
+  assert.equal(isSolanaAddress("abc"), false);
+  assert.equal(isSolanaAddress("XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ1"), false);
   assert.equal(isSolanaAddress("1".repeat(44)), false);
   assert.equal(isSolanaAddress(bs58.encode(new Uint8Array(31).fill(7))), false);
   assert.equal(isSolanaAddress(bs58.encode(new Uint8Array(33).fill(7))), false);
