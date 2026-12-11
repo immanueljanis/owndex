@@ -292,12 +292,16 @@ test("execute returns a failed result with its code instead of throwing", async 
   });
 });
 
-test("execute maps 429, 5xx and a body without a code to UPSTREAM_ERROR", async () => {
+test("execute maps 429, 5xx, a body without a result code and a positive code to UPSTREAM_ERROR", async () => {
   const cases = [
     () => new Response(`[API Gateway] ${UPSTREAM_TEXT}`, { status: 429 }),
     () => Response.json({ status: "Failed", code: -1, error: UPSTREAM_TEXT }, { status: 502 }),
     () => Response.json({ hello: "world" }),
     () => new Response("not json", { status: 200 }),
+    () => Response.json({ code: 401, error: UPSTREAM_TEXT }, { status: 401 }),
+    () => Response.json({ status: "Failed", code: 403, error: UPSTREAM_TEXT }, { status: 403 }),
+    () => Response.json({ code: "-2", error: UPSTREAM_TEXT }, { status: 400 }),
+    () => Response.json({ code: -1.5, error: UPSTREAM_TEXT }, { status: 400 }),
   ];
   for (const handler of cases) {
     const { impl } = fakeFetch(handler);
