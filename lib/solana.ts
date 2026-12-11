@@ -55,6 +55,59 @@ export async function rpc<T>(method: string, params: unknown[], deps: { fetch?: 
   return body.result as T;
 }
 
+function isLamports(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function requireAddresses(addresses: string[]): void {
+  if (!addresses.every(isValidAddress)) throw new AppError("INVALID_INPUT", "Invalid Solana address");
+}
+
+/**
+ * Reads the lamports of one address with `getBalance` at the RPC default commitment.
+ * An invalid address throws INVALID_INPUT before any request. A value that is not a whole, non-negative,
+ * safe number throws UPSTREAM_ERROR, so a malformed answer never reaches a money check.
+ */
+export async function getBalance(address: string, deps: { fetch?: Fetch } = {}): Promise<number> {
+  requireAddresses([address]);
+  const result = await rpc<unknown>("getBalance", [address], deps);
+  const value = isRecord(result) ? result.value : undefined;
+  if (!isLamports(value)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid balance");
+  return value;
+}
+
+function badSimulation(): AppError {
+  return new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid simulation");
+}
+
+function accountLamports(account: unknown): number {
+  if (account === null) return 0;
+  if (!isRecord(account) || !isLamports(account.lamports)) throw badSimulation();
+  return account.lamports;
+}
+
+/**
+ * Simulates an unsigned transaction with `simulateTransaction` (`sigVerify: false`, `replaceRecentBlockhash: true`)
+ * and reads the lamports that `addresses` hold after it, in the same order.
+ * A missing account reads as 0 lamports. `err` is the simulation error as the RPC gives it, null on success.
+ * A failed simulation has no accounts, so `lamports` is then empty.
+ * An invalid address throws INVALID_INPUT before any request. A malformed result throws UPSTREAM_ERROR.
+ */
+export async function simulateAccounts(
+  txBase64: string,
+  addresses: string[],
+  deps: { fetch?: Fetch } = {},
+): Promise<{ err: unknown; lamports: number[] }> {
+  requireAddresses(addresses);
+  const options = { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, accounts: { encoding: "base64", addresses } };
+  const result = await rpc<unknown>("simulateTransaction", [txBase64, options], deps);
+  const value = isRecord(result) && isRecord(result.value) ? result.value : null;
+  if (value === null) throw badSimulation();
+  const accounts = value.accounts ?? [];
+  if (!Array.isArray(accounts)) throw badSimulation();
+  return { err: value.err, lamports: accounts.map(accountLamports) };
+}
+
 function positive(value: unknown): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) throw badMint();
