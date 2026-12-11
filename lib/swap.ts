@@ -6,12 +6,12 @@ import { intEnv, requireEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, execute, getOrder, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { isStockMint } from "./mint-index.ts";
+import { isSolanaAddress } from "./parse.ts";
 import {
   getBalance,
   getBlockHeight,
   getSignatureStatus,
   isBlockhashValid,
-  isValidAddress,
   loadFeePayer,
   simulateAccounts,
   type SignatureStatus,
@@ -312,7 +312,7 @@ function placed(wallet: string): void {
  * order, so parallel calls of one wallet cannot pass the open-order limit together.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
-  if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
+  if (!isSolanaAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
   checkWallet(input.wallet, deps);
   const keys = takeCaps(input.wallet, deps);

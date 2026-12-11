@@ -12,7 +12,6 @@ import {
   getMintInfo,
   getSignatureStatus,
   isBlockhashValid,
-  isValidAddress,
   loadFeePayer,
   rpc,
   simulateAccounts,
@@ -169,20 +168,6 @@ test("getMintInfo rejects an invalid address without a request, and an account t
   );
   clearCache();
   await assert.rejects(getMintInfo(KOX_MINT, { fetch: tokenAccount.impl }), isAppError("UNKNOWN_MINT", /mint/));
-});
-
-test("isValidAddress accepts a mint and rejects junk", () => {
-  assert.equal(isValidAddress(KOX_MINT), true);
-  assert.equal(isValidAddress(USDC_MINT), true);
-  assert.equal(isValidAddress("11111111111111111111111111111111"), true);
-  assert.equal(isValidAddress(Keypair.generate().publicKey.toBase58()), true);
-  assert.equal(isValidAddress("abc"), false);
-  assert.equal(isValidAddress(""), false);
-  assert.equal(isValidAddress("0OIl".repeat(11)), false);
-  assert.equal(isValidAddress(`${KOX_MINT}1`), false);
-  assert.equal(isValidAddress("1".repeat(1000)), false);
-  assert.equal(isValidAddress(bs58.encode(new Uint8Array(31).fill(7))), false);
-  assert.equal(isValidAddress(bs58.encode(new Uint8Array(33).fill(7))), false);
 });
 
 test("loadFeePayer reads base58 and JSON array secrets", () => {
