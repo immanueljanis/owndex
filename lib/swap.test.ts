@@ -1172,6 +1172,39 @@ test("a run that finds its order dead returns the landed result a settle pass st
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
 
+test("a late Jupiter answer never replaces the landed result a settle pass stored", async () => {
+  let now = NOW;
+  let height = LAST_VALID;
+  let lookups = 0;
+  let releaseExecute: (result: ExecuteResult) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => height,
+    getSignatureStatus: async () => {
+      lookups += 1;
+      return lookups === 1 ? null : { landed: true, err: null };
+    },
+    execute: () =>
+      new Promise<ExecuteResult>((resolve) => {
+        releaseExecute = resolve;
+      }),
+  });
+  const a = await ordered(deps);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const expected = { status: "Success", signature: a.signature, code: 0, error: null, requestId: a.requestId };
+  const running = executeOrder(input, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  now += 120000;
+  height = LAST_VALID + 1;
+  await settleOrders(deps);
+  assert.deepEqual(await executeOrder(input, deps), expected);
+  releaseExecute({ status: "Failed", signature: null, code: -1005, error: "expired" });
+  assert.deepEqual(await running, expected);
+  assert.deepEqual(await executeOrder(input, deps), expected);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
 test("realSwapDeps reads the block height at finalized commitment", async () => {
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);

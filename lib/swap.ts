@@ -389,7 +389,8 @@ function settledMeanwhile(requestId: string, order: Pending): SwapResult | undef
  * result. A landed result that a settle pass stored during the run wins over the expired marker and is returned.
  * A failed or processed lookup, before or after the height read, throws UPSTREAM_ERROR and keeps the order.
  * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
- * one signature at most once.
+ * one signature at most once. A landed result that a settle pass stored while Jupiter answered wins over Jupiter's
+ * answer, also over a definite failure.
  */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const status = await lookup(order, deps);
@@ -408,10 +409,10 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     throw orderExpired();
   }
   const result = await deps.execute({ signedTransaction, requestId });
-  if (result.status === "Failed") {
-    logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
-    if (!FINAL_FAILURE_CODES.has(result.code)) throw outcomeUnknown();
-  }
+  if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
+  const settled = settledMeanwhile(requestId, order);
+  if (settled) return settled;
+  if (result.status === "Failed" && !FINAL_FAILURE_CODES.has(result.code)) throw outcomeUnknown();
   return finish(requestId, order, result.status, result.signature ?? order.payerSignature, result.code, deps);
 }
 
