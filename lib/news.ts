@@ -5,6 +5,7 @@ import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, sp
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
+import { DAY_MS, isRecord } from "./parse.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
 /**
@@ -36,8 +37,10 @@ type SearchResult = Anthropic.Beta.BetaWebSearchResultBlock;
 
 const NEWS_TTL_MS = 6 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 10 * 60 * 1000;
-const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const WINDOW_MS = 30 * DAY_MS;
 const MAX_COIN_IDS = 3;
+const MAX_RELATED_COINS = 3;
+const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 const DEFAULT_NEWS_DAILY_CAP = 200;
 const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
@@ -130,7 +133,7 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
   const reported = Array.isArray(input?.items) ? input.items : null;
   const items: NewsItem[] = [];
   for (const raw of reported ?? []) {
-    const { url, whyItMatters } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+    const { url, whyItMatters } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
     const why = typeof whyItMatters === "string" ? cleanText(whyItMatters, MAX_TEXT_LENGTH) : "";
@@ -206,17 +209,20 @@ function failureStatus(err: unknown): string {
 
 /**
  * Maps one entry of a CoinGecko `/insights` or `/news` list to a news item, or null when it has no title, its `posted_at`
- * is not a date or is older than 30 days, or, for a news entry, its url is not https or is longer than 2048 characters.
+ * is not a date, is older than 30 days or is more than 1 hour in the future, or, for a news entry, its `type` is not "news"
+ * (a guide is not news), it relates to more than 3 coins (it is then about the whole market, not about this company),
+ * or its url is not https or is longer than 2048 characters.
  * An insight has no url, the source "CoinGecko" and its cleaned description as `whyItMatters`. A news entry keeps its url
  * and its source name (its hostname when the name is empty) and has no `whyItMatters`.
  */
 function toCoinGeckoItem(raw: unknown, isInsight: boolean, now: number): NewsItem | null {
-  const { title, description, url, source_name: sourceName, posted_at: postedAt } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const { title, description, url, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
   const text = (value: unknown) => (typeof value === "string" ? cleanText(value, MAX_TEXT_LENGTH) : "");
   const time = typeof postedAt === "string" ? Date.parse(postedAt) : NaN;
   const link = !isInsight && typeof url === "string" && url.length <= MAX_URL_LENGTH ? url : null;
   const host = link ? httpsHost(link) : null;
-  if (!text(title) || Number.isNaN(time) || now - time > WINDOW_MS || (!isInsight && !host)) return null;
+  if (!text(title) || Number.isNaN(time) || now - time > WINDOW_MS || time - now > FUTURE_TOLERANCE_MS || (!isInsight && !host)) return null;
+  if (!isInsight && (type !== "news" || !Array.isArray(related) || related.length > MAX_RELATED_COINS)) return null;
   return {
     title: text(title),
     url: link,
@@ -238,23 +244,34 @@ function newestFirst(a: NewsItem, b: NewsItem): number {
  * returned newest first. Each read is one `cgGet` call on the CoinGecko budget, with no cache of its own.
  * A coin id that CoinGecko does not know (404) is skipped. Any other failure, of the mint index or of one read, logs one
  * line with the status only and gives no items for that part, so web search can fill the free slots.
+ * The result says whether any such failure happened (`failed`) and holds the first BUSY answer of the CoinGecko budget (`busy`), if any.
  */
-async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]> {
+async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: NewsItem[]; failed: boolean; busy: AppError | null }> {
   const get = deps.cgGet ?? realCgGet;
+  let failed = false;
+  let busy: AppError | null = null;
+  const note = (err: unknown) => {
+    failed = true;
+    if (err instanceof AppError && err.code === "BUSY") busy ??= err;
+  };
   let coinIds: string[];
   try {
     const index = await (deps.loadMintIndex ?? realLoadMintIndex)();
     coinIds = [...new Set([...index.values()].filter((info) => info.rwaId === rwaId).map((info) => info.coinId))].slice(0, MAX_COIN_IDS);
   } catch (err) {
+    note(err);
     console.error(`news: CoinGecko version list failed, status ${failureStatus(err)}`);
-    return [];
+    return { items: [], failed, busy };
   }
   const read = async (path: "/insights" | "/news", coinId: string): Promise<unknown[]> => {
     try {
       const body = await get(path, { coin_id: coinId });
       return Array.isArray(body) ? body : [];
     } catch (err) {
-      if (!(err instanceof AppError && err.code === "NOT_FOUND")) console.error(`news: CoinGecko ${path} failed, status ${failureStatus(err)}`);
+      if (!(err instanceof AppError && err.code === "NOT_FOUND")) {
+        note(err);
+        console.error(`news: CoinGecko ${path} failed, status ${failureStatus(err)}`);
+      }
       return [];
     }
   };
@@ -272,7 +289,7 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]
     picked.push(item);
     if (picked.length === MAX_ITEMS) break;
   }
-  return picked.sort(newestFirst);
+  return { items: picked.sort(newestFirst), failed, busy };
 }
 
 /**
@@ -280,12 +297,18 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<NewsItem[]
  * for the missing count, without a link that a CoinGecko item already has. A Claude failure (CONFIG_MISSING, BUSY or
  * UPSTREAM_ERROR) with CoinGecko items returns those items, logs the error code, and marks the answer partial. Without
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
+ * A failed CoinGecko read also marks the answer partial, so the failure does not stay for 6 hours.
+ * A BUSY answer of the CoinGecko budget skips Claude, because a call that spends paid web searches should not make up for a budget
+ * that is used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
-  const fromCoinGecko = await coinGeckoItems(entry.id, deps);
+  const { items: fromCoinGecko, failed, busy } = await coinGeckoItems(entry.id, deps);
   let web: NewsItem[] = [];
-  let partial = false;
-  if (fromCoinGecko.length < MAX_ITEMS) {
+  let partial = failed;
+  if (busy !== null) {
+    if (fromCoinGecko.length === 0) throw busy;
+    console.error("news: web search skipped, CoinGecko BUSY");
+  } else if (fromCoinGecko.length < MAX_ITEMS) {
     try {
       web = await fetchNews(entry, deps.client, MAX_ITEMS - fromCoinGecko.length, new Set(fromCoinGecko.map((item) => item.url)));
     } catch (err) {
@@ -311,8 +334,8 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * budget unit, and that model can search again. When the continuation finds a budget used up, it throws BUSY and the paid
  * first call is lost.
  * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a Claude
- * failure is cached for 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand
- * share one load.
+ * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
+ * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
  * Web links come only from the web search results of the same turn, never from model text, so the model cannot invent a
  * link. Without `deps.client` the key comes from ANTHROPIC_API_KEY. The key is checked before any budget unit is spent,
  * also with a fake client, so a missing key throws CONFIG_MISSING and spends nothing.

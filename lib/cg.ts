@@ -12,6 +12,22 @@ const BASE_URL = "https://pro-api.coingecko.com/api/v3";
 const TIMEOUT_MS = 8000;
 const DEFAULT_MINUTE_CAP = 400;
 const DEFAULT_DAILY_CAP = 15000;
+const FAILURE_TTL_MS = 10 * 1000;
+
+type Settled<T> = { value: T } | { failure: AppError };
+
+/**
+ * Runs `request` and turns an UPSTREAM_ERROR or a NOT_FOUND into a value, so `cached` can keep it.
+ * Any other error, a BUSY included, passes on and is never kept.
+ */
+async function settle<T>(request: () => Promise<T>): Promise<Settled<T>> {
+  try {
+    return { value: await request() };
+  } catch (err) {
+    if (err instanceof AppError && (err.code === "UPSTREAM_ERROR" || err.code === "NOT_FOUND")) return { failure: err };
+    throw err;
+  }
+}
 
 async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> {
   enforceBudget("coingecko", intEnv("CG_MINUTE_CAP", DEFAULT_MINUTE_CAP), 60000);
@@ -40,6 +56,8 @@ async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> 
  * A 404 maps to NOT_FOUND. Any other failure, a timeout or a body that is not JSON maps to UPSTREAM_ERROR.
  * Error messages are fixed text: they never carry the upstream body or the URL.
  * With `ttlMs` the result is cached by full URL, so callers must pass a bounded set of URLs.
+ * With `ttlMs`, an UPSTREAM_ERROR or a NOT_FOUND is cached for 10 seconds, so an outage does not send a request and spend a budget unit
+ * for each caller. A BUSY answer is never cached. Without `ttlMs` nothing is cached, a failure included.
  * Each call that reaches the upstream (not a cache hit) spends one unit of the process-wide budget of `CG_MINUTE_CAP` calls per minute (default 400)
  * and one unit of the budget of `CG_DAILY_CAP` calls per UTC day (default 15000).
  * The minute budget is checked first, so a call that it refuses spends no daily unit.
@@ -55,5 +73,8 @@ export async function cgGet<T>(
   const url = `${BASE_URL}${path}?${query}`;
   const doFetch = opts.fetch ?? fetch;
   if (opts.ttlMs === undefined) return request<T>(url, doFetch, key);
-  return cached(url, opts.ttlMs, () => request<T>(url, doFetch, key));
+  const ttlMs = opts.ttlMs;
+  const settled = await cached(url, (r) => ("failure" in r ? FAILURE_TTL_MS : ttlMs), () => settle(() => request<T>(url, doFetch, key)));
+  if ("failure" in settled) throw settled.failure;
+  return settled.value;
 }

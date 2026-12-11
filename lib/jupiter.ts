@@ -1,14 +1,15 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
-import { optionalEnv } from "./env.ts";
+import { intEnv, optionalEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
 import { isRecord, toText } from "./parse.ts";
+import { enforceBudget } from "./rate-limit.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 const MIN_USD = 1;
 const MAX_USD = 10000;
-const USDC_UNITS = 1e6;
+export const USDC_UNITS = 1e6;
 const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 
 /**
@@ -16,7 +17,7 @@ const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
  * The one home of the buy limits: under 1 USD throws AMOUNT_TOO_SMALL; over 10000 USD or not a finite number throws
  * INVALID_INPUT.
  */
-export function toRawUsdc(usd: number): bigint {
+function toRawUsdc(usd: number): bigint {
   if (!Number.isFinite(usd)) throw new AppError("INVALID_INPUT", "usd must be a number");
   if (usd < MIN_USD) throw new AppError("AMOUNT_TOO_SMALL", `usd must be at least ${MIN_USD}`);
   if (usd > MAX_USD) throw new AppError("INVALID_INPUT", `usd must be at most ${MAX_USD}`);
@@ -38,8 +39,9 @@ const BASE_URL = "https://api.jup.ag/swap/v2";
 const TIMEOUT_MS = 8000;
 const EXECUTE_TIMEOUT_MS = 40000;
 const QUOTE_TTL_MS = 20000;
+const DEFAULT_QUOTE_MINUTE_CAP = 40;
 const NO_ROUTE_ERROR = "Failed to get quotes";
-const NO_QUOTE_WITH_PAYER_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
+const NO_KEY_WARNING = "jupiter: JUPITER_API_KEY is not set, so Jupiter allows about 30 calls a minute for the whole server";
 
 /**
  * A sponsored order is always built by Metis: a payer disables Dflow and OKX, and Owndex excludes JupiterZ.
@@ -78,6 +80,19 @@ function toAmount(value: unknown): bigint {
   return BigInt(value);
 }
 
+let warnedWithoutKey = false;
+
+/**
+ * Logs one warning, once for the process, when a Jupiter call runs in production without `JUPITER_API_KEY`, because Jupiter then allows about
+ * 30 calls a minute for the whole server and the brand probes alone can use that. It runs at the first Jupiter call, not at start,
+ * because the Next.js start hook would need a read of the environment outside `lib/env.ts`.
+ */
+function warnOnceWithoutKey(): void {
+  if (warnedWithoutKey || optionalEnv("NODE_ENV") !== "production") return;
+  warnedWithoutKey = true;
+  console.warn(NO_KEY_WARNING);
+}
+
 /**
  * Sends one request to Jupiter Swap V2 and returns the status and the parsed JSON body.
  * The body is null when it is not JSON, which is the case for the gateway's 429 text.
@@ -86,6 +101,7 @@ function toAmount(value: unknown): bigint {
  */
 async function call(path: string, init: RequestInit, doFetch: Fetch, timeoutMs = TIMEOUT_MS): Promise<Reply> {
   const apiKey = optionalEnv("JUPITER_API_KEY");
+  if (!apiKey) warnOnceWithoutKey();
   const headers: Record<string, string> = {};
   if (init.body !== undefined) headers["content-type"] = "application/json";
   if (apiKey) headers["x-api-key"] = apiKey;
@@ -131,6 +147,9 @@ function toQuote(body: Record<string, unknown>): Quote {
  * Returns null when Jupiter has no route for the pair, which is a 400 with the error "Failed to get quotes".
  * Any other failure, such as 429, 5xx, another 400 or a malformed body, throws UPSTREAM_ERROR.
  * The result, including null, is cached for 20 seconds by its parameters.
+ * Each call that reaches Jupiter (not a cache hit) spends one unit of a budget of `JUPITER_QUOTE_MINUTE_CAP` calls per minute for the whole
+ * process (default 40), so read routes cannot use the whole Jupiter limit and starve the swap orders. A used-up budget throws BUSY and sends
+ * nothing. `getOrder` and `execute` have no such budget.
  * Expired entries are pruned once the shared cache holds more than 5000 keys, so a user-chosen amount cannot grow it
  * for ever.
  */
@@ -146,6 +165,7 @@ export function quote(
   });
   const doFetch = deps.fetch ?? fetch;
   return cached(`jupiter-quote:${query}`, QUOTE_TTL_MS, async () => {
+    enforceBudget("jupiter-quote", intEnv("JUPITER_QUOTE_MINUTE_CAP", DEFAULT_QUOTE_MINUTE_CAP), 60000);
     const reply = await call(`/order?${query}`, {}, doFetch);
     if (isNoRoute(reply)) return null;
     return toQuote(recordBody(reply));
@@ -155,8 +175,8 @@ export function quote(
 /**
  * Builds an unsigned swap transaction where `taker` pays the input and `payer` pays the network fees.
  * Never cached, because every order has its own request id and block height.
- * No route throws NO_ROUTE and logs one fixed line, without any Jupiter text: a payer order that answers "Failed to get quotes"
- * can mean that the fee wallet holds too little SOL, which a quote without a payer does not show.
+ * No route throws NO_ROUTE and logs one line that names the stock mint, without any Jupiter text: a payer order that answers
+ * "Failed to get quotes" can mean that the fee wallet holds too little SOL, which a quote without a payer does not show.
  * An empty transaction throws INSUFFICIENT_FUNDS when Jupiter reports errorCode 1 or an
  * "Insufficient funds" message, which means the taker cannot fund the swap, and NO_ROUTE in every other case.
  * A router other than Metis, or a missing field, throws UPSTREAM_ERROR.
@@ -175,7 +195,8 @@ export async function getOrder(
   });
   const reply = await call(`/order?${query}`, {}, deps.fetch ?? fetch);
   if (isNoRoute(reply)) {
-    console.error(NO_QUOTE_WITH_PAYER_LOG);
+    const stockMint = p.inputMint === USDC_MINT ? p.outputMint : p.inputMint;
+    console.error(`jupiter: no quote for a payer order, mint ${stockMint}; check fee wallet SOL balance`);
     throw new AppError("NO_ROUTE", "Jupiter has no route for this swap");
   }
   const body = recordBody(reply);

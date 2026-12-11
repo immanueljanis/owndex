@@ -4,9 +4,7 @@ import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
-import { isRecord, isSolanaAddress as isValidAddress } from "./parse.ts";
-
-export { isValidAddress };
+import { isRecord, isSolanaAddress } from "./parse.ts";
 
 const DEFAULT_RPC_URL = "https://api.mainnet-beta.solana.com";
 const TIMEOUT_MS = 8000;
@@ -59,7 +57,7 @@ function isLamports(value: unknown): value is number {
 }
 
 function requireAddresses(addresses: string[]): void {
-  if (!addresses.every(isValidAddress)) throw new AppError("INVALID_INPUT", "Invalid Solana address");
+  if (!addresses.every(isSolanaAddress)) throw new AppError("INVALID_INPUT", "Invalid Solana address");
 }
 
 /**
@@ -211,7 +209,7 @@ export async function getMintInfo(
   mint: string,
   deps: { fetch?: Fetch; now?: () => number } = {},
 ): Promise<{ decimals: number; uiMultiplier: number }> {
-  if (!isValidAddress(mint)) throw new AppError("INVALID_INPUT", "Invalid Solana address");
+  if (!isSolanaAddress(mint)) throw new AppError("INVALID_INPUT", "Invalid Solana address");
   const account = await cached(`mint-info:${mint}`, MINT_TTL_MS, async () =>
     parseMintAccount(await rpc<unknown>("getAccountInfo", [mint, { encoding: "jsonParsed" }], deps)),
   );

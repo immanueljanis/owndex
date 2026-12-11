@@ -4,6 +4,7 @@ import { ATTRIBUTION } from "./cg.ts";
 import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
+import { isRecord } from "./parse.ts";
 
 type Client = Pick<Anthropic, "beta">;
 
@@ -43,7 +44,7 @@ const PROMPT = [
  * limit, so a question that is too long is refused and not cut silently. Any failure throws INVALID_INPUT.
  */
 function toQuestion(input: unknown): { id: string; question: string } {
-  const { id, question } = (typeof input === "object" && input !== null ? input : {}) as { id?: unknown; question?: unknown };
+  const { id, question } = isRecord(input) ? input : ({} as { id?: unknown; question?: unknown });
   if (typeof id !== "string" || typeof question !== "string") {
     throw new AppError("INVALID_INPUT", "Body needs the string fields id and question");
   }

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import bs58 from "bs58";
-import { DAY_MS, SLUG_ID, isRecord, isSolanaAddress, toNumber, toText } from "./parse.ts";
+import { SLUG_ID, isRawAmount, isRecord, isSolanaAddress, mapLimited, toNumber, toText } from "./parse.ts";
 
 test("isRecord accepts a plain object only", () => {
   assert.equal(isRecord({}), true);
@@ -30,6 +31,9 @@ test("SLUG_ID accepts 1 to 100 of a-z, 0-9 and dash", () => {
 test("isSolanaAddress needs base58 text that decodes to exactly 32 bytes", () => {
   assert.equal(isSolanaAddress("XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ"), true);
   assert.equal(isSolanaAddress("11111111111111111111111111111111"), true);
+  assert.equal(isSolanaAddress("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), true);
+  assert.equal(isSolanaAddress("abc"), false);
+  assert.equal(isSolanaAddress("XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ1"), false);
   assert.equal(isSolanaAddress("1".repeat(44)), false);
   assert.equal(isSolanaAddress(bs58.encode(new Uint8Array(31).fill(7))), false);
   assert.equal(isSolanaAddress(bs58.encode(new Uint8Array(33).fill(7))), false);
@@ -39,6 +43,49 @@ test("isSolanaAddress needs base58 text that decodes to exactly 32 bytes", () =>
   assert.equal(isSolanaAddress(null as unknown as string), false);
 });
 
-test("DAY_MS is one day in milliseconds", () => {
-  assert.equal(DAY_MS, 86_400_000);
+const DAY_LITERAL = /86_?400_?000|24 \* 60 \* 60 \* 1000/;
+
+test("no source file but parse.ts spells out the length of a day, because DAY_MS is its one definition", () => {
+  const root = new URL("../", import.meta.url);
+  const files = ["lib", "app"].flatMap((dir) =>
+    readdirSync(new URL(`${dir}/`, root), { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.includes("__fixtures__"))
+      .map((file) => `${dir}/${file.replaceAll("\\", "/")}`),
+  );
+  assert.ok(files.length > 20);
+  const offenders = files.filter((file) => file !== "lib/parse.ts" && DAY_LITERAL.test(readFileSync(new URL(file, root), "utf8")));
+  assert.deepEqual(offenders, []);
+});
+
+test("mapLimited returns the results in the order of the items and runs at most limit calls at once", async () => {
+  let running = 0;
+  let peak = 0;
+  const results = await mapLimited([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 4, async (n) => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 10 - n));
+    running--;
+    return n * 2;
+  });
+  assert.deepEqual(results, [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]);
+  assert.equal(peak, 4);
+});
+
+test("mapLimited handles an empty list, a limit above the item count and a rejection", async () => {
+  assert.deepEqual(await mapLimited([], 4, async (n: number) => n), []);
+  assert.deepEqual(await mapLimited([1, 2], 10, async (n) => n + 1), [2, 3]);
+  await assert.rejects(
+    mapLimited([1, 2, 3], 2, async (n) => {
+      if (n === 2) throw new Error("boom");
+      return n;
+    }),
+    /boom/,
+  );
+});
+
+test("isRawAmount accepts a whole token amount from 1 to the u64 maximum, with no leading zero", () => {
+  for (const good of ["1", "9", "10", "212543375288", "18446744073709551615"]) assert.equal(isRawAmount(good), true, good);
+  const bad = ["0", "00", "01", "007", "-1", "+1", "1.5", "1e3", "0x10", " 1", "1 ", "", "18446744073709551616", "99999999999999999999999", "abc", "١٢"];
+  for (const text of bad) assert.equal(isRawAmount(text), false, JSON.stringify(text));
+  for (const other of [1, 5n, null, undefined, {}, []]) assert.equal(isRawAmount(other), false);
 });

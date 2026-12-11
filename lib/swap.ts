@@ -4,14 +4,14 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { intEnv, requireEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
-import { USDC_MINT, execute, getOrder, toRawUsdc, type ExecuteResult, type Order } from "./jupiter.ts";
+import { USDC_MINT, execute, getOrder, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { isStockMint } from "./mint-index.ts";
+import { isSolanaAddress } from "./parse.ts";
 import {
   getBalance,
   getBlockHeight,
   getSignatureStatus,
   isBlockhashValid,
-  isValidAddress,
   loadFeePayer,
   simulateAccounts,
   type SignatureStatus,
@@ -78,7 +78,6 @@ type Settling = { order: Pending; since: number };
 
 const PENDING_TTL_MS = 120000;
 const RESULT_TTL_MS = 600000;
-const BUY_AMOUNT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 const SELL_AMOUNT = /^[1-9][0-9]*$/;
 const U64_MAX = 18446744073709551615n;
 const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
@@ -212,13 +211,12 @@ function retake(keys: string[]): void {
 }
 
 /**
- * Buy: a USD decimal string with at most 6 decimals, turned into raw USDC by `toRawUsdc` (1 to 10000 USD).
+ * Buy: a USD decimal string with at most 6 decimals, turned into raw USDC by `parseUsd` (1 to 10000 USD).
  * Sell: a whole raw token amount from 1 to the u64 maximum.
  */
 function rawAmount(side: OrderInput["side"], amount: string): bigint {
   if (side === "buy") {
-    if (!BUY_AMOUNT.test(amount)) throw invalid("amount must be a USD amount with at most 6 decimals");
-    return toRawUsdc(Number(amount));
+    return parseUsd(amount);
   }
   if (!SELL_AMOUNT.test(amount) || BigInt(amount) > U64_MAX) throw invalid("amount must be a whole token amount");
   return BigInt(amount);
@@ -314,7 +312,7 @@ function placed(wallet: string): void {
  * order, so parallel calls of one wallet cannot pass the open-order limit together.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
-  if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
+  if (!isSolanaAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
   checkWallet(input.wallet, deps);
   const keys = takeCaps(input.wallet, deps);

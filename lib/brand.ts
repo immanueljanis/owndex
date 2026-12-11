@@ -49,7 +49,8 @@ type Raw = Record<string, any>;
 type Listed = { coinId: string; issuer: string; mint: string };
 
 const BRAND_TTL_MS = 60 * 1000;
-const DEGRADED_BRAND_TTL_MS = 10 * 1000;
+const PROBE_TTL_MS = 60 * 1000;
+const FAILED_PROBE_TTL_MS = 10 * 1000;
 const QUOTE_PROBE_AMOUNT = 1000000n;
 
 /**
@@ -137,41 +138,52 @@ function toVersion(listed: Listed, attributes: Raw | undefined): Version {
 }
 
 /**
- * Asks for a 1 USDC quote for each version that has a pool, one request after another,
- * because the keyless Jupiter limit is 0.5 requests per second.
- * A version is tradable when a quote returns an output amount above 0.
- * A quote that has no route or throws leaves that version not tradable and never fails the brand.
- * It returns true when at least one quote threw, because a throw is a failed probe and a no-route answer is a real answer.
+ * Asks Jupiter for a 1 USDC quote of one mint. The mint is tradable when the quote returns an output amount above 0.
+ * A quote that has no route or throws (a BUSY answer of the quote budget included) gives not tradable and never fails the brand.
+ * The answer is cached per mint: 60 seconds for an answer, a no-route answer included, and 10 seconds for a throw,
+ * because a throw is a failed probe that can pass, and a no-route answer is a real answer.
  */
-async function markTradable(versions: Version[], quote: typeof jupiterQuote): Promise<boolean> {
-  let threw = false;
+async function probe(mint: string, quote: typeof jupiterQuote): Promise<boolean> {
+  const { tradable } = await cached(
+    `probe:${mint}`,
+    (r) => (r.threw ? FAILED_PROBE_TTL_MS : PROBE_TTL_MS),
+    async () => {
+      try {
+        const result = await quote({ inputMint: USDC_MINT, outputMint: mint, amount: QUOTE_PROBE_AMOUNT });
+        return { tradable: result !== null && result.outAmount > 0n, threw: false };
+      } catch {
+        return { tradable: false, threw: true };
+      }
+    },
+  );
+  return tradable;
+}
+
+/**
+ * Returns copies of `versions` with `tradable` set from the probe of each version that has a pool, one request after another,
+ * because the keyless Jupiter limit is 0.5 requests per second. A version with no pool is not probed and stays not tradable.
+ */
+async function markTradable(versions: Version[], quote: typeof jupiterQuote): Promise<Version[]> {
+  const marked: Version[] = [];
   for (const version of versions) {
-    if (version.reserveUsd <= 0) continue;
-    try {
-      const result = await quote({ inputMint: USDC_MINT, outputMint: version.mint, amount: QUOTE_PROBE_AMOUNT });
-      version.tradable = result !== null && result.outAmount > 0n;
-    } catch {
-      version.tradable = false;
-      threw = true;
-    }
+    marked.push(version.reserveUsd > 0 ? { ...version, tradable: await probe(version.mint, quote) } : version);
   }
-  return threw;
+  return marked;
 }
 
 /**
  * Reads the holder count series of a token. The default window is 7 days, oldest point first.
  * A CoinGecko failure on this secondary figure gives nulls instead of failing the brand.
- * `failed` is true after UPSTREAM_ERROR, which can pass. It is false after NOT_FOUND, because a token with no chart is a final answer.
  */
-async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number | null; before: number | null; failed: boolean }> {
+async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number | null; before: number | null }> {
   try {
     const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/${mint}/holders_chart`, {}, { fetch: doFetch });
     const list = raw(raw(raw(body).data).attributes).token_holders_list;
     const counts = (Array.isArray(list) ? list : []).map((point) => toNumber(point?.[1]));
-    return { now: counts[counts.length - 1] ?? null, before: counts[0] ?? null, failed: false };
+    return { now: counts[counts.length - 1] ?? null, before: counts[0] ?? null };
   } catch (err) {
     if (err instanceof AppError && (err.code === "UPSTREAM_ERROR" || err.code === "NOT_FOUND")) {
-      return { now: null, before: null, failed: err.code === "UPSTREAM_ERROR" };
+      return { now: null, before: null };
     }
     throw err;
   }
@@ -179,9 +191,7 @@ async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number
 
 type BrandDeps = { fetch?: Fetch; quote: typeof jupiterQuote; now: () => number; loadRwaList: typeof loadRwaEntries };
 
-type LoadedBrand = { brand: BrandData; degraded: boolean };
-
-async function loadBrand(id: string, deps: BrandDeps): Promise<LoadedBrand> {
+async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<BrandData> {
   const list = await deps.loadRwaList({ fetch: deps.fetch });
   if (!list.some((entry) => entry.id === id)) throw new AppError("NOT_FOUND", "Unknown brand");
   const [rwaBody, chartBody] = await Promise.all([
@@ -197,12 +207,12 @@ async function loadBrand(id: string, deps: BrandDeps): Promise<LoadedBrand> {
   const onchain = listed.length > 0 ? await loadOnchain(listed.map((t) => t.mint), deps.fetch) : new Map<string, Raw>();
   const versions = listed.map((t) => toVersion(t, onchain.get(t.mint))).sort((a, b) => b.reserveUsd - a.reserveUsd);
   const top = versions[0] && versions[0].reserveUsd > 0 ? versions[0] : null;
-  const [holders, probeThrew] = await Promise.all([top ? loadHolders(top.mint, deps.fetch) : null, markTradable(versions, deps.quote)]);
+  const holders = top ? await loadHolders(top.mint, deps.fetch) : null;
 
   const market = raw(rwa.tokenized_market_data);
   const perps = raw(rwa.perps_market_data);
   const reserveUsd = top?.reserveUsd ?? 0;
-  const brand: BrandData = {
+  return {
     id,
     name: toText(rwa.name) ?? id,
     symbol: (toText(rwa.symbol) ?? id).toUpperCase(),
@@ -223,16 +233,17 @@ async function loadBrand(id: string, deps: BrandDeps): Promise<LoadedBrand> {
       perpsVolume24hUsd: toNumber(perps.volume_24h),
       perpsOpenInterestUsd: toNumber(perps.open_interest_24h),
     },
-    tradable: versions.some((v) => v.tradable),
+    tradable: false,
     attribution: ATTRIBUTION,
   };
-  return { brand, degraded: probeThrew || (holders?.failed ?? false) };
 }
 
 /**
- * Builds the data of one brand for the preview card and the answer cards, and caches it for 60 seconds.
- * A brand that is built while a Jupiter quote threw or the holders call failed is cached for 10 seconds only,
- * so a short Jupiter 429 does not hold a wrong `tradable: false` for a minute. A quote with no route is a real answer and keeps the 60 seconds.
+ * Builds the data of one brand for the preview card and the answer cards. The CoinGecko part is cached for 60 seconds per brand,
+ * also when the holders call failed. The `tradable` flags are not part of that cache: each version has its own Jupiter probe,
+ * cached per mint for 60 seconds for an answer and 10 seconds for a throw. So a short Jupiter 429 does not hold a wrong
+ * `tradable: false` for a minute and does not load the CoinGecko calls of the brand again. A quote with no route is a real answer.
+ * Each call returns a new object with new version objects, so the probe flags never reach the cached part.
  * An `id` that is not a lower-case slug throws INVALID_INPUT before any request, because it goes into a request path.
  * An id that is not in the cached RWA list throws NOT_FOUND before any CoinGecko request for that id,
  * so an unknown id costs no upstream call once the list is loaded. A CoinGecko failure throws UPSTREAM_ERROR.
@@ -250,6 +261,7 @@ export async function getBrand(id: string, deps: Partial<BrandDeps> = {}): Promi
     now: deps.now ?? Date.now,
     loadRwaList: deps.loadRwaList ?? loadRwaEntries,
   };
-  const { brand } = await cached(`brand:${id}`, (r) => (r.degraded ? DEGRADED_BRAND_TTL_MS : BRAND_TTL_MS), () => loadBrand(id, resolved));
-  return brand;
+  const brand = await cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
+  const versions = await markTradable(brand.versions, resolved.quote);
+  return { ...brand, versions, tradable: versions.some((v) => v.tradable) };
 }

@@ -4,8 +4,11 @@ import { readFileSync } from "node:fs";
 import { cacheSize, clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
+import bs58 from "bs58";
 import { AppError } from "./http.ts";
-import { loadMintIndex } from "./mint-index.ts";
+import { Keypair } from "@solana/web3.js";
+import { clearMintIndex, loadMintIndex } from "./mint-index.ts";
+import { createOrder, resetSwapState, type SwapDeps } from "./swap.ts";
 import { getWallet as getWalletLive } from "./wallet.ts";
 
 function fixture(name: string): any {
@@ -34,6 +37,7 @@ const savedKey = process.env.COINGECKO_API_KEY;
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
   clearCache();
+  clearMintIndex();
   clearRateLimits();
 });
 
@@ -48,7 +52,7 @@ function getWallet(address: string, deps: Parameters<typeof getWalletLive>[1] = 
   return getWalletLive(address, { getMintInfo: async () => ({ decimals: 8, uiMultiplier: 1 }), ...deps });
 }
 
-type Setup = { balances?: unknown; pnl?: unknown; balancesStatus?: number; pnlStatus?: number };
+type Setup = { balances?: unknown; pnl?: unknown; balancesStatus?: number; pnlStatus?: number; extraTokens?: unknown[] };
 
 function fakeFetch(setup: Setup = {}) {
   const calls: string[] = [];
@@ -60,7 +64,7 @@ function fakeFetch(setup: Setup = {}) {
     if (path === "/rwas/issuers/list") return Response.json(fixture("issuers-list.json"));
     if (path === "/rwas/issuers/xstocks-ecosystem") {
       const body = fixture("issuer-xstocks.json");
-      body.tokens.push(...STOCK_ROWS);
+      body.tokens.push(...STOCK_ROWS, ...(setup.extraTokens ?? []));
       return Response.json(body);
     }
     if (path.startsWith("/rwas/issuers/")) return Response.json({ id: path, name: path, tokens: [] });
@@ -238,7 +242,7 @@ test("getWallet gives the raw amount that a sell of the whole position sends, an
 });
 
 test("getWallet drops a stock row whose raw amount is missing or not a whole number", async () => {
-  for (const bad of [undefined, null, "", "12.5", "-5", "1e8", "0x10", " 5", "5 ", 500000000, "abc"]) {
+  for (const bad of [undefined, null, "", "12.5", "-5", "1e8", "0x10", " 5", "5 ", 500000000, "abc", "0", "007", "18446744073709551616", "99999999999999999999"]) {
     const balances = balancesWith((rows) => [...rows, koxRow({ balance_raw: bad })]);
     const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
     assert.equal(view.holdings.some((h) => h.mint === KOX), false, String(bad));
@@ -260,7 +264,11 @@ test("getWallet reads the USDC balance from a row that has no raw amount", async
   assert.equal(view.usdc, 850.061472);
 });
 
-test("getWallet gives shares as the amount in tokens times the scaled UI multiplier of the mint", async () => {
+function near(actual: number | null, expected: number): void {
+  assert.ok(actual !== null && Math.abs(actual - expected) < 1e-9, `${actual} is not near ${expected}`);
+}
+
+test("getWallet gives shares as the raw amount over 10 to the decimals of the mint, times the scaled UI multiplier", async () => {
   const reads: string[] = [];
   const getMintInfo: MintInfoRead = async (mint) => {
     reads.push(mint);
@@ -268,11 +276,32 @@ test("getWallet gives shares as the amount in tokens times the scaled UI multipl
   };
   const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
   assert.deepEqual([...reads].sort(), [...STOCK_MINTS].sort());
-  for (const h of view.holdings) {
-    assert.equal(h.shares, h.uiAmount * 1.0226);
-    assert.equal(h.uiAmount, Number(h.rawAmount) / 10 ** h.decimals);
-  }
-  assert.equal(view.holdings[0].shares, 2125.43375288 * 1.0226);
+  const byMint = new Map(view.holdings.map((h) => [h.mint, h]));
+  near(byMint.get(GOOGLX)?.shares ?? null, 2173.468555695088);
+  near(byMint.get(TSLAX)?.shares ?? null, 1231.774865362588);
+  assert.equal(view.holdings.length, 4);
+});
+
+test("getWallet takes shares from the raw amount, not from the float balance of CoinGecko", async () => {
+  const balances = balancesWith((rows) => [...rows, koxRow({ balance_raw: "500000000", balance: "5.0000001" })]);
+  const getMintInfo: MintInfoRead = async () => ({ decimals: 8, uiMultiplier: 1.5 });
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl, getMintInfo });
+  const kox = view.holdings.find((h) => h.mint === KOX);
+  assert.equal(kox?.uiAmount, 5.0000001);
+  assert.equal(kox?.shares, 7.5);
+});
+
+test("getWallet logs and gives null shares when the decimals of the mint differ from the decimals of CoinGecko", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const getMintInfo: MintInfoRead = async (mint) => (mint === TSLAX ? { decimals: 6, uiMultiplier: 1 } : { decimals: 8, uiMultiplier: 1 });
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  const byMint = new Map(view.holdings.map((h) => [h.mint, h]));
+  assert.equal(byMint.get(TSLAX)?.shares, null);
+  assert.equal(byMint.get(TSLAX)?.decimals, 8);
+  assert.equal(byMint.get(TSLAX)?.rawAmount, "120455199038");
+  near(byMint.get(GOOGLX)?.shares ?? null, 2125.43375288);
+  assert.equal(view.holdings.length, 4);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: mint decimals differ from CoinGecko, shares unknown"]]);
 });
 
 test("getWallet gives null shares for a mint whose read fails and keeps the holding", async () => {
@@ -306,4 +335,116 @@ test("getWallet reads no mint for a wallet with no stocks", async () => {
   };
   await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl, getMintInfo });
   assert.deepEqual(reads, []);
+});
+
+/**
+ * `count` more stock mints for a wallet: their token rows for the mint index and their balance rows.
+ */
+function manyStocks(count: number) {
+  const mints = Array.from({ length: count }, (_, i) => bs58.encode(new Uint8Array(32).fill(i + 1)));
+  const extraTokens = mints.map((mint, i) => ({ id: `extra-${i}-xstock`, symbol: `ex${i}`, name: `Extra ${i} xStock`, platforms: { solana: mint } }));
+  const balances = balancesWith((rows) => [
+    ...rows,
+    ...mints.map((mint, i) => koxRow({ address: mint, symbol: `EX${i}`, coingecko_coin_id: `extra-${i}-xstock` })),
+  ]);
+  return { mints, extraTokens, balances };
+}
+
+test("getWallet reads at most 4 mints at once", async () => {
+  const { extraTokens, balances } = manyStocks(12);
+  let running = 0;
+  let peak = 0;
+  const getMintInfo: MintInfoRead = async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running--;
+    return { decimals: 8, uiMultiplier: 1 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ extraTokens, balances }).impl, getMintInfo });
+  assert.equal(view.holdings.length, 16);
+  assert.equal(peak, 4);
+});
+
+test("getWallet logs one fixed line for each mint read that fails, without the mint or any upstream text", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const getMintInfo: MintInfoRead = async (mint) => {
+    if (mint === TSLAX || mint === NVDAX) throw new AppError("UPSTREAM_ERROR", "Solana RPC SECRET-UPSTREAM failed");
+    return { decimals: 8, uiMultiplier: 1 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  assert.equal(view.holdings.filter((h) => h.shares === null).length, 2);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: mint read failed, shares unknown"], ["wallet: mint read failed, shares unknown"]]);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /SECRET|Xs[A-Za-z0-9]{20}/);
+});
+
+test("getWallet logs nothing when every mint read works", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  await getWallet(WALLET, { fetch: fakeFetch().impl });
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("getWallet logs one line with the count of stock rows that it drops for a bad raw amount or bad decimals", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { mints, extraTokens, balances } = manyStocks(3);
+  const dropped = balancesWith(() => [
+    ...balances.data.attributes.balances,
+    koxRow({ balance_raw: "0" }),
+    koxRow({ decimals: 300 }),
+    { ...koxRow({}), address: USDC_MINT, balance_raw: undefined },
+    koxRow({ address: "11111111111111111111111111111111", balance_raw: "x" }),
+    koxRow({ balance_raw: "5", balance: "0" }),
+  ]);
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances: dropped, extraTokens }).impl });
+  assert.equal(view.holdings.length, 4 + mints.length);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["wallet: dropped 2 stock balance rows with a bad raw amount or decimals"]]);
+});
+
+test("getWallet logs nothing about dropped rows when every stock row is whole", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  await getWallet(WALLET, { fetch: fakeFetch().impl });
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("the raw amount of a holding passes the sell amount rule of a swap order, and a row that the wallet drops fails it", async () => {
+  const { mints, extraTokens, balances } = manyStocks(2);
+  const edge = balancesWith(() =>
+    balances.data.attributes.balances.map((row: any) => {
+      if (row.address === mints[0]) return { ...row, balance_raw: "1", balance: "0.00000001" };
+      if (row.address === mints[1]) return { ...row, balance_raw: "18446744073709551615", balance: "184467440737.09551615" };
+      return row;
+    }),
+  );
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances: edge, extraTokens }).impl });
+  assert.equal(view.holdings.length, 6);
+  const seen: bigint[] = [];
+  const deps = {
+    isStockMint: async () => true,
+    getOrder: async (p: { amount: bigint }) => {
+      seen.push(p.amount);
+      throw new AppError("NO_ROUTE", "stop after the amount check");
+    },
+    feePayer: Keypair.generate(),
+    dailyCap: 1000,
+    globalDailyCap: 1000,
+    maxOpenOrders: Number.POSITIVE_INFINITY,
+    now: () => Date.now(),
+    startedAt: 0,
+  } as unknown as SwapDeps;
+  resetSwapState();
+  for (const holding of view.holdings) {
+    await assert.rejects(createOrder({ wallet: OTHER_WALLET, side: "sell", mint: holding.mint, amount: holding.rawAmount }, deps), { code: "NO_ROUTE" }, holding.rawAmount);
+  }
+  assert.deepEqual(seen, view.holdings.map((h) => BigInt(h.rawAmount)));
+  const refused = ["0", "007", "18446744073709551616", "1.5", "-1", "1e3"];
+  for (const raw of refused) {
+    const rows = balancesWith((all) => [...all, koxRow({ balance_raw: raw })]);
+    const dropped = await getWallet(WALLET, { fetch: fakeFetch({ balances: rows }).impl });
+    assert.equal(dropped.holdings.some((h) => h.mint === KOX), false, raw);
+    await assert.rejects(createOrder({ wallet: OTHER_WALLET, side: "sell", mint: KOX, amount: raw }, deps), { code: "INVALID_INPUT" }, raw);
+    clearCache();
+    clearMintIndex();
+  }
+  assert.equal(seen.length, view.holdings.length);
+  resetSwapState();
 });

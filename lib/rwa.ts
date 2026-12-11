@@ -1,12 +1,13 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
+import { DAY_MS } from "./parse.ts";
 
 export type RwaEntry = { id: string; symbol: string; name: string; assetType: "stock" | "etf" };
 
 type RawEntry = { id?: unknown; symbol?: unknown; name?: unknown; asset_type?: unknown } | null;
 
-const LIST_TTL_MS = 24 * 60 * 60 * 1000;
+const LIST_TTL_MS = DAY_MS;
 const STOP_WORDS = new Set(
   "the inc incorporated corp corporation company co plc ltd limited group holdings sa ag nv".split(" "),
 );
