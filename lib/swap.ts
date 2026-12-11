@@ -100,8 +100,8 @@ const MIN_DEAD_AGE_MS = 90000;
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
  * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running
  * executes. `placing` counts, per wallet, the orders between the cap check and the signature, and a wallet key exists
- * only while one runs. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last pass
- * started.
+ * only while one runs. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last
+ * pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
