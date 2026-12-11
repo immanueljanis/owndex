@@ -31,6 +31,14 @@ const BRAND: BrandData = {
   tradable: false,
   attribution: "Data by CoinGecko",
 };
+/**
+ * The brand data as the prompt holds it: the whole `BrandData` JSON without the raw 1 year chart.
+ */
+function promptJson(brand: BrandData): string {
+  const { chart1y, ...rest } = brand;
+  return JSON.stringify(rest);
+}
+
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
@@ -141,10 +149,12 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   assert.equal(params.messages.length, 1);
   assert.equal(params.messages[0].role, "user");
   const content: string = params.messages[0].content;
-  assert.ok(content.includes(JSON.stringify(BRAND)));
+  assert.ok(content.includes(promptJson(BRAND)));
+  assert.doesNotMatch(content, /chart1y|1765086400000/);
+  assert.ok(content.includes("\"ifBought\":{\"fromTs\":1765000000000"));
   assert.ok(content.includes(QUESTION.question));
-  assert.ok(content.indexOf("brand_data") < content.indexOf(JSON.stringify(BRAND)));
-  assert.ok(content.indexOf(JSON.stringify(BRAND)) < content.indexOf(QUESTION.question));
+  assert.ok(content.indexOf("brand_data") < content.indexOf(promptJson(BRAND)));
+  assert.ok(content.indexOf(promptJson(BRAND)) < content.indexOf(QUESTION.question));
   assert.match(content, /<user_question>\s*Is this company growing\?\s*<\/user_question>\s*$/);
 });
 
@@ -431,7 +441,9 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(requests[0].body.model, "claude-opus-5-5");
   assert.equal(requests[0].body.max_tokens, 2048);
   assert.ok(requests[0].body.system.includes("Never tell the user to buy or sell."));
-  assert.ok(requests[0].body.messages[0].content.includes(JSON.stringify(brand)));
+  assert.ok(requests[0].body.messages[0].content.includes(promptJson(brand)));
+  assert.ok(brand.chart1y.length > 2);
+  assert.doesNotMatch(requests[0].body.messages[0].content, /chart1y/);
   assert.ok(requests[0].body.messages[0].content.includes(QUESTION.question));
 });
 
