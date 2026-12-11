@@ -89,3 +89,18 @@ test("isRawAmount accepts a whole token amount from 1 to the u64 maximum, with n
   for (const text of bad) assert.equal(isRawAmount(text), false, JSON.stringify(text));
   for (const other of [1, 5n, null, undefined, {}, []]) assert.equal(isRawAmount(other), false);
 });
+
+test("mapLimited starts no new call after a call rejects", async () => {
+  const started: number[] = [];
+  await assert.rejects(
+    mapLimited([1, 2, 3, 4, 5, 6, 7, 8], 2, async (n) => {
+      started.push(n);
+      await new Promise((resolve) => setTimeout(resolve, n === 2 ? 1 : 5));
+      if (n === 2) throw new Error("stop");
+      return n;
+    }),
+    /stop/,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(started, [1, 2]);
+});
