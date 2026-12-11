@@ -578,7 +578,7 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
   now = NOW + DAY_MS;
   await createOrder(buy("5", newWallet()), deps);
-  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 1 });
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0, settling: 0 });
 });
 
 test("a guard rejection logs its reason and keeps the response message generic", async () => {
@@ -1032,6 +1032,42 @@ test("a settle pass reads the block height once and looks up at most 20 orders",
   now += 5000;
   await settleOrders(deps);
   assert.deepEqual([heightReads, calls.status.length, swapStateSize().settling], [2, 25, 0]);
+});
+
+test("a settle pass takes its 20 from the orders past their height and drops a far-future order after 10 minutes", async () => {
+  let now = NOW;
+  let lastValid = 10 ** 9;
+  let heightDown = false;
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 100,
+    globalDailyCap: 100,
+    getBlockHeight: async () => {
+      if (heightDown) throw new AppError("UPSTREAM_ERROR", "rpc down");
+      return LAST_VALID + 1;
+    },
+    getOrder: async (p) => ({ ...orderFor(p), lastValidBlockHeight: lastValid }),
+  });
+  for (let i = 0; i < 20; i++) await createOrder(buy(), deps);
+  lastValid = LAST_VALID;
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual([calls.blockhash.length, calls.status.length], [1, 1]);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 20 });
+  now += 595000;
+  await settleOrders(deps);
+  assert.equal(swapStateSize().settling, 20);
+  now += 5000;
+  heightDown = true;
+  await settleOrders(deps);
+  assert.equal(swapStateSize().settling, 0);
+  assert.deepEqual(logged(), ["swap: settle pass failed: UPSTREAM_ERROR"]);
+  assert.deepEqual([calls.blockhash.length, calls.status.length], [1, 1]);
+  deps.dailyCap = 20;
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  deps.dailyCap = 21;
+  await createOrder(buy(), deps);
 });
 
 test("only one settle pass runs at a time", async () => {
