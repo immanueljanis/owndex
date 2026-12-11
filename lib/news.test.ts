@@ -124,7 +124,7 @@ test("getNews keeps at most 3 items", async () => {
   assert.ok(!("container" in params));
   assert.deepEqual(params.tools[0], { type: "web_search_20260318", name: "web_search", max_uses: 3 });
   assert.equal(params.tools[1].name, "report_news");
-  assert.equal(params.tools[1].strict, true);
+  assert.ok(!("strict" in params.tools[1]));
   assert.equal(params.tools[1].input_schema.additionalProperties, false);
   assert.deepEqual(params.tools[1].input_schema.properties.items.items.required, ["url", "whyItMatters"]);
   assert.equal(params.tools.length, 2);
