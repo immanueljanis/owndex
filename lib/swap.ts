@@ -501,14 +501,15 @@ async function settlePass(deps: SwapDeps, now: number): Promise<void> {
 /**
  * Starts a settle pass over the orders past their 2 minutes, or returns the pass that already runs, so only one pass
  * runs at a time. A new pass starts only 5 seconds or more after the last one started, so a flood of calls costs
- * one block height read per 5 seconds at most. Both swap calls start it when they end. It never rejects: a failed
+ * one block height read per 5 seconds at most. A clock that stepped back to before the last start lets the next pass
+ * start, so the throttle never stalls the list. Both swap calls start it when they end. It never rejects: a failed
  * pass goes to the server log with its error code, and its orders wait for the next pass.
  */
 export function settleOrders(deps: SwapDeps): Promise<void> {
   const now = deps.now();
   prune(now);
   if (settleRun) return settleRun;
-  if (settling.size === 0 || now - lastPassAt < SETTLE_INTERVAL_MS) return Promise.resolve();
+  if (settling.size === 0 || (now >= lastPassAt && now - lastPassAt < SETTLE_INTERVAL_MS)) return Promise.resolve();
   lastPassAt = now;
   const started: Promise<void> = settlePass(deps, now)
     .catch((err: unknown) => logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`))

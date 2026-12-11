@@ -1205,6 +1205,31 @@ test("a late Jupiter answer never replaces the landed result a settle pass store
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
 });
 
+test("a settle pass starts again after the clock steps back", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  const { deps } = fake({
+    now: () => now,
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return LAST_VALID;
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(heightReads, 1);
+  now -= 3600000;
+  await settleOrders(deps);
+  assert.equal(heightReads, 2);
+  now += 4999;
+  await settleOrders(deps);
+  assert.equal(heightReads, 2);
+  now += 1;
+  await settleOrders(deps);
+  assert.equal(heightReads, 3);
+});
+
 test("realSwapDeps reads the block height at finalized commitment", async () => {
   const saved = process.env.FEE_PAYER_SECRET_KEY;
   process.env.FEE_PAYER_SECRET_KEY = bs58.encode(Keypair.generate().secretKey);
