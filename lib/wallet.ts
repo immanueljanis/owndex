@@ -4,10 +4,16 @@ import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
 import { USDC_MINT } from "./jupiter.ts";
 import { loadMintIndex } from "./mint-index.ts";
 import { isSolanaAddress, toNumber } from "./parse.ts";
+import { getMintInfo as readMintInfo } from "./solana.ts";
 
 /**
  * One tokenized stock that a wallet holds.
- * `uiAmount` is the `balance` field of the CoinGecko balances row, the amount in whole tokens.
+ * `uiAmount` is the `balance` field of the CoinGecko balances row. It counts tokens (`rawAmount` / 10^`decimals`), not shares,
+ * because a token of a scaled UI mint stands for `uiMultiplier` shares.
+ * `rawAmount` is the `balance_raw` field, the whole number of the smallest token units, as text. A "Sell 100%" order sends it
+ * as its `amount`, so the order never rounds a float. `decimals` is the `decimals` field of the row.
+ * `shares` is `uiAmount` times the scaled UI multiplier of the mint, the number of shares the position is worth.
+ * It is null when the mint read fails, so a client must not use it for a sell.
  * `valueUsd` is the `value_usd` field, and it is null when CoinGecko cannot price the token.
  * `pnlUsd` is the `unrealized_pnl_usd` field of the PnL row of the same mint, the gain or loss on the position the wallet still holds.
  * It is null when the PnL call fails or has no unrealized value for the mint.
@@ -20,6 +26,9 @@ export type Holding = {
   symbol: string;
   name: string;
   uiAmount: number;
+  rawAmount: string;
+  decimals: number;
+  shares: number | null;
   valueUsd: number | null;
   pnlUsd: number | null;
 };
@@ -38,6 +47,10 @@ export type WalletView = {
 
 const WALLET_TTL_MS = 30 * 1000;
 const PNL_PAGE_SIZE = 300;
+const RAW_AMOUNT = /^\d+$/;
+const MAX_DECIMALS = 255;
+
+type WalletDeps = { fetch?: Fetch; getMintInfo?: typeof readMintInfo };
 
 function listOf(body: any, name: "balances" | "token_stats"): any[] | null {
   const list = body?.data?.attributes?.[name];
@@ -62,7 +75,22 @@ async function loadUnrealizedPnl(address: string, doFetch?: Fetch): Promise<Map<
   return unrealized;
 }
 
-async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView> {
+function toDecimals(value: unknown): number | null {
+  const n = toNumber(value);
+  return n !== null && Number.isInteger(n) && n >= 0 && n <= MAX_DECIMALS ? n : null;
+}
+
+async function loadShares(mint: string, uiAmount: number, read: typeof readMintInfo): Promise<number | null> {
+  try {
+    return uiAmount * (await read(mint)).uiMultiplier;
+  } catch (err) {
+    if (err instanceof AppError) return null;
+    throw err;
+  }
+}
+
+async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView> {
+  const doFetch = deps.fetch;
   const [body, unrealized, index] = await Promise.all([
     cgGet<unknown>(`/onchain/wallets/${address}/balances`, { networks: "solana" }, { fetch: doFetch }),
     loadUnrealizedPnl(address, doFetch),
@@ -70,7 +98,7 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
   ]);
   const balances = listOf(body, "balances");
   if (balances === null) throw new AppError("UPSTREAM_ERROR", "CoinGecko wallet response invalid");
-  const holdings: Holding[] = [];
+  const rows: Array<Omit<Holding, "shares">> = [];
   let usdc = 0;
   for (const row of balances) {
     const uiAmount = toNumber(row?.balance) ?? 0;
@@ -80,17 +108,25 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
     }
     const info = index.get(row?.address);
     if (!info || uiAmount <= 0) continue;
-    holdings.push({
+    const decimals = toDecimals(row.decimals);
+    if (typeof row.balance_raw !== "string" || !RAW_AMOUNT.test(row.balance_raw) || decimals === null) continue;
+    rows.push({
       mint: info.mint,
       rwaId: info.rwaId,
       coinId: info.coinId,
       symbol: info.symbol,
       name: info.name,
       uiAmount,
+      rawAmount: row.balance_raw,
+      decimals,
       valueUsd: toNumber(row.value_usd),
       pnlUsd: unrealized.get(info.mint) ?? null,
     });
   }
+  const read = deps.getMintInfo ?? readMintInfo;
+  const holdings: Holding[] = await Promise.all(
+    rows.map(async (row) => ({ ...row, shares: await loadShares(row.mint, row.uiAmount, read) })),
+  );
   holdings.sort((a, b) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
   const totalUsd = holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0);
   return { address, holdings, totalUsd, usdc, attribution: ATTRIBUTION };
@@ -100,14 +136,16 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
  * Reads the tokenized stocks, the USDC balance and the PnL of one Solana wallet.
  * The address is checked with `isSolanaAddress` first, so a bad address throws INVALID_INPUT before any cache lookup or upstream call.
  * One uncached call makes 2 CoinGecko calls, balances and PnL (`networks=solana`, `per_page=300` for the PnL), plus the mint index when it has expired.
- * A holding is a balance row whose mint the mint index knows as a stock mint. Rows with a zero balance are dropped.
+ * A holding is a balance row whose mint the mint index knows as a stock mint. Rows with a zero balance are dropped,
+ * and so is a row without a `balance_raw` of digits only or without `decimals` that is a whole number from 0 to 255.
+ * `shares` of each holding comes from `getMintInfo`, the cached mint read that the best pick also uses, and is null when that read fails.
  * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
  * A failed balances call, or a body without a balance list, throws UPSTREAM_ERROR.
  * A failed PnL call keeps every holding and sets each `pnlUsd` to null. It logs nothing.
  * The result is cached for 30 seconds per address. A failed load is not cached.
  * The cache only grows by addresses that reach CoinGecko, and the process-wide CoinGecko budget bounds those calls.
  */
-export function getWallet(address: string, deps: { fetch?: Fetch } = {}): Promise<WalletView> {
+export function getWallet(address: string, deps: WalletDeps = {}): Promise<WalletView> {
   if (!isSolanaAddress(address)) return Promise.reject(new AppError("INVALID_INPUT", "address must be a Solana address"));
-  return cached(`wallet:${address}`, WALLET_TTL_MS, () => loadWallet(address, deps.fetch));
+  return cached(`wallet:${address}`, WALLET_TTL_MS, () => loadWallet(address, deps));
 }
