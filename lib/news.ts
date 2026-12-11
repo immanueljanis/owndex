@@ -19,6 +19,7 @@ const DEFAULT_AI_DAILY_CAP = 2000;
 const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
 const MAX_TEXT_LENGTH = 200;
+const MAX_URL_LENGTH = 2048;
 const MAX_TOKENS = 8192;
 const REQUEST_TIMEOUT_MS = 90_000;
 const REPORT_TOOL = "report_news";
@@ -79,12 +80,16 @@ function httpsHost(url: string): string | null {
 }
 
 /**
- * Adds every result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
+ * Adds every usable result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
+ * A result is usable when its url is a string of at most 2048 characters and its title is a string.
  */
 function collectResults(content: Block[], results: Map<string, SearchResult>): void {
   for (const block of content) {
     if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
-    for (const result of block.content) if (!results.has(result.url)) results.set(result.url, result);
+    for (const result of block.content) {
+      if (typeof result.url !== "string" || result.url.length > MAX_URL_LENGTH || typeof result.title !== "string") continue;
+      if (!results.has(result.url)) results.set(result.url, result);
+    }
   }
 }
 
@@ -107,7 +112,7 @@ function toItems(content: Block[], results: Map<string, SearchResult>): NewsItem
       title: cleanText(result.title, MAX_TEXT_LENGTH),
       url: result.url,
       source,
-      publishedAt: cleanText(result.page_age ?? "", MAX_TEXT_LENGTH) || null,
+      publishedAt: typeof result.page_age === "string" ? cleanText(result.page_age, MAX_TEXT_LENGTH) || null : null,
       whyItMatters: why,
     });
     if (items.length === MAX_ITEMS) break;
