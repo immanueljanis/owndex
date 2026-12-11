@@ -1,3 +1,4 @@
+import { isIPv6 } from "node:net";
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 
@@ -49,6 +50,28 @@ export function clientIp(req: Request): string {
 }
 
 /**
+ * Turns a client address into the key that the limits count.
+ * An IPv4 address, an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, which gives the key of its IPv4 address) and any text that is not an address stay as they are.
+ * An IPv6 address becomes its /64 prefix, written as `first:four:groups::/64` in lower case, because one subscriber often holds a whole /64
+ * and can take any address in it, so a limit per full address would be no limit.
+ * A zone suffix (`%eth0`) is dropped first.
+ */
+export function ipKey(ip: string): string {
+  const bare = ip.split("%")[0];
+  if (!isIPv6(bare)) return ip;
+  const tail = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(bare);
+  const mapped = /^(?:0{0,4}:){2,5}ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(bare);
+  if (mapped) return mapped[1];
+  const words = tail ? tail[2].split(".").map(Number) : [];
+  const text = tail ? `${tail[1]}${((words[0] << 8) | words[1]).toString(16)}:${((words[2] << 8) | words[3]).toString(16)}` : bare;
+  const [head, rest] = text.split("::");
+  const left = head ? head.split(":") : [];
+  const right = rest ? rest.split(":") : [];
+  const groups = rest === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
+  return `${groups.slice(0, 4).map((group) => parseInt(group, 16).toString(16)).join(":")}::/64`;
+}
+
+/**
  * Returns the origin (scheme, lower-case host, port) of a URL string, or undefined when it does not parse or has an opaque origin.
  */
 function originOf(value: string): string | undefined {
@@ -79,12 +102,12 @@ function isCrossSite(req: Request): boolean {
 /**
  * Guards a public route. A cross-site browser request throws FORBIDDEN before it can spend any address limit.
  * Then it applies the per-address limit: `limit` calls per `windowMs` (default 120 per 60 seconds) for each route name and client address.
- * The counter key is always `route:address`.
+ * The counter key is always `route:key`, where the key comes from `ipKey`: the address for IPv4 and the /64 prefix for IPv6.
  * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
  */
 export function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000): void {
   if (isCrossSite(req)) throw new AppError("FORBIDDEN", "Cross-site request refused");
-  if (!rateLimit(`${route}:${clientIp(req)}`, limit, windowMs, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
+  if (!rateLimit(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
 }
 
 /**
