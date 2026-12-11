@@ -30,14 +30,16 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | Variable | Required | What it does |
 | --- | --- | --- |
 | `COINGECKO_API_KEY` | Required | CoinGecko Pro API key. The server sends it in the `x-cg-pro-api-key` header. Without it, every route that reads CoinGecko answers `CONFIG_MISSING`. |
-| `ANTHROPIC_API_KEY` | Required for `/api/detect` | Key for the Claude call that reads a photo. Without it, `/api/detect` answers `CONFIG_MISSING`. |
+| `ANTHROPIC_API_KEY` | Required for `/api/detect` and `/api/news/{id}` | Key for the Claude calls that read a photo and find news. Without it, both routes answer `CONFIG_MISSING`. |
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
 | `SOLANA_RPC_URL` | Optional locally, required in production | Solana RPC endpoint. Empty means the public mainnet-beta endpoint. Production must set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
 | `JUPITER_API_KEY` | Optional | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows 0.5 requests per second. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
-| `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Default 2000. |
+| `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Detect and news calls both count. Default 2000. A used-up budget answers `BUSY` (503). |
 | `DETECT_MODEL` | Optional | Claude model for brand detection. Default `claude-opus-5-5`. |
+| `NEWS_DAILY_CAP` | Optional | Most Claude calls for company news per UTC day. Default 200. Each call also spends one `AI_DAILY_CAP` unit. A used-up budget answers `BUSY` (503). |
+| `NEWS_MODEL` | Optional | Claude model for company news. Default `claude-opus-5-5`. |
 | `FEE_PAYER_MAX_LOSS_LAMPORTS` | Optional | Most lamports the fee wallet may lose in one simulated swap. Default 5000000. |
 | `SPONSOR_GLOBAL_DAILY_CAP` | Optional | Most sponsored swaps for all wallets per UTC day. Default 200. |
 | `BASE_URL` | Optional | Server address for `scripts/smoke.ts` only. Default `http://localhost:3000`. |
@@ -55,6 +57,7 @@ Each limit counts requests per client IP address. A request over the limit gets 
 | GET | `/api/brand/{id}` | The data of one brand. It holds the price and changes, the 1 year chart, the "if you bought" figure and every Solana version with its pool size. It also holds the liquidity level, holders, perps volume and a `tradable` flag. Jupiter decides `tradable`. | 120 per minute |
 | GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd` (1 to 10000), the other versions and the saving. | 120 per minute |
 | GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. | 30 per minute |
+| GET | `/api/news/{id}` | Up to 3 news items from the last 30 days about one brand: `{ items: [{ title, url, source, publishedAt, whyItMatters }] }`. Claude finds them with web search. Each `url` is the exact link of a search result. `title`, `source` and `publishedAt` come from that result. `publishedAt` is the age text of the search, for example "2 days ago", or null. `whyItMatters` is one plain sentence from Claude. An empty list is a valid answer. | 30 per minute |
 | POST | `/api/detect` | The brand, parent company, ticker and item price that a photo shows. When a stock matches, it also returns that stock, its price and a `tradable` flag. Body: `{ image: { base64, mediaType } }`. `mediaType` is `image/jpeg`, `image/png` or `image/webp`. `base64` has at most 2,000,000 characters. | 60 per minute and 200 per day |
 | POST | `/api/swap/order` | A swap transaction that the fee wallet has signed, for the user to sign. Body: `{ wallet, side, mint, amount }`. | 20 per hour |
 | POST | `/api/swap/execute` | The result of the swap after the server sends the signed transaction to Jupiter. Body: `{ requestId, signedTransaction }`. | 120 per minute |
@@ -93,7 +96,7 @@ The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`).
 
 All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`). A call that would pass the budget is not sent, and the route answers `BUSY` with status 503. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
 
-Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/best/{id}`, `/api/wallet/{address}` and `/api/detect`. The web client must show that credit wherever the data appears.
+Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/best/{id}`, `/api/wallet/{address}` and `/api/detect`. The web client must show that credit wherever the data appears. The body of `/api/news/{id}` holds no CoinGecko data, so it has no attribution field.
 
 | Route | CoinGecko endpoints | Cache time |
 | --- | --- | --- |
@@ -102,6 +105,7 @@ Every response body that holds CoinGecko data carries `"attribution": "Data by C
 | `/api/best/{id}` | The same calls as `/api/brand/{id}`. Jupiter quotes give the shares of the best pick. The CoinGecko price of the brand is the reference for the unit check and the saving. | 60 seconds for the brand data |
 | `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below | 30 seconds per address |
 | `/api/detect` | `/rwas/list` to match the detected brand, then the brand calls above for the price and the `tradable` flag | The list 24 hours. The brand data 60 seconds. |
+| `/api/news/{id}` | `/rwas/list` (rejects an unknown id before any Claude call) | The list 24 hours. The news answer 6 hours per brand, an empty answer included. |
 | `/api/swap/order` | The mint index below, to refuse a mint that is not a tokenized stock | 24 hours |
 
 The mint index lists every Solana mint of every tokenized stock. The wallet route uses it to find the stocks in a wallet. The swap route uses it to check a mint.
@@ -187,7 +191,8 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys and a short list of public keys. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every route has a per-IP limit. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
 - A request that a browser sends from another site gets 403 `FORBIDDEN`. When `APP_ORIGIN` is set, a request with another `Origin` header also gets 403.
-- CoinGecko and Claude calls have a budget for the whole server. Sponsored swaps have a daily cap. RPC and Jupiter calls have only the per-IP limits.
+- CoinGecko and Claude calls have a budget for the whole server. News has its own daily budget inside the Claude budget. A used-up budget answers `BUSY` (503). Sponsored swaps have a daily cap. RPC and Jupiter calls have only the per-IP limits.
+- A news link comes only from a web search result of the same request, never from model text.
 - Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
 - Every answer that an API route builds has `Cache-Control: no-store`.
 - Input is checked once at the route boundary: ids, addresses, amounts and body size. A bad value gets 400, not 500.
