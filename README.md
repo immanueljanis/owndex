@@ -6,4 +6,157 @@ Point your phone camera at something you buy. Owndex finds the company behind it
 
 Built for the Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track.
 
-Status: work in progress. Setup steps, "How CoinGecko API is used" and "How Solana is used" come with the first release.
+This repository holds the server, a Next.js 16 app with a JSON API under `/api`. The web interface is not part of it yet.
+
+## Setup
+
+1. Install Node 24 or later.
+2. Run `npm install`.
+3. Copy `.env.example` to `.env` and fill in the values. See [Environment](#environment).
+4. Run `npm run dev`. The API listens on `http://localhost:3000`.
+5. Run `npm run check` before a commit. It runs the unit tests, the production build and the secret search.
+
+To test a running server by hand:
+
+1. Run `npm run build`, then `npm start`.
+2. In a second terminal, run `node scripts/smoke.ts`. Set `BASE_URL` when the server does not use `http://localhost:3000`.
+3. The script calls the search, brand, best and wallet routes. It checks the status, the `Cache-Control: no-store` header, the CoinGecko attribution and one expected value per route. It exits with code 1 when a check fails. It sends no swap request.
+
+## Environment
+
+Every variable is read on the server. Never put a real value in a tracked file.
+
+| Variable | Required | What it does |
+| --- | --- | --- |
+| `COINGECKO_API_KEY` | Required | CoinGecko Pro API key. The server sends it in the `x-cg-pro-api-key` header. Without it, every route that reads CoinGecko answers `CONFIG_MISSING`. |
+| `ANTHROPIC_API_KEY` | Required for `/api/detect` | Key for the Claude call that reads a photo. Without it, `/api/detect` answers `CONFIG_MISSING`. |
+| `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
+| `SOLANA_RPC_URL` | Optional locally, required in production | Solana RPC endpoint. Empty means the public mainnet-beta endpoint. Production must set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
+| `JUPITER_API_KEY` | Optional | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows 0.5 requests per second. |
+| `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
+| `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
+| `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Default 2000. |
+| `DETECT_MODEL` | Optional | Claude model for brand detection. Default `claude-opus-5-5`. |
+| `FEE_PAYER_MAX_LOSS_LAMPORTS` | Optional | Most lamports the fee wallet may lose in one simulated swap. Default 5000000. |
+| `SPONSOR_GLOBAL_DAILY_CAP` | Optional | Most sponsored swaps for all wallets per UTC day. Default 200. |
+| `BASE_URL` | Optional | Server address for `scripts/smoke.ts` only. Default `http://localhost:3000`. |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | Optional | Public app id for the login of the web app. The server does not read it. |
+
+A cap variable that is empty, zero, negative or not a whole number falls back to its default.
+
+## API routes
+
+Each limit counts requests per client IP address. A request over the limit gets 429 `RATE_LIMITED`.
+
+| Method | Path | Returns | Limit per IP |
+| --- | --- | --- | --- |
+| GET | `/api/search?q=` | Up to 8 tokenized stocks and ETFs whose name or symbol matches `q` (1 to 60 characters). | 120 per minute |
+| GET | `/api/brand/{id}` | The data of one brand: price and changes, the 1 year chart, the "if you bought" figure, every Solana version with its pool size, the liquidity level, holders, perps volume and a `tradable` flag. | 120 per minute |
+| GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd` (1 to 10000), the other versions and the saving. | 120 per minute |
+| GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. | 30 per minute |
+| POST | `/api/detect` | The brand, parent company, ticker and item price that a photo shows. When a stock matches, it also returns that stock, its price and a `tradable` flag. Body: `{ image: { base64, mediaType } }`. | 60 per minute and 200 per day |
+| POST | `/api/swap/order` | A swap transaction that the fee wallet has signed, for the user to sign. Body: `{ wallet, side, mint, amount }`. | 20 per hour |
+| POST | `/api/swap/execute` | The result of the swap after the server sends the signed transaction to Jupiter. Body: `{ requestId, signedTransaction }`. | 120 per minute |
+
+Every success body is the data object. Every body that holds CoinGecko data has `"attribution": "Data by CoinGecko"`.
+
+Every error has the same body:
+
+```json
+{ "error": { "code": "INVALID_INPUT", "message": "..." } }
+```
+
+| Code | HTTP status |
+| --- | --- |
+| `INVALID_INPUT` | 400 |
+| `NOT_FOUND` | 404 |
+| `UNKNOWN_MINT` | 400 |
+| `AMOUNT_TOO_SMALL` | 400 |
+| `NO_ROUTE` | 409 |
+| `SPONSOR_LIMIT` | 429 |
+| `RATE_LIMITED` | 429 |
+| `GUARD_REJECTED` | 422 |
+| `ORDER_NOT_FOUND` | 404 |
+| `ORDER_EXPIRED` | 410 |
+| `TX_MISMATCH` | 400 |
+| `INSUFFICIENT_FUNDS` | 400 |
+| `FORBIDDEN` | 403 |
+| `UPSTREAM_ERROR` | 502 |
+| `BUSY` | 503 |
+| `CONFIG_MISSING` | 500 |
+| `INTERNAL` | 500 |
+
+## How CoinGecko API is used
+
+The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`). The browser never calls it. The key stays on the server and goes only in the `x-cg-pro-api-key` header, never in a URL.
+
+All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`). A call that would pass the budget is not sent, and the route answers `BUSY` with status 503. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
+
+| Route | CoinGecko endpoints | Cache time |
+| --- | --- | --- |
+| `/api/search` | `/rwas/list` | 24 hours. The search runs in memory on the cached list. |
+| `/api/brand/{id}` | `/rwas/list` (rejects an unknown id before any other call), `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` | The list 24 hours. The whole brand answer 60 seconds per brand. |
+| `/api/best/{id}` | The same calls as `/api/brand/{id}`. The prices of the versions come from Jupiter, not from CoinGecko. | 60 seconds for the brand data |
+| `/api/wallet/{address}` | `/onchain/wallets/{address}/balances` with `networks=solana`, `/onchain/wallets/{address}/pnl` with `networks=solana` and `per_page=300`, and the mint index below | 30 seconds per address |
+| `/api/detect` | `/rwas/list` to match the detected brand, then the brand calls above for the price and the `tradable` flag | The list 24 hours. The brand data 60 seconds. |
+| `/api/swap/order` | The mint index below, to refuse a mint that is not a tokenized stock | 24 hours |
+
+The mint index lists every Solana mint of every tokenized stock. It calls `/rwas/issuers/list` and then `/rwas/issuers/{id}` for each issuer, four at a time. It also uses the cached `/rwas/list` to link each token to its brand. The wallet route uses it to find the stocks in a wallet. The swap route uses it to check a mint. A complete index is cached for 24 hours. An index that lacks an issuer because its request failed is cached for 10 minutes. An index with no mint is not cached and gives `UPSTREAM_ERROR`.
+
+How the data is used:
+
+- Price, 24 hour change and perps figures come from `/rwas/{id}`.
+- The 7 day change, the 1 year change and the "if you bought" figure come from the chart. A chart shorter than one year gives `sinceFirstPoint: true`.
+- Pool size, price per version and holders come from the onchain endpoints. A stock with no pool or no price gets `tradable: false` and liquidity level `none`.
+- Wallet holdings come from the balances and PnL endpoints. A failed PnL call keeps the holdings and sets each `pnlUsd` to `null`.
+
+## How Solana is used
+
+A user buys or sells a tokenized stock for USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`, 6 decimals) on Solana mainnet. The swap goes through Jupiter Swap V2 (`https://api.jup.ag/swap/v2`).
+
+**Swap flow**
+
+1. `POST /api/swap/order` asks Jupiter for an order. The user's wallet is the `taker`. The server's fee wallet is the `payer`.
+2. The server checks the transaction with the fee payer guard below. Then it signs it as the fee payer.
+3. The user signs the transaction in their wallet.
+4. `POST /api/swap/execute` checks that the signed transaction is the one the server signed. It reads the signature status on chain. Then it sends the transaction to Jupiter `/execute`, which lands it.
+
+The quotes for the preview and the best price use `GET /order` without a `taker`. They are cached for 20 seconds. Orders use the Metis router.
+
+**The user needs no SOL.** The fee wallet pays the network fee. It also pays the rent of the user's first token account for a stock. The user pays only in the token they sell, which is USDC for a buy.
+
+**Fee payer guard.** The fee wallet signs a transaction that Jupiter built, so the server checks it first.
+
+- The transaction may call only these programs: Compute Budget, Associated Token Account, SPL Token, Token-2022, System and Jupiter v6.
+- It needs exactly two signatures, from the fee wallet and the user.
+- The fee wallet may appear in only one instruction. That instruction must create an associated token account, and the fee wallet only funds it. No other instruction may list the fee wallet, so no program can spend its SOL beyond the network fee and that one rent payment.
+- A System instruction that advances a durable nonce is refused.
+- The server simulates the transaction on the RPC. The fee wallet may lose at most `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000, which is 0.005 SOL). A failed simulation is a refusal.
+- A refusal returns `GUARD_REJECTED` with a fixed message. The reason goes to the server log only.
+
+**Measured cost.** A real sponsored order cost the fee wallet 802727 lamports in a mainnet simulation. That is 10000 for the signature fee, 2202 for the priority fee and 790525 for the rent of the user's new token account.
+
+**Caps.**
+
+- One wallet may order 10 sponsored swaps per UTC day.
+- All wallets together may order `SPONSOR_GLOBAL_DAILY_CAP` swaps per UTC day (default 200).
+- A signed order keeps its slots until it settles. A swap that lands keeps them.
+- An order that never lands gives its slots back. The server calls an order dead only after the finalized block height passed its last valid block height, the blockhash is expired at finalized commitment, and the signature is not in the transaction history.
+- The same `requestId` sent twice, at the same time or later, makes one Jupiter call and returns the same result.
+
+**Token-2022 stock mints.** The stock tokens use the Token-2022 program with the scaled UI amount extension. The raw token amount is not the number of shares. The server reads the mint with `getAccountInfo` and takes the decimals and the multiplier from `scaledUiAmountConfig`. It uses the new multiplier from its effective time on. The mint data is cached for 1 hour. Shares are `raw amount / 10^decimals * multiplier`. `/api/best` uses this to compare the versions of one stock.
+
+**Other RPC calls.** The server also calls `getBalance`, `simulateTransaction`, `getSignatureStatuses` with transaction history, `getBlockHeight` and `isBlockhashValid`. The cap refund depends on history, so production needs an RPC node that keeps it.
+
+**Known limits.** Caps, pending orders and caches live in process memory. A restart resets them. Run one server process.
+
+## Security
+
+- Keys stay on the server. Every read of an environment variable goes through `lib/env.ts`, which imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
+- `npm run check` searches every tracked file and the build output for each `.env` value of 8 or more characters. It fails when it finds one, and it prints file paths only.
+- Every route has a per-IP limit. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
+- A request that a browser sends from another site gets 403 `FORBIDDEN`. When `APP_ORIGIN` is set, a request with another `Origin` header also gets 403.
+- Every paid upstream has a budget for the whole server: CoinGecko per minute, Claude per day and sponsored swaps per day.
+- Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
+- Every response has `Cache-Control: no-store`.
+- Input is checked once at the route boundary: ids, addresses, amounts and body size. A bad value gets 400, not 500.
