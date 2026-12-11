@@ -1,4 +1,4 @@
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
@@ -178,4 +178,55 @@ test("loadMintIndex throws UPSTREAM_ERROR when the issuer list is not a list", a
     loadMintIndex({ fetch: fakeFetch({ issuers: { error: "x" } }).impl }),
     (err) => err instanceof AppError && err.code === "UPSTREAM_ERROR",
   );
+});
+
+const PARTIAL_MS = 600000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ZZZ = "XsZzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+
+function issuerListCalls(calls: string[]): number {
+  return calls.filter((url) => url.includes("/rwas/issuers/list")).length;
+}
+
+test("loadMintIndex reloads a partial index after 10 minutes and a complete one only after 24 hours", async () => {
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    const partial = fakeFetch({
+      failIds: ["xstocks-ecosystem"],
+      tokensById: { "dinari-ecosystem": [{ id: "zzz-xstock", symbol: "zzzx", name: "Zzz xStock", platforms: { solana: ZZZ } }] },
+    });
+    const first = await loadMintIndex({ fetch: partial.impl });
+    assert.equal(first.has(KOX), false);
+    assert.equal(first.has(ZZZ), true);
+    mock.timers.tick(PARTIAL_MS - 1);
+    await loadMintIndex({ fetch: partial.impl });
+    assert.equal(issuerListCalls(partial.calls), 1);
+    mock.timers.tick(2);
+    const healed = fakeFetch();
+    const second = await loadMintIndex({ fetch: healed.impl });
+    assert.equal(issuerListCalls(healed.calls), 1);
+    assert.equal(second.has(KOX), true);
+
+    mock.timers.tick(PARTIAL_MS + 1);
+    await loadMintIndex({ fetch: healed.impl });
+    assert.equal(issuerListCalls(healed.calls), 1);
+    mock.timers.tick(DAY_MS - PARTIAL_MS - 1);
+    await loadMintIndex({ fetch: healed.impl });
+    assert.equal(issuerListCalls(healed.calls), 2);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("loadMintIndex does not treat a skipped invalid issuer id as a failed issuer", async () => {
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    const fake = fakeFetch({ issuers: [...fixture("issuers-list.json"), { id: "../evil", name: "Evil" }] });
+    await loadMintIndex({ fetch: fake.impl });
+    mock.timers.tick(PARTIAL_MS + 1);
+    await loadMintIndex({ fetch: fake.impl });
+    assert.equal(issuerListCalls(fake.calls), 1);
+  } finally {
+    mock.timers.reset();
+  }
 });

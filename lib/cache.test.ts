@@ -1,4 +1,4 @@
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { cached, clearCache } from "./cache.ts";
 
@@ -54,4 +54,36 @@ test("cached keeps keys apart", async () => {
   const b = await cached("b", 1000, async () => "B");
   assert.equal(a, "A");
   assert.equal(b, "B");
+});
+
+test("cached takes the ttl from the loaded value when the ttl is a function", async () => {
+  mock.timers.enable({ apis: ["Date"] });
+  try {
+    let calls = 0;
+    const load = async () => ({ n: ++calls, short: calls === 1 });
+    const ttlOf = (v: { short: boolean }) => (v.short ? 10 : 1000);
+    assert.equal((await cached("k", ttlOf, load)).n, 1);
+    mock.timers.tick(9);
+    assert.equal((await cached("k", ttlOf, load)).n, 1);
+    mock.timers.tick(2);
+    assert.equal((await cached("k", ttlOf, load)).n, 2);
+    mock.timers.tick(999);
+    assert.equal((await cached("k", ttlOf, load)).n, 2);
+    mock.timers.tick(2);
+    assert.equal((await cached("k", ttlOf, load)).n, 3);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("cached shares an in-flight load whose ttl is a function", async () => {
+  let calls = 0;
+  const load = async () => {
+    calls++;
+    await sleep(5);
+    return "v";
+  };
+  const results = await Promise.all([cached("k", () => 1000, load), cached("k", () => 1000, load)]);
+  assert.deepEqual(results, ["v", "v"]);
+  assert.equal(calls, 1);
 });

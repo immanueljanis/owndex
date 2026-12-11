@@ -16,6 +16,7 @@ export type MintInfo = {
 type Issuer = { id: string; name: string };
 
 const INDEX_TTL_MS = 24 * 60 * 60 * 1000;
+const PARTIAL_INDEX_TTL_MS = 10 * 60 * 1000;
 const CONCURRENCY = 4;
 const ISSUER_ID = /^[a-z0-9-]{1,100}$/;
 const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -81,10 +82,13 @@ function addTokens(index: Map<string, MintInfo>, issuer: Issuer, body: any, rwaL
  * An issuer id that is not a plain lower-case slug is skipped, because it goes into a request path.
  * An issuer whose request fails is skipped, so one bad issuer does not hide the other mints.
  * An index with no mint throws UPSTREAM_ERROR and is not cached, so a total outage does not stick for 24 hours.
- * When two issuers list one mint, the issuer first in the issuer list wins. The index is cached for 24 hours.
+ * When two issuers list one mint, the issuer first in the issuer list wins.
+ * A complete index is cached for 24 hours.
+ * An index built while at least one issuer request failed is cached for 10 minutes only,
+ * so a short outage of one issuer does not hide its mints for a day.
  */
-export function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<string, MintInfo>> {
-  return cached("mint:index", INDEX_TTL_MS, async () => {
+export async function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<string, MintInfo>> {
+  const { index } = await cached("mint:index", (r) => (r.partial ? PARTIAL_INDEX_TTL_MS : INDEX_TTL_MS), async () => {
     const [issuerBody, rwaList] = await Promise.all([
       cgGet<unknown>("/rwas/issuers/list", {}, { fetch: deps.fetch }),
       loadRwaList(deps),
@@ -101,8 +105,9 @@ export function loadMintIndex(deps: { fetch?: Fetch } = {}): Promise<Map<string,
     const index = new Map<string, MintInfo>();
     issuers.forEach((issuer, i) => addTokens(index, issuer, bodies[i], rwaList));
     if (index.size === 0) throw new AppError("UPSTREAM_ERROR", "CoinGecko issuer lists held no Solana mint");
-    return index;
+    return { index, partial: bodies.includes(null) };
   });
+  return index;
 }
 
 /**
