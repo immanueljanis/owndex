@@ -23,6 +23,14 @@
     "@types/react-dom": "^19",
     "typescript": "^5"
   },
+  "overrides": {
+    "jayson": {
+      "ws": "7.5.14"
+    },
+    "rpc-websockets": {
+      "ws": "8.23.1"
+    }
+  },
   "engines": {
     "node": ">=20.9"
   }
