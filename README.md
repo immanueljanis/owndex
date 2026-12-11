@@ -33,9 +33,10 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `ANTHROPIC_API_KEY` | Required for `/api/detect`, `/api/news/{id}` and `/api/ask` | Key for the Claude calls that read a photo, find news and answer questions. Without it, detect and ask answer `CONFIG_MISSING`. News then gives only CoinGecko items, and answers `CONFIG_MISSING` when it finds none. |
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
 | `SOLANA_RPC_URL` | Required for the swap routes | Solana RPC endpoint. Without it, both swap routes answer `CONFIG_MISSING`. The other routes then use the public mainnet-beta endpoint. Set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
-| `JUPITER_API_KEY` | Optional | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows 0.5 requests per second. |
+| `JUPITER_API_KEY` | Required in production | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows about 30 calls per minute (0.5 requests per second) for the whole server. A busy server then gets Jupiter 429 answers, and its brands show as not tradable. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
+| `CG_DAILY_CAP` | Optional | Most CoinGecko calls the whole server sends per UTC day. Default 15000. A used-up budget answers `BUSY` (503). |
 | `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Detect, news and ask calls all count. Default 2000. A used-up budget answers `BUSY` (503). |
 | `DETECT_MODEL` | Optional | Claude model for brand detection. Default `claude-opus-5-5`. |
 | `NEWS_DAILY_CAP` | Optional | Most Claude calls for company news per UTC day. Default 200. Each call also spends one `AI_DAILY_CAP` unit. News calls Claude only when CoinGecko gives fewer than 3 items. A used-up budget answers `BUSY` (503), or gives only the CoinGecko items when there are some. |
@@ -101,7 +102,7 @@ Every error has the same body:
 
 The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`). The browser never calls it. The key stays on the server and goes only in the `x-cg-pro-api-key` header, never in a URL.
 
-All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`). A call that would pass the budget is not sent, and the route answers `BUSY` with status 503. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
+All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`) and 15000 per UTC day (`CG_DAILY_CAP`). A call that would pass a budget is not sent, and the route answers `BUSY` with status 503. The minute budget is checked first, so a call that it refuses does not use a daily unit. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. Error messages never carry the CoinGecko body.
 
 Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/best/{id}`, `/api/wallet/{address}`, `/api/detect` and `/api/ask`. The body of `/api/news/{id}` carries it when the list holds a CoinGecko item. The web client must show that credit wherever the data appears. A news body with web items only has no attribution field.
 
