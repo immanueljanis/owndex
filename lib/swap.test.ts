@@ -727,7 +727,7 @@ test("settling keeps the count of an order that landed, with or without an error
   }
 });
 
-test("settling gives up after 3 failed lookups and keeps the count", async () => {
+test("settling gives up on an unknown order 10 minutes after it entered the list and keeps the count", async () => {
   let now = NOW;
   let lookup: SwapDeps["getSignatureStatus"] = async () => {
     throw new AppError("UPSTREAM_ERROR", "rpc down");
@@ -735,17 +735,46 @@ test("settling gives up after 3 failed lookups and keeps the count", async () =>
   const { deps } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => LAST_VALID + 1, getSignatureStatus: (s) => lookup(s) });
   await createOrder(buy(), deps);
   now += 120000;
-  for (let pass = 1; pass <= 2; pass++) {
-    await settleOrders(deps);
-    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 }, `pass ${pass}`);
-    now += 5000;
-  }
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  now += 595000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 1 });
+  now += 5000;
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
   lookup = async () => null;
   now += 5000;
   await settleOrders(deps);
   await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("a short RPC outage never drops an order from the settle list", async () => {
+  let now = NOW;
+  let down = true;
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: async () => {
+      if (down) throw new AppError("UPSTREAM_ERROR", "rpc down");
+      return null;
+    },
+  });
+  const garbage = { requestId: "bad id!", signedTransaction: "" };
+  await createOrder(buy(), deps);
+  now += 120000;
+  for (let call = 0; call < 3; call++) {
+    await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+    await settleOrders(deps);
+    assert.equal(swapStateSize().settling, 1, `call ${call}`);
+    now += 5000;
+  }
+  down = false;
+  await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await createOrder(buy(), deps);
 });
 
 test("settling waits on a processed order and gives the caps back once it is not found", async () => {
