@@ -6,7 +6,7 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { getBalance, getMintInfo, getSignatureStatus, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import { getBalance, getMintInfo, getSignatureStatus, isBlockhashValid, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -326,5 +326,32 @@ test("getSignatureStatus maps a malformed result to UPSTREAM_ERROR", async () =>
   for (const result of results) {
     const { impl } = fakeFetch(() => rpcReply(result));
     await assert.rejects(getSignatureStatus(SIGNATURE, { fetch: impl }), isAppError("UPSTREAM_ERROR", /signature status/));
+  }
+});
+
+const BLOCKHASH = bs58.encode(new Uint8Array(32).fill(3));
+
+test("isBlockhashValid asks at finalized commitment and returns the value", async () => {
+  for (const value of [true, false]) {
+    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value }));
+    assert.equal(await isBlockhashValid(BLOCKHASH, { fetch: impl }), value);
+    assert.equal(calls.length, 1);
+    assert.equal(sentBody(calls).method, "isBlockhashValid");
+    assert.deepEqual(sentBody(calls).params, [BLOCKHASH, { commitment: "finalized" }]);
+  }
+});
+
+test("isBlockhashValid maps a malformed result to UPSTREAM_ERROR", async () => {
+  const results = [
+    null,
+    true,
+    { context: { slot: 1 } },
+    { context: { slot: 1 }, value: null },
+    { context: { slot: 1 }, value: "false" },
+    { context: { slot: 1 }, value: 0 },
+  ];
+  for (const result of results) {
+    const { impl } = fakeFetch(() => rpcReply(result));
+    await assert.rejects(isBlockhashValid(BLOCKHASH, { fetch: impl }), isAppError("UPSTREAM_ERROR", /blockhash/));
   }
 });
