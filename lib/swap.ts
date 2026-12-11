@@ -666,30 +666,37 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
  * counts again, a kept one stays kept and its result follows the chain). Not found from a node at or past the check's
  * slot gives the counts back once. An unknown outcome (an order signed less than 90 s ago, which a pass sees only after
  * the clock stepped back, a valid blockhash, a failed blockhash check, an answer without a slot, a lookup from an
- * earlier slot, a failed lookup or a processed status) waits for a later pass. Apart from a landing, an order that left
- * the list meanwhile (ended or dropped) stays as it is.
+ * earlier slot, a failed lookup or a processed status) waits for a later pass, and when the order entered the list 10
+ * minutes or more before `now` (the time the pass started), it leaves the list after this check with its counts kept.
+ * Thus the give-up drops a ready order only after a check found it still unknown. Apart from a landing, an order that
+ * left the list meanwhile (ended or dropped) stays as it is.
  */
-async function settleOne(id: string, entry: Settling, deps: SwapDeps): Promise<void> {
+async function settleOne(id: string, entry: Settling, now: number, deps: SwapDeps): Promise<void> {
   const checkSlot = await expiredAt(entry.order, deps);
   const found = checkSlot === null ? undefined : await lookup(entry.order, deps);
   if (found?.value?.landed) landed(id, entry.order, found.value.err, deps);
   else if (settling.get(id) !== entry) return;
   else if (checkSlot !== null && notFoundSince(found, checkSlot)) expire(id, entry.order, deps);
+  else if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
 }
 
 /**
- * One settle pass. First, with no RPC call, every order that entered the list 10 minutes or more before `now` (the
- * time the pass started) leaves it with its counts kept, whatever its block height, so an order whose outcome stays
- * unknown never stays for ever. Then one block height read, and the 20 oldest orders whose `lastValidBlockHeight` is
- * below that height, one blockhash check and one status lookup each at most. Orders whose height is still valid wait
- * without a lookup and never take a batch slot, so they cannot stall the orders behind them.
+ * One settle pass. First one block height read: when it fails, the whole pass ends with nothing dropped. An order whose
+ * `lastValidBlockHeight` is at or above that height is not ready: it waits without an RPC call, and when it entered the
+ * list 10 minutes or more before `now` (the time the pass started), it leaves with its counts kept, so a far-future
+ * height never keeps an order for ever. The 20 oldest ready orders (`lastValidBlockHeight` below the height) then get
+ * one blockhash check and one status lookup each at most (`settleOne`). Orders that are not ready never take a batch
+ * slot, so they cannot stall the orders behind them.
  */
 async function settlePass(deps: SwapDeps, now: number): Promise<void> {
-  for (const [id, entry] of settling) if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
-  const ready = [...settling].filter(([, entry]) => entry.order.lastValidBlockHeight < height).slice(0, SETTLE_BATCH);
-  for (const [id, entry] of ready) await settleOne(id, entry, deps);
+  const ready: [string, Settling][] = [];
+  for (const [id, entry] of settling) {
+    if (entry.order.lastValidBlockHeight < height) ready.push([id, entry]);
+    else if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
+  }
+  for (const [id, entry] of ready.slice(0, SETTLE_BATCH)) await settleOne(id, entry, now, deps);
 }
 
 /**
