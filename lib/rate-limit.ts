@@ -1,3 +1,5 @@
+import { AppError } from "./http.ts";
+
 const MAX_KEYS = 10000;
 
 const windows = new Map<string, { end: number; count: number }>();
@@ -39,4 +41,12 @@ export function rateLimitSize(): number {
 export function clientIp(req: Request): string {
   const forwarded = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
   return forwarded || req.headers.get("x-real-ip")?.trim() || "local";
+}
+
+/**
+ * Applies the per-address limit of the public read routes: 120 calls per 60 seconds for each route name and client address.
+ * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
+ */
+export function enforceRateLimit(req: Request, route: string): void {
+  if (!rateLimit(`${route}:${clientIp(req)}`, 120, 60000, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
 }
