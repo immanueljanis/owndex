@@ -3,10 +3,11 @@ import { json, readJson, toResponse } from "../../../lib/http.ts";
 import { enforceRateLimit } from "../../../lib/rate-limit.ts";
 
 /**
- * Body: `{ id, question }`, at most 4096 bytes. Each address may call it 20 times per minute and 100 times per day, because
- * each call costs one Claude request. Without the day limit, one address could use the whole default `ask` budget of 500
- * calls per day in about 25 minutes.
- * Imports use relative paths, not `@/lib`, because lib/ask.test.ts loads this route under `node --test`, which cannot resolve the alias.
+ * Body: `{ id, question }`, at most 4096 bytes. Each address may call it 20 times per minute and 100 times per day,
+ * because each call costs one Claude request. Without the day limit, one address could use the whole default `ask`
+ * budget of 500 calls per day in about 25 minutes.
+ * Imports use relative paths, not `@/lib`, because lib/ask.test.ts loads this route under `node --test`,
+ * which cannot resolve the alias.
  */
 export async function POST(req: Request): Promise<Response> {
   try {
