@@ -46,12 +46,12 @@ after(() => {
 
 /**
  * One public route. `call` sends a request that the route refuses as bad input after its guards, so no upstream call can happen.
- * `ownLimit` is the per-minute limit of the route itself (the hour for a swap order). `upstream` is true for a route that can reach
+ * `ownLimit` is the per-minute limit of the route itself (the hour for a swap order), or null for a route whose only limit is the shared one. `upstream` is true for a route that can reach
  * CoinGecko or Jupiter and so spends the shared per-address upstream limit as well. `expected` is the status of a call inside its limits.
  */
 type RouteCase = {
   name: string;
-  ownLimit: number;
+  ownLimit: number | null;
   upstream: boolean;
   expected: number;
   call(headers: Record<string, string>): Promise<Response>;
@@ -71,8 +71,8 @@ function post(path: string, headers: Record<string, string>): Request {
 
 const ROUTES: RouteCase[] = [
   { name: "search", ownLimit: 120, upstream: false, expected: 400, call: (h) => search(get("/api/search?q=", h)) },
-  { name: "brand", ownLimit: 120, upstream: true, expected: 400, call: (h) => brand(get("/api/brand/BAD", h), paramsOf({ id: "BAD" })) },
-  { name: "best", ownLimit: 120, upstream: true, expected: 400, call: (h) => best(get("/api/best/BAD?usd=5", h), paramsOf({ id: "BAD" })) },
+  { name: "brand", ownLimit: null, upstream: true, expected: 400, call: (h) => brand(get("/api/brand/BAD", h), paramsOf({ id: "BAD" })) },
+  { name: "best", ownLimit: null, upstream: true, expected: 400, call: (h) => best(get("/api/best/BAD?usd=5", h), paramsOf({ id: "BAD" })) },
   { name: "wallet", ownLimit: 30, upstream: true, expected: 400, call: (h) => wallet(get("/api/wallet/abc", h), paramsOf({ address: "abc" })) },
   { name: "detect", ownLimit: 60, upstream: false, expected: 400, call: (h) => detect(post("/api/detect", h)) },
   { name: "ask", ownLimit: 20, upstream: true, expected: 400, call: (h) => ask(post("/api/ask", h)) },
@@ -85,7 +85,7 @@ const UPSTREAM_ROUTES = ROUTES.filter((route) => route.upstream);
 const SWAP_ROUTES = ROUTES.filter((route) => route.name.startsWith("swap"));
 
 function effectiveLimit(route: RouteCase): number {
-  return route.upstream ? Math.min(route.ownLimit, UPSTREAM_LIMIT) : route.ownLimit;
+  return Math.min(route.ownLimit ?? Infinity, route.upstream ? UPSTREAM_LIMIT : Infinity);
 }
 
 function from(ip: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -144,9 +144,9 @@ test("the routes that can reach CoinGecko or Jupiter share one limit of 30 calls
 test("a call that its own route limit refuses spends no unit of the shared upstream limit", async () => {
   const askRoute = UPSTREAM_ROUTES.find((route) => route.name === "ask")!;
   const brandRoute = UPSTREAM_ROUTES.find((route) => route.name === "brand")!;
-  for (let i = 0; i < askRoute.ownLimit; i++) assert.equal((await askRoute.call(from("203.0.113.7"))).status, 400);
+  for (let i = 0; i < askRoute.ownLimit!; i++) assert.equal((await askRoute.call(from("203.0.113.7"))).status, 400);
   for (let i = 0; i < 10; i++) assert.equal((await askRoute.call(from("203.0.113.7"))).status, 429);
-  for (let i = 0; i < UPSTREAM_LIMIT - askRoute.ownLimit; i++) {
+  for (let i = 0; i < UPSTREAM_LIMIT - askRoute.ownLimit!; i++) {
     assert.equal((await brandRoute.call(from("203.0.113.7"))).status, 400);
   }
   assert.equal((await brandRoute.call(from("203.0.113.7"))).status, 429);
@@ -194,4 +194,44 @@ test("a call inside every limit spends one unit of the own day limit and one of 
   assert.equal((await askRoute.call(from("203.0.113.11"))).status, 400);
   assert.equal(rateLimit("ask-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
   assert.equal(rateLimit("upstream-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
+});
+
+test("brand and best have no limit of their own: the shared limit is their limit", async () => {
+  for (const name of ["brand", "best"]) {
+    const route = UPSTREAM_ROUTES.find((r) => r.name === name)!;
+    assert.equal((await route.call(from("203.0.113.12"))).status, 400);
+    assert.equal(rateLimit(`${name}:203.0.113.12`, 1, 60000, Date.now()), true, name);
+  }
+  assert.equal(rateLimit("upstream:203.0.113.12", 1, 60000, Date.now()), false);
+  assert.equal(rateLimit("upstream-day:203.0.113.12", 1, DAY_MS, Date.now()), false);
+});
+
+function fixtureText(name: string): string {
+  return readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");
+}
+
+function answerFor(input: Parameters<typeof fetch>[0]): Response {
+  const url = new URL(String(input));
+  if (url.hostname === "api.jup.ag") return new Response(fixtureText("jup-quote-kox.json"));
+  if (url.hostname !== "pro-api.coingecko.com") return new Response(fixtureText("mint-kox.json"));
+  const path = url.pathname.replace("/api/v3", "");
+  if (path === "/rwas/coca-cola") return new Response(fixtureText("rwa-coca-cola.json"));
+  if (path === "/rwas/coca-cola/market_chart") return new Response(fixtureText("chart-coca-cola.json"));
+  if (path.startsWith("/onchain/networks/solana/tokens/multi/")) return new Response(fixtureText("sol-tokens-coca-cola.json"));
+  if (path.endsWith("/holders_chart")) return new Response(fixtureText("holders-kox.json"));
+  return Response.json({ error: "not found" }, { status: 404 });
+}
+
+test("search, brand and best send Cache-Control: no-store on a 200 answer too", async () => {
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => answerFor(input)) as typeof fetch;
+  const calls = [
+    search(get("/api/search?q=coca", from("203.0.113.13"))),
+    brand(get("/api/brand/coca-cola", from("203.0.113.13")), paramsOf({ id: "coca-cola" })),
+    best(get("/api/best/coca-cola?usd=5", from("203.0.113.13")), paramsOf({ id: "coca-cola" })),
+  ];
+  for (const res of await Promise.all(calls)) {
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal((await res.json()).attribution, "Data by CoinGecko");
+  }
 });

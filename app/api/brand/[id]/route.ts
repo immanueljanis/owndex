@@ -1,10 +1,12 @@
 import { getBrand } from "../../../../lib/brand.ts";
 import { json, toResponse } from "../../../../lib/http.ts";
-import { enforceRateLimit, enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
+import { enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
 
+/**
+ * Has no limit of its own: the shared upstream limit (30 per minute, 1000 per day) is stricter than any own limit could be.
+ */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
-    enforceRateLimit(req, "brand");
     enforceUpstreamLimit(req);
     const { id } = await ctx.params;
     return json(await getBrand(id));
