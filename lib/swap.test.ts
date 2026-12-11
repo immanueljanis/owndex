@@ -1,4 +1,4 @@
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
@@ -17,6 +17,8 @@ const SUCCESS: ExecuteResult = { status: "Success", signature: "5ig", code: 0, e
 const feePayer = Keypair.generate();
 const user = Keypair.generate();
 const wallet = user.publicKey.toBase58();
+const GUARD_MESSAGE = "Swap transaction failed the fee payer check";
+const log = mock.method(console, "error", () => {});
 
 type OrderParams = Parameters<SwapDeps["getOrder"]>[0];
 
@@ -91,7 +93,14 @@ function newWallet(): string {
   return Keypair.generate().publicKey.toBase58();
 }
 
-beforeEach(() => resetSwapState());
+function logged(): string[] {
+  return log.mock.calls.map((call) => call.arguments.join(" "));
+}
+
+beforeEach(() => {
+  resetSwapState();
+  log.mock.resetCalls();
+});
 
 test("createOrder rejects a bad wallet, mint and amount", async () => {
   const { deps, calls } = fake();
@@ -417,3 +426,31 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   await createOrder(buy("5", newWallet()), deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
 });
+
+test("a guard rejection logs its reason and keeps the response message generic", async () => {
+  const reason = `fee payer would lose 9000000 lamports ${"x".repeat(300)}`;
+  await assert.rejects(createOrder(buy(), fake({ checkLoss: async () => ({ ok: false, reason }) }).deps), { code: "GUARD_REJECTED", message: GUARD_MESSAGE });
+  await assert.rejects(createOrder(buy(), fake({}, MEMO).deps), { code: "GUARD_REJECTED", message: GUARD_MESSAGE });
+  const lines = logged();
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].startsWith("swap: guard rejected: fee payer would lose 9000000 lamports"));
+  assert.ok(lines[0].length <= "swap: ".length + 200);
+  assert.ok(lines[1].startsWith(`swap: guard rejected: program ${MEMO.toBase58()} is not allowed`));
+});
+
+test("executeOrder never returns Jupiter's error text and logs it, cut to 200 characters", async () => {
+  const upstreamText = `Simulation failed: custom program error 0x1771 ${"y".repeat(400)}`;
+  const failed = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1000, error: upstreamText }) });
+  const a = await ordered(failed.deps);
+  const result = await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, failed.deps);
+  assert.deepEqual(result, { status: "Failed", signature: "f4il", code: -1000, error: "The swap failed", requestId: a.requestId });
+  assert.doesNotMatch(JSON.stringify(result), /Simulation failed/);
+  const lines = logged();
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].startsWith(`swap: order ${a.requestId} failed with code -1000: Simulation failed: custom program error 0x1771`));
+  assert.ok(lines[0].length <= "swap: ".length + 200);
+  const succeeded = fake({ execute: async () => ({ ...SUCCESS, error: "note from upstream" }) });
+  const b = await ordered(succeeded.deps, Keypair.generate());
+  assert.equal((await executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, succeeded.deps)).error, null);
+});
+
