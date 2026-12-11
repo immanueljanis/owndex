@@ -329,3 +329,22 @@ test("parseUsd rejects text that is not a plain USD decimal with INVALID_INPUT",
 test("parseUsd rejects an amount under 1 USD with AMOUNT_TOO_SMALL", () => {
   for (const text of ["0", "0.99", "0.5", "0.000001"]) assert.throws(() => parseUsd(text), { code: "AMOUNT_TOO_SMALL" }, text);
 });
+
+const NO_QUOTE_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
+
+test("getOrder logs one fixed line when a payer order finds no quotes, without any upstream text", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const body = { ...sbuxxNoRoute.body, error: "Failed to get quotes", errorMessage: UPSTREAM_TEXT };
+  const { impl } = fakeFetch(() => Response.json(body, { status: sbuxxNoRoute.status }));
+  await assert.rejects(getOrder(orderArgs, { fetch: impl }), isAppError("NO_ROUTE", /no route/i));
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [[NO_QUOTE_LOG]]);
+});
+
+test("a quote without a payer that finds no route, and an empty order transaction, log nothing", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const noRoute = fakeFetch(() => Response.json(sbuxxNoRoute.body, { status: sbuxxNoRoute.status }));
+  assert.equal(await quote({ inputMint: USDC_MINT, outputMint: KOX_MINT, amount: 1000000n }, { fetch: noRoute.impl }), null);
+  const empty = fakeFetch(() => Response.json({ ...orderBody, transaction: "" }));
+  await assert.rejects(getOrder(orderArgs, { fetch: empty.impl }), isAppError("NO_ROUTE", /no transaction/));
+  assert.equal(log.mock.calls.length, 0);
+});
