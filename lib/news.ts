@@ -23,6 +23,11 @@ const MAX_TOKENS = 8192;
 const REQUEST_TIMEOUT_MS = 90_000;
 const REPORT_TOOL = "report_news";
 
+/**
+ * The web search server tool and the client tool that carries the answer. `report_news` has no `strict: true`: strict tools
+ * are structured outputs, which the API rejects with a 400 together with citations, and web search text carries citations.
+ * `toItems` checks every field of the input instead.
+ */
 const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
   { type: "web_search_20260318", name: "web_search", max_uses: 3 },
   {
@@ -30,7 +35,6 @@ const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
     description:
       "Reports the news to the app. Call it once, after your searches, with up to 3 items about the company from the last 30 days, most important first. " +
       "Call it with an empty list when you find no such news.",
-    strict: true,
     input_schema: {
       type: "object",
       properties: {
