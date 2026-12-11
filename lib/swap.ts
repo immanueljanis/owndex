@@ -214,7 +214,7 @@ function retake(keys: string[]): void {
  */
 function rawAmount(side: OrderInput["side"], amount: string): bigint {
   if (side === "buy") {
-    return parseUsd(amount);
+    return parseUsd(amount, "amount");
   }
   if (!isRawAmount(amount)) throw invalid("amount must be a whole token amount");
   return BigInt(amount);
