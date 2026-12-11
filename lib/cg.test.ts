@@ -1,20 +1,30 @@
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import { cgGet, type Fetch } from "./cg.ts";
+import { clearRateLimits } from "./rate-limit.ts";
 
 const savedKey = process.env.COINGECKO_API_KEY;
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
+  delete process.env.CG_MINUTE_CAP;
   clearCache();
+  clearRateLimits();
 });
 
 after(() => {
+  delete process.env.CG_MINUTE_CAP;
   if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
   else process.env.COINGECKO_API_KEY = savedKey;
 });
+
+const MIDDLE_OF_A_MINUTE = Date.UTC(2026, 11, 11, 12, 0, 30);
+
+function freezeTime(t: TestContext): void {
+  t.mock.timers.enable({ apis: ["Date"], now: MIDDLE_OF_A_MINUTE });
+}
 
 function fakeFetch(handler: (url: string) => Response | Promise<Response>) {
   const calls: { url: string; init?: RequestInit }[] = [];
@@ -110,4 +120,61 @@ test("cgGet caches by full url only when ttlMs is set", async () => {
   await cgGet("/b", {}, { fetch: impl });
   await cgGet("/b", {}, { fetch: impl });
   assert.equal(calls.length, 4);
+});
+
+test("cgGet stops at the CoinGecko budget", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  await cgGet("/a", { n: 1 }, { fetch: impl });
+  await cgGet("/a", { n: 2 }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 3 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet spends the budget once for a cached url and not at all for a hit", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 5; i++) await cgGet("/a", { n: 1 }, { fetch: impl, ttlMs: 60000 });
+  await cgGet("/a", { n: 2 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 2);
+  await assert.rejects(cgGet("/a", { n: 3 }, { fetch: impl, ttlMs: 60000 }), isAppError("BUSY", /busy/i));
+  await cgGet("/a", { n: 1 }, { fetch: impl, ttlMs: 60000 });
+  assert.equal(calls.length, 2);
+});
+
+test("cgGet allows 400 upstream calls a minute by default", async (t) => {
+  freezeTime(t);
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  for (let i = 0; i < 400; i++) await cgGet("/a", { n: i }, { fetch: impl });
+  await assert.rejects(cgGet("/a", { n: 400 }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 400);
+});
+
+test("concurrent callers that share one cgGet load spend the budget once", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  const opts = { fetch: impl, ttlMs: 60000 };
+  const results = await Promise.all(Array.from({ length: 5 }, () => cgGet("/a", { n: 1 }, opts)));
+  assert.deepEqual(results, Array(5).fill({ ok: true }));
+  assert.equal(calls.length, 1);
+  await cgGet("/a", { n: 2 }, opts);
+  assert.equal(calls.length, 2);
+  await assert.rejects(cgGet("/a", { n: 3 }, opts), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 2);
+});
+
+test("a BUSY rejection is not cached, so the same call works in the next window", async (t) => {
+  freezeTime(t);
+  process.env.CG_MINUTE_CAP = "1";
+  const { impl, calls } = fakeFetch(() => Response.json({ ok: true }));
+  const opts = { fetch: impl, ttlMs: 600000 };
+  await cgGet("/a", { n: 1 }, opts);
+  await assert.rejects(cgGet("/a", { n: 2 }, opts), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 1);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 60000);
+  assert.deepEqual(await cgGet("/a", { n: 2 }, opts), { ok: true });
+  assert.equal(calls.length, 2);
 });

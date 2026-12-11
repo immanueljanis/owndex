@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
+import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import { isStockMint, loadMintIndex, stripIssuerWords } from "./mint-index.ts";
 
@@ -17,6 +18,7 @@ const savedKey = process.env.COINGECKO_API_KEY;
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
   clearCache();
+  clearRateLimits();
 });
 
 after(() => {

@@ -11,7 +11,9 @@ export type ErrorCode =
   | "ORDER_EXPIRED"
   | "TX_MISMATCH"
   | "INSUFFICIENT_FUNDS"
+  | "FORBIDDEN"
   | "UPSTREAM_ERROR"
+  | "BUSY"
   | "CONFIG_MISSING"
   | "INTERNAL";
 
@@ -28,7 +30,9 @@ export const STATUS: Record<ErrorCode, number> = {
   ORDER_EXPIRED: 410,
   TX_MISMATCH: 400,
   INSUFFICIENT_FUNDS: 400,
+  FORBIDDEN: 403,
   UPSTREAM_ERROR: 502,
+  BUSY: 503,
   CONFIG_MISSING: 500,
   INTERNAL: 500,
 };
@@ -43,8 +47,14 @@ export class AppError extends Error {
   }
 }
 
+/**
+ * Builds a JSON response. It sets `Cache-Control: no-store` unless the caller sets a Cache-Control header,
+ * so no browser or shared cache keeps an API answer by accident.
+ */
 export function json(data: unknown, init?: ResponseInit): Response {
-  return Response.json(data, init);
+  const headers = new Headers(init?.headers);
+  if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
+  return Response.json(data, { ...init, headers });
 }
 
 /**
