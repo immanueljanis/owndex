@@ -1,0 +1,268 @@
+import { PublicKey, VersionedTransaction, type Keypair } from "@solana/web3.js";
+import { AppError } from "./http.ts";
+import { intEnv } from "./env.ts";
+import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
+import { USDC_MINT, execute, getOrder, toRawUsdc, type ExecuteResult, type Order } from "./jupiter.ts";
+import { isStockMint } from "./mint-index.ts";
+import { getBalance, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+
+export type OrderInput = { wallet: string; side: "buy" | "sell"; mint: string; amount: string };
+
+export type SignedOrder = { requestId: string; transaction: string; outAmount: string; lastValidBlockHeight: number };
+
+export type SwapDeps = {
+  isStockMint(m: string): Promise<boolean>;
+  getOrder: typeof getOrder;
+  execute: typeof execute;
+  feePayer: Keypair;
+  checkStructure: typeof checkStructure;
+  checkLoss(tx: VersionedTransaction): Promise<GuardResult>;
+  getBlockHeight(): Promise<number>;
+  now(): number;
+  dailyCap: number;
+  globalDailyCap: number;
+};
+
+type SwapResult = ExecuteResult & { requestId: string };
+
+type Pending = { wallet: string; message: string; payerSignature: string; lastValidBlockHeight: number; expiresAt: number };
+
+const PENDING_TTL_MS = 120000;
+const RESULT_TTL_MS = 600000;
+const BUY_AMOUNT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
+const SELL_AMOUNT = /^[1-9][0-9]*$/;
+const U64_MAX = 18446744073709551615n;
+const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
+const MAX_TX_BYTES = 4096;
+const MAX_TX_BASE64 = Math.ceil(MAX_TX_BYTES / 3) * 4;
+
+/**
+ * Process-memory swap state. Every map stays bounded: `prune` runs on each call and drops cap keys of earlier
+ * UTC dates and pending orders and results past their time. A wallet cap key exists only while it counts at least
+ * one order that the global cap also counts, so the cap keys of one day number at most the global cap plus one.
+ * Pending orders and results exist only for orders that spent the caps, and in-flight entries only for pending orders.
+ */
+const caps = new Map<string, number>();
+const pending = new Map<string, Pending>();
+const results = new Map<string, { value: SwapResult; expiresAt: number }>();
+const inFlight = new Map<string, Promise<SwapResult>>();
+
+function invalid(message: string): AppError {
+  return new AppError("INVALID_INPUT", message);
+}
+
+function base64(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function utcDay(now: number): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function prune(now: number): void {
+  const today = `:${utcDay(now)}`;
+  for (const key of caps.keys()) if (!key.endsWith(today)) caps.delete(key);
+  for (const [id, entry] of pending) if (entry.expiresAt <= now) pending.delete(id);
+  for (const [id, entry] of results) if (entry.expiresAt <= now) results.delete(id);
+}
+
+/**
+ * Checks and counts one sponsored order against the wallet cap and the global cap of the current UTC day.
+ * It is synchronous and runs before any await, so parallel calls cannot pass a cap together.
+ * Returns the two cap keys, for `refund`.
+ */
+function takeCaps(wallet: string, deps: SwapDeps): string[] {
+  const now = deps.now();
+  prune(now);
+  const day = utcDay(now);
+  const limits: [string, number][] = [
+    [`${wallet}:${day}`, deps.dailyCap],
+    [`all:${day}`, deps.globalDailyCap],
+  ];
+  if (limits.some(([key, limit]) => (caps.get(key) ?? 0) >= limit)) {
+    throw new AppError("SPONSOR_LIMIT", "Daily sponsored swap limit reached");
+  }
+  for (const [key] of limits) caps.set(key, (caps.get(key) ?? 0) + 1);
+  return limits.map(([key]) => key);
+}
+
+/**
+ * Gives back the counts of an order that failed before the fee payer signed. A key that a new UTC day already
+ * pruned stays gone, and a count that reaches 0 deletes its key.
+ */
+function refund(keys: string[]): void {
+  for (const key of keys) {
+    const count = caps.get(key);
+    if (count === undefined) continue;
+    if (count > 1) caps.set(key, count - 1);
+    else caps.delete(key);
+  }
+}
+
+/**
+ * Buy: a USD decimal string with at most 6 decimals, turned into raw USDC by `toRawUsdc` (1 to 10000 USD).
+ * Sell: a whole raw token amount from 1 to the u64 maximum.
+ */
+function rawAmount(side: OrderInput["side"], amount: string): bigint {
+  if (side === "buy") {
+    if (!BUY_AMOUNT.test(amount)) throw invalid("amount must be a USD amount with at most 6 decimals");
+    return toRawUsdc(Number(amount));
+  }
+  if (!SELL_AMOUNT.test(amount) || BigInt(amount) > U64_MAX) throw invalid("amount must be a whole token amount");
+  return BigInt(amount);
+}
+
+function guardRejected(): AppError {
+  return new AppError("GUARD_REJECTED", "Swap transaction failed the fee payer check");
+}
+
+/**
+ * Builds the order with Jupiter, checks it with both guards and signs it with the fee payer.
+ * The guards and the signature use the one transaction object read from Jupiter's answer, so the fee payer signs
+ * exactly the bytes that passed the checks.
+ */
+async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: VersionedTransaction; order: Order }> {
+  if (!(await deps.isStockMint(input.mint))) throw new AppError("UNKNOWN_MINT", "Mint is not a tokenized stock");
+  const amount = rawAmount(input.side, input.amount);
+  const [inputMint, outputMint] = input.side === "buy" ? [USDC_MINT, input.mint] : [input.mint, USDC_MINT];
+  const payer = deps.feePayer.publicKey;
+  const order = await deps.getOrder({ inputMint, outputMint, amount, taker: input.wallet, payer: payer.toBase58() });
+  let tx: VersionedTransaction;
+  try {
+    tx = VersionedTransaction.deserialize(Buffer.from(order.transaction, "base64"));
+  } catch {
+    throw new AppError("UPSTREAM_ERROR", "Jupiter returned an unreadable transaction");
+  }
+  if (!deps.checkStructure(tx, { feePayer: payer, taker: new PublicKey(input.wallet) }).ok) throw guardRejected();
+  if (!(await deps.checkLoss(tx)).ok) throw guardRejected();
+  tx.sign([deps.feePayer]);
+  return { tx, order };
+}
+
+/**
+ * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
+ * fee payer pays the network fee and the rent of a new token account.
+ * Validation order: wallet and side (INVALID_INPUT), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount.
+ * The caps count the order before the first await. They are given back when the order fails before the fee payer
+ * signs. After the signature they stay spent, even when the swap later fails, because a failed swap still costs the fee wallet.
+ * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
+ * funded and keep its rent.
+ * The signed order waits 2 minutes for `executeOrder`. A guard rejection has a fixed message without the guard reason,
+ * so no error carries the transaction, a key or an upstream body.
+ */
+export async function createOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
+  if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
+  if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
+  const keys = takeCaps(input.wallet, deps);
+  const { tx, order } = await signOrder(input, deps).catch((err: unknown) => {
+    refund(keys);
+    throw err;
+  });
+  pending.set(order.requestId, {
+    wallet: input.wallet,
+    message: base64(tx.message.serialize()),
+    payerSignature: base64(tx.signatures[0]),
+    lastValidBlockHeight: order.lastValidBlockHeight,
+    expiresAt: deps.now() + PENDING_TTL_MS,
+  });
+  return {
+    requestId: order.requestId,
+    transaction: base64(tx.serialize()),
+    outAmount: String(order.outAmount),
+    lastValidBlockHeight: order.lastValidBlockHeight,
+  };
+}
+
+/**
+ * True when `bytes` are exactly a canonical transaction with the stored message, the stored fee payer signature
+ * and a non-zero second signature. Bytes that do not parse are a mismatch, never a throw.
+ */
+function matchesOrder(bytes: Buffer, order: Pending): boolean {
+  try {
+    const tx = VersionedTransaction.deserialize(bytes);
+    return (
+      Buffer.from(tx.serialize()).equals(bytes) &&
+      base64(tx.message.serialize()) === order.message &&
+      base64(tx.signatures[0]) === order.payerSignature &&
+      tx.signatures[1].some((byte) => byte !== 0)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
+  const height = await deps.getBlockHeight();
+  if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
+  if (height > order.lastValidBlockHeight) throw new AppError("ORDER_EXPIRED", "Order has expired");
+  const value = { ...(await deps.execute({ signedTransaction, requestId })), requestId };
+  results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
+  pending.delete(requestId);
+  return value;
+}
+
+/**
+ * Sends the user-signed order to Jupiter once.
+ * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
+ * with no Jupiter call, for 10 minutes. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
+ * changes the stored message or fee payer signature, or lacks the user signature throws TX_MISMATCH.
+ * A call for an order already in flight returns the same promise. A block height past `lastValidBlockHeight` throws
+ * ORDER_EXPIRED. Jupiter receives the checked bytes, encoded again, never the text as received.
+ * When Jupiter gives no result (UPSTREAM_ERROR), the order stays, so a retry sends the same signed transaction,
+ * which the chain lands at most once.
+ */
+export async function executeOrder(
+  input: { requestId: string; signedTransaction: string },
+  deps: SwapDeps,
+): Promise<SwapResult> {
+  const { requestId, signedTransaction } = input;
+  if (!REQUEST_ID.test(requestId)) throw invalid("requestId is not valid");
+  if (signedTransaction.length > MAX_TX_BASE64) throw invalid("signedTransaction is too large");
+  const bytes = Buffer.from(signedTransaction, "base64");
+  if (bytes.length > MAX_TX_BYTES) throw invalid("signedTransaction is too large");
+  prune(deps.now());
+  const done = results.get(requestId);
+  if (done) return done.value;
+  const order = pending.get(requestId);
+  if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
+  if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
+  const running = inFlight.get(requestId);
+  if (running) return running;
+  const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
+  inFlight.set(requestId, started);
+  return started;
+}
+
+/**
+ * Wires `SwapDeps` to the real modules, once per request, for both swap routes: the fee payer from
+ * `FEE_PAYER_SECRET_KEY` (CONFIG_MISSING when absent), 10 orders per wallet per UTC day, `SPONSOR_GLOBAL_DAILY_CAP`
+ * (default 200) for all wallets, and a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order.
+ */
+export function realSwapDeps(): SwapDeps {
+  const feePayer = loadFeePayer();
+  const maxLossLamports = intEnv("FEE_PAYER_MAX_LOSS_LAMPORTS", 5000000);
+  return {
+    isStockMint,
+    getOrder,
+    execute,
+    feePayer,
+    checkStructure,
+    checkLoss: (tx) =>
+      checkPayerLoss(tx, { feePayer: feePayer.publicKey, maxLossLamports }, { getBalance, simulate: simulateAccounts }),
+    getBlockHeight: () => rpc<number>("getBlockHeight", []),
+    now: Date.now,
+    dailyCap: 10,
+    globalDailyCap: intEnv("SPONSOR_GLOBAL_DAILY_CAP", 200),
+  };
+}
+
+export function swapStateSize(): { caps: number; pending: number; results: number } {
+  return { caps: caps.size, pending: pending.size, results: results.size };
+}
+
+export function resetSwapState(): void {
+  caps.clear();
+  pending.clear();
+  results.clear();
+  inFlight.clear();
+}
