@@ -80,6 +80,7 @@ const SETTLING_MAX = 1000;
 const SETTLE_BATCH = 20;
 const SETTLE_GIVE_UP_MS = 600000;
 const SETTLE_INTERVAL_MS = 5000;
+const RECOVERED_MAX = 1000;
 
 /**
  * The least time from the fee payer signature to a blockhash check whose `false` counts as expired. `isBlockhashValid`
@@ -98,10 +99,10 @@ const MIN_DEAD_AGE_MS = 90000;
  * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
  * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
  * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and in-flight entries exist only for running
- * executes. `placing` counts, per wallet, the orders between the cap check and the signature, and a wallet key exists
- * only while one runs. `settleRun` is the one settle pass that runs, or null, and `lastPassAt` is the time the last
- * pass started.
+ * results and the expired markers of dead orders for 10 minutes, and a recovered result enters it only while it holds
+ * fewer than 1000 entries. In-flight entries exist only for running executes. `placing` counts, per wallet, the orders
+ * between the cap check and the signature, and a wallet key exists only while one runs. `settleRun` is the one settle
+ * pass that runs, or null, and `lastPassAt` is the time the last pass started.
  */
 const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
@@ -387,22 +388,36 @@ function expire(requestId: string, order: Pending, deps: SwapDeps): void {
   end(requestId);
 }
 
+function orderNotFound(): AppError {
+  return new AppError("ORDER_NOT_FOUND", "Order not found");
+}
+
+/**
+ * The result of a swap: `signature` is the fee payer signature, and `error` is a fixed server text for a failed swap
+ * and null for a success, never an upstream string.
+ */
+function resultOf(requestId: string, signature: string, status: ExecuteResult["status"], code: number | null): SwapResult {
+  return { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
+}
+
+/**
+ * The result of a fee payer signature that landed: Success with code 0, or Failed with code null when it landed with
+ * an error, because the failure has no Jupiter code (Jupiter's -1 means a missing cached order). The error goes to the
+ * server log only.
+ */
+function landedResult(requestId: string, signature: string, err: unknown): SwapResult {
+  if (err === null) return resultOf(requestId, signature, "Success", 0);
+  logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
+  return resultOf(requestId, signature, "Failed", null);
+}
+
 /**
  * Stores the final result of a landed swap (a landing read from the chain, or a Jupiter Success) for 10 minutes and
  * ends the order. The order keeps its cap counts, and a refunded order takes them again, because its slots are spent.
- * The signature is the order's fee payer signature. `error` is a fixed server text for a failed swap and null for a
- * success, never an upstream string.
  */
-function finish(
-  requestId: string,
-  order: Pending,
-  status: ExecuteResult["status"],
-  code: number | null,
-  deps: SwapDeps,
-): SwapResult {
+function finish(requestId: string, order: Pending, value: SwapResult, deps: SwapDeps): SwapResult {
   if (order.counts === "refunded") retake(order.capKeys);
   order.counts = "kept";
-  const value = { status, signature: order.payerSignature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
   end(requestId);
   return value;
@@ -440,14 +455,10 @@ function notFoundSince(found: SlotAnswer<SignatureStatus | null> | undefined, ch
 }
 
 /**
- * Ends an order whose fee payer signature landed: Success with code 0, or Failed with code null when it landed with
- * an error, because the failure has no Jupiter code (Jupiter's -1 means a missing cached order). The error goes to the
- * server log only.
+ * Ends an order whose fee payer signature landed, with its `landedResult`.
  */
 function landed(requestId: string, order: Pending, err: unknown, deps: SwapDeps): SwapResult {
-  const ok = err === null;
-  if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(err)}`);
-  return finish(requestId, order, ok ? "Success" : "Failed", ok ? 0 : null, deps);
+  return finish(requestId, order, landedResult(requestId, order.payerSignature, err), deps);
 }
 
 /**
@@ -519,7 +530,7 @@ async function attempt(requestId: string, signedTransaction: string, order: Pend
   const settled = settledMeanwhile(requestId, order);
   if (settled) return settled;
   if (result.status === "Failed") throw outcomeUnknown();
-  return finish(requestId, order, result.status, result.code, deps);
+  return finish(requestId, order, resultOf(requestId, order.payerSignature, result.status, result.code), deps);
 }
 
 /**
@@ -534,7 +545,41 @@ function run(requestId: string, signedTransaction: string, order: Pending, deps:
 }
 
 /**
- * Checks one execute call and joins or starts the run of its order, pending or in the settle list.
+ * The base58 fee payer signature of a transaction whose account key 0 is the fee payer and whose signature 0 is a
+ * valid ed25519 signature of the fee payer over the message bytes, else null. Bytes that do not parse give null.
+ */
+function feePayerSignature(bytes: Buffer, feePayer: Keypair): string | null {
+  try {
+    const tx = VersionedTransaction.deserialize(bytes);
+    const payer = feePayer.publicKey;
+    if (!tx.message.staticAccountKeys[0]?.equals(payer)) return null;
+    if (!signedBy(payer.toBase58(), tx.message.serialize(), tx.signatures[0])) return null;
+    return bs58.encode(tx.signatures[0]);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Answers an execute call with no order, no run and no stored result for its requestId, as after a restart or after
+ * the result's 10 minutes, so a landed swap is still found. A transaction without a valid fee payer signature on
+ * account key 0 throws ORDER_NOT_FOUND with no RPC call. Else the signature is looked up, read-only: landed gives its
+ * `landedResult`, stored for 10 minutes while `results` holds fewer than 1000 entries; any other answer (not found,
+ * processed, a failed lookup) throws ORDER_NOT_FOUND. It never calls Jupiter and never changes a cap count.
+ */
+async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promise<SwapResult> {
+  const signature = feePayerSignature(bytes, deps.feePayer);
+  if (signature === null) throw orderNotFound();
+  const status = (await deps.getSignatureStatus(signature).catch(() => undefined))?.value;
+  if (!status?.landed) throw orderNotFound();
+  const value = landedResult(requestId, signature, status.err);
+  if (results.size < RECOVERED_MAX) results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
+  return value;
+}
+
+/**
+ * Checks one execute call and joins or starts the run of its order, pending or in the settle list, or else `recover`s
+ * its result from the chain.
  */
 async function submitOrder(input: { requestId: string; signedTransaction: string }, deps: SwapDeps): Promise<SwapResult> {
   const { requestId, signedTransaction } = input;
@@ -549,7 +594,7 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
   if (running) return running;
   if (done) throw orderExpired();
   const order = pending.get(requestId) ?? settling.get(requestId)?.order;
-  if (!order) throw new AppError("ORDER_NOT_FOUND", "Order not found");
+  if (!order) return recover(requestId, bytes, deps);
   if (!matchesOrder(bytes, order)) throw new AppError("TX_MISMATCH", "Signed transaction does not match the order");
   const started = run(requestId, base64(bytes), order, deps).finally(() => inFlight.delete(requestId));
   inFlight.set(requestId, started);
@@ -562,9 +607,13 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
  * A call for an order already in flight joins that run, even after the order's 2 minutes passed or a settle pass
  * found it dead, because the run can still land. An order in the settle list, past its 2 minutes, takes the same
- * checks and the same status path as a pending order. A missing order throws ORDER_NOT_FOUND. A transaction that does
- * not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's
- * wallet throws TX_MISMATCH.
+ * checks and the same status path as a pending order. A missing order takes the recovery path below. A transaction
+ * that does not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the
+ * order's wallet throws TX_MISMATCH.
+ * With no order, no run and no stored result, as after a restart or after the result's 10 minutes, a transaction that
+ * carries a valid fee payer signature is looked up read-only: landed returns its result and stores it for 10 minutes;
+ * anything else throws ORDER_NOT_FOUND, and a transaction without that signature throws it with no RPC call. This path
+ * never calls Jupiter and never changes a cap count.
  * A landed fee payer signature returns its result (code 0, or null when it landed with an error) without Jupiter. A
  * processed one throws OUTCOME_UNKNOWN and keeps the order, also without Jupiter. So does a failed lookup after the
  * order was sent to Jupiter once. Else a block height past `lastValidBlockHeight` throws ORDER_EXPIRED, ends the order

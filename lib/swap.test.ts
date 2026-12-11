@@ -1,6 +1,6 @@
 import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { createPublicKey, randomUUID, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomUUID, sign, verify } from "node:crypto";
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AppError } from "./http.ts";
@@ -395,6 +395,117 @@ test("executeOrder rejects an unknown requestId", async () => {
   const { deps, calls } = fake();
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
   assert.equal(calls.execute.length, 0);
+});
+
+test("with no order and no stored result, executeOrder answers a landed swap from its fee payer signature, without Jupiter or the caps", async () => {
+  let now = NOW;
+  const reads: string[] = [];
+  let status: Status = { landed: true, err: null };
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getSignatureStatus: async (signature) => {
+      reads.push(signature);
+      return status;
+    },
+  });
+  const a = await ordered(deps);
+  resetSwapState();
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  assert.deepEqual(await executeOrder(input, deps), success(a.requestId, a.signature));
+  assert.deepEqual(await executeOrder(input, deps), success(a.requestId, a.signature));
+  assert.deepEqual(reads, [a.signature]);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  assert.equal(calls.execute.length, 0);
+  now += 600000;
+  assert.deepEqual(await executeOrder(input, deps), success(a.requestId, a.signature));
+  assert.deepEqual(reads, [a.signature, a.signature]);
+  status = { landed: true, err: { InstructionError: [0, "x"] } };
+  const b = await ordered(deps);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  resetSwapState();
+  const failed = await executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps);
+  assert.deepEqual(failed, { status: "Failed", signature: b.signature, code: null, error: "The swap failed", requestId: b.requestId });
+  assert.ok(logged().includes(`swap: order ${b.requestId} landed with error {"InstructionError":[0,"x"]}`));
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await createOrder(buy(), deps);
+  status = { landed: true, err: null };
+  const c = await ordered(fake({ now: () => now }).deps);
+  const done = await executeOrder({ requestId: c.requestId, signedTransaction: c.signed }, deps);
+  now += 600000;
+  assert.deepEqual(await executeOrder({ requestId: c.requestId, signedTransaction: c.signed }, deps), done);
+  assert.equal(calls.execute.length, 0);
+});
+
+test("with no order, executeOrder answers ORDER_NOT_FOUND for a fee payer signature that has not landed", async () => {
+  const reads: string[] = [];
+  const answers: (() => Promise<Status>)[] = [
+    async () => null,
+    async () => ({ landed: false, err: null }),
+    async () => {
+      throw new AppError("UPSTREAM_ERROR", "rpc down");
+    },
+  ];
+  const { deps, calls } = fake({
+    getSignatureStatus: async (signature) => {
+      reads.push(signature);
+      return answers[reads.length - 1]();
+    },
+  });
+  const a = await ordered(deps);
+  resetSwapState();
+  for (let i = 0; i < answers.length; i++) {
+    await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  }
+  assert.deepEqual(reads, [a.signature, a.signature, a.signature]);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("with no order, a transaction without a valid fee payer signature on account key 0 answers ORDER_NOT_FOUND with no RPC call", async () => {
+  const { deps, calls } = fake();
+  const a = await ordered(deps);
+  const b = await ordered(deps, Keypair.generate());
+  resetSwapState();
+  const other = Keypair.generate();
+  const otherMessage = new TransactionMessage({ payerKey: other.publicKey, recentBlockhash: PublicKey.default.toBase58(), instructions: [] }).compileToV0Message();
+  const otherSigned = new VersionedTransaction(otherMessage);
+  otherSigned.sign([other]);
+  const payerKey = createPrivateKey({
+    key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(feePayer.publicKey.toBytes()).toString("base64url"), d: Buffer.from(feePayer.secretKey.subarray(0, 32)).toString("base64url") },
+    format: "jwk",
+  });
+  const payerOnOther = new VersionedTransaction(otherMessage);
+  payerOnOther.signatures[0] = sign(null, otherMessage.serialize(), payerKey);
+  assert.ok(verify(null, otherMessage.serialize(), ed25519Key(feePayer.publicKey), payerOnOther.signatures[0]));
+  const swapped = VersionedTransaction.deserialize(Buffer.from(b.signed, "base64"));
+  swapped.signatures[0] = bs58.decode(a.signature);
+  const zero = VersionedTransaction.deserialize(Buffer.from(b.signed, "base64"));
+  zero.signatures[0] = new Uint8Array(64);
+  const transactions = ["AAAA", b64(otherSigned.serialize()), b64(payerOnOther.serialize()), b64(swapped.serialize()), b64(zero.serialize())];
+  for (const signedTransaction of transactions) {
+    await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction }, deps), { code: "ORDER_NOT_FOUND" });
+  }
+  assert.deepEqual([calls.status.length, calls.execute.length], [0, 0]);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.deepEqual(calls.status, [b.signature]);
+});
+
+test("recovered results fill at most 1000 places in the result store", async () => {
+  const reads: string[] = [];
+  const { deps } = fake({
+    getSignatureStatus: async (signature) => {
+      reads.push(signature);
+      return { landed: true, err: null };
+    },
+  });
+  const a = await ordered(deps);
+  resetSwapState();
+  for (let i = 0; i < 1001; i++) await executeOrder({ requestId: `r${i}`, signedTransaction: a.signed }, deps);
+  assert.equal(swapStateSize().results, 1000);
+  await executeOrder({ requestId: "r1000", signedTransaction: a.signed }, deps);
+  await executeOrder({ requestId: "r999", signedTransaction: a.signed }, deps);
+  assert.equal(reads.length, 1002);
 });
 
 test("executeOrder rejects a malformed requestId or a transaction over 4096 bytes", async () => {
