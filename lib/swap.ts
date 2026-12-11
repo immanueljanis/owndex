@@ -457,27 +457,20 @@ async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
 }
 
 /**
- * Settles one order of the settle list. An order that no longer holds its counts leaves the list. Else, while the
- * block height is still valid, it waits without a lookup. Past it, landed stores its result and keeps the counts, also
- * when execute ended the order during the lookup (a refunded order takes its counts again, a kept one stays kept and
- * its result follows the chain); not found gives the counts back once; an unknown outcome (a failed lookup or a
- * processed status) waits for a later pass, and when it is still unknown 10 minutes after the order entered the list,
- * the order leaves with its counts kept. `now` is the time the pass started.
- * Apart from a landing, an order that left the list during the lookup stays as it is.
+ * Settles one order of the settle list. While the block height is still valid, it waits without a lookup. Past it,
+ * landed stores its result and keeps the counts, also when execute ended the order meanwhile (a refunded order takes
+ * its counts again, a kept one stays kept and its result follows the chain). Not found gives the counts back once.
+ * An unknown outcome (a failed lookup or a processed status) waits for a later pass, and when it is still unknown
+ * 10 minutes after the order entered the list, the order leaves with its counts kept. `now` is the time the pass
+ * started. Apart from a landing, an order that left the list meanwhile (ended or dropped) stays as it is.
  */
 async function settleOne(id: string, entry: Settling, height: number, now: number, deps: SwapDeps): Promise<void> {
-  const { order } = entry;
-  if (order.counts === "held") {
-    if (height <= order.lastValidBlockHeight) return;
-    const status = await lookup(order, deps);
-    if (status?.landed) landed(id, order, status.err, deps);
-    else {
-      if (settling.get(id) !== entry) return;
-      if (status === null) expire(id, order, deps);
-      else if (now - entry.since < SETTLE_GIVE_UP_MS) return;
-    }
-  }
-  settling.delete(id);
+  if (height <= entry.order.lastValidBlockHeight) return;
+  const status = await lookup(entry.order, deps);
+  if (status?.landed) landed(id, entry.order, status.err, deps);
+  else if (settling.get(id) !== entry) return;
+  else if (status === null) expire(id, entry.order, deps);
+  else if (now - entry.since >= SETTLE_GIVE_UP_MS) settling.delete(id);
 }
 
 /**
