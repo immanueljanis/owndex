@@ -14,6 +14,18 @@ test("cleanText removes format characters without leaving a space", () => {
   assert.equal(cleanText("a\n​\nb", 100), "a b");
 });
 
+test("cleanText collapses every whitespace run into one space", () => {
+  assert.equal(cleanText("a  b", 100), "a b");
+  assert.equal(cleanText("one\u2028 line", 100), "one line");
+  assert.equal(cleanText("a \n \t\u00a0 b\u2003c", 100), "a b c");
+  assert.equal(cleanText("a \u200b b", 100), "a b");
+});
+
+test("cleanText removes the whole Unicode tag block", () => {
+  const tags = Array.from({ length: 0x80 }, (_, i) => String.fromCodePoint(0xe0000 + i)).join("");
+  assert.equal(cleanText(`ig${tags}nore`, 100), "ignore");
+});
+
 test("cleanText trims and cuts by code points", () => {
   assert.equal(cleanText(" \n\t​  ", 100), "");
   assert.equal(cleanText("  hello \n", 100), "hello");

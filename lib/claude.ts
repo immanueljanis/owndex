@@ -27,13 +27,15 @@ export function fallbackParams(model: string) {
 }
 
 /**
- * Cleans text that a model or a web page wrote before it goes into a response. It removes format characters (bidi
- * overrides, zero-width characters), turns each run of control characters and line and paragraph separators into one space,
- * so "a\nb" stays two words, trims, and cuts the text to `max` code points, so a cut never splits an emoji into a lone
- * surrogate. Format characters go first, so a format character between two line breaks does not split their run.
+ * Cleans text that a model, a web page or a user wrote before it goes into a response or a prompt. It removes format
+ * characters (bidi overrides, zero-width characters) and the whole Unicode tag block U+E0000 to U+E007F, which a model
+ * can read although a person sees nothing. It turns each run of whitespace, control characters and line and paragraph
+ * separators into one space, so "a\nb" stays two words and "a \n b" is "a b". It trims, and cuts the text to `max`
+ * code points, so a cut never splits an emoji into a lone surrogate. Format characters go first, so a format character
+ * between two line breaks does not split their run.
  */
 export function cleanText(text: string, max: number): string {
-  return Array.from(text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim()).slice(0, max).join("");
+  return Array.from(text.replace(/[\p{Cf}\u{E0000}-\u{E007F}]/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim()).slice(0, max).join("");
 }
 
 /**
