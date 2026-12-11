@@ -19,7 +19,7 @@ const INDEX_TTL_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_INDEX_TTL_MS = 10 * 60 * 1000;
 const CONCURRENCY = 4;
 const ISSUER_ID = /^[a-z0-9-]{1,100}$/;
-const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+export const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /**
  * Removes the issuer label from a token name, to leave the brand name.
