@@ -166,7 +166,8 @@ export async function getOrder(
 /**
  * Sends a signed order transaction to Jupiter, which lands it and waits for the result.
  * A failed swap is a normal answer: it returns status "Failed" with Jupiter's code, and so does a 4xx that carries a code.
- * 429, 5xx, a network failure or a body without a numeric code throw UPSTREAM_ERROR, because the outcome is then unknown.
+ * Only an integer code of 0 or below counts as a Jupiter result code. A gateway error such as { code: 401 } is not a swap result.
+ * 429, 5xx, a network failure or a body without such a code throw UPSTREAM_ERROR, because the outcome is then unknown.
  */
 export async function execute(
   p: { signedTransaction: string; requestId: string },
@@ -179,7 +180,9 @@ export async function execute(
   const reply = await call("/execute", init, deps.fetch ?? fetch, EXECUTE_TIMEOUT_MS);
   const body = reply.body;
   if (reply.status === 429 || reply.status >= 500) throw failure(reply);
-  if (!isRecord(body) || typeof body.code !== "number") throw reply.ok ? badResponse() : failure(reply);
+  if (!isRecord(body) || typeof body.code !== "number" || !Number.isInteger(body.code) || body.code > 0) {
+    throw reply.ok ? badResponse() : failure(reply);
+  }
   return {
     status: body.status === "Success" ? "Success" : "Failed",
     signature: toText(body.signature),
