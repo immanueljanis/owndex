@@ -1,6 +1,7 @@
 import { isIPv6 } from "node:net";
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
+import { DAY_MS } from "./parse.ts";
 
 const MAX_KEYS = 10000;
 
@@ -108,6 +109,17 @@ function isCrossSite(req: Request): boolean {
 export function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000): void {
   if (isCrossSite(req)) throw new AppError("FORBIDDEN", "Cross-site request refused");
   if (!rateLimit(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
+}
+
+/**
+ * The shared limit of every route that can reach CoinGecko or Jupiter: 30 calls per minute (`upstream`), then 1000 calls per UTC day (`upstream-day`),
+ * for each client key. The minute limit goes first, so a call that it refuses spends no unit of the day limit.
+ * Without the day limit, one address that keeps to 30 calls per minute could use the whole daily CoinGecko budget in a few hours.
+ * Call it after the own minute limit of the route and before the own day limit of the route.
+ */
+export function enforceUpstreamLimit(req: Request): void {
+  enforceRateLimit(req, "upstream", 30);
+  enforceRateLimit(req, "upstream-day", 1000, DAY_MS);
 }
 
 /**

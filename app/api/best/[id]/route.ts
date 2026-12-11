@@ -2,7 +2,7 @@ import { getBest } from "../../../../lib/best.ts";
 import { getBrand } from "../../../../lib/brand.ts";
 import { json, toResponse } from "../../../../lib/http.ts";
 import { quote } from "../../../../lib/jupiter.ts";
-import { enforceRateLimit } from "../../../../lib/rate-limit.ts";
+import { enforceRateLimit, enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
 import { getMintInfo } from "../../../../lib/solana.ts";
 
 /**
@@ -11,7 +11,7 @@ import { getMintInfo } from "../../../../lib/solana.ts";
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
     enforceRateLimit(req, "best");
-    enforceRateLimit(req, "upstream", 30);
+    enforceUpstreamLimit(req);
     const { id } = await ctx.params;
     const usd = new URL(req.url).searchParams.get("usd") ?? "";
     return json(await getBest(id, usd, { getBrand, quote, getMintInfo }));

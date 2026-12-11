@@ -52,9 +52,9 @@ A cap variable that is empty, zero, negative or not a whole number falls back to
 
 ## API routes
 
-Each limit counts requests per client IP address. A request over the limit gets 429 `RATE_LIMITED`.
+Each limit counts requests per client IP address. An IPv6 client counts as its /64 prefix, because one subscriber can use any address of that prefix. A request over the limit gets 429 `RATE_LIMITED`.
 
-The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each new id or address. They also share one limit of 30 calls per minute per IP address. A call counts against it after the limit of its own route accepts it. Thus one address cannot use the shared CoinGecko and Jupiter budgets alone. The table lists 120 per minute for brand and best, but for them the effective limit is 30 per minute. Search reads the cached RWA list, and detect reads cached brand data after its Claude call, so they keep only their own limits. Thus the camera scan can send one frame per second.
+The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each new id or address. They also share two limits per IP address: 30 calls per minute and 1000 calls per UTC day. A call counts against them after the minute limit of its own route accepts it. A call that the shared minute limit refuses does not count against the shared day limit. A call that a shared limit refuses does not count against the own day limit of ask or news. One call that misses the cache can send up to 6 CoinGecko calls. Thus one address can use up to about 6000 of the 15000 daily CoinGecko calls, not all of them. The table lists 120 per minute for brand and best, but for them the effective limit is 30 per minute. Search reads the cached RWA list, and detect reads cached brand data after its Claude call, so they keep only their own limits. Thus the camera scan can send one frame per second.
 
 | Method | Path | Returns | Limit per IP |
 | --- | --- | --- | --- |
