@@ -18,6 +18,8 @@ export type GuardResult = { ok: true } | { ok: false; reason: string };
 
 const REQUIRED_SIGNATURES = 2;
 const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+const ADVANCE_NONCE_ACCOUNT = 4;
 
 /**
  * Associated Token instruction kinds that may use the fee payer as the funding account: 0 is Create and 1 is
@@ -27,6 +29,13 @@ const FUNDED_KINDS: ReadonlySet<number> = new Set([0, 1]);
 
 function reject(reason: string): GuardResult {
   return { ok: false, reason };
+}
+
+/**
+ * A System instruction is AdvanceNonceAccount when its data starts with the little-endian u32 4.
+ */
+function isNonceAdvance(program: string, data: Uint8Array): boolean {
+  return program === SYSTEM_PROGRAM && data.length >= 4 && Buffer.from(data).readUInt32LE(0) === ADVANCE_NONCE_ACCOUNT;
 }
 
 /**
@@ -43,15 +52,19 @@ function brokenRule(tx: VersionedTransaction, feePayer: PublicKey, taker: Public
   const signatures = tx.message.header.numRequiredSignatures;
   if (signatures !== REQUIRED_SIGNATURES) return `signature count is ${signatures}, not ${REQUIRED_SIGNATURES}`;
   if (keys[1] !== taker.toBase58()) return "second signer is not the taker";
+  let funded = 0;
   for (const ix of tx.message.compiledInstructions) {
     const program = keys[ix.programIdIndex];
     if (program === undefined) return `program index ${ix.programIdIndex} is outside the static keys`;
     if (!ALLOWED_PROGRAMS.has(program)) return `program ${program} is not allowed`;
+    if (isNonceAdvance(program, ix.data)) return "a durable nonce advance is not allowed";
     const lists = ix.accountKeyIndexes.map((index) => keys[index] === payer);
     if (!lists.includes(true)) continue;
     if (program !== ASSOCIATED_TOKEN_PROGRAM) return `program ${program} may not list the fee payer`;
     if (lists.lastIndexOf(true) !== 0) return "fee payer is not only the funding account of the associated token instruction";
     if (ix.data.length > 0 && !FUNDED_KINDS.has(ix.data[0])) return `associated token instruction ${ix.data[0]} may not list the fee payer`;
+    funded += 1;
+    if (funded > 1) return "more than one instruction lists the fee payer";
   }
   return null;
 }
@@ -62,6 +75,8 @@ function brokenRule(tx: VersionedTransaction, feePayer: PublicKey, taker: Public
  * (3) every top-level program is in `ALLOWED_PROGRAMS`; (4) and (5) a top-level instruction lists the fee payer only
  * when it is an Associated Token Create or CreateIdempotent and the fee payer is its funding account (position 0)
  * and no other account. Thus no System, Token, Jupiter or Compute Budget instruction lists the fee payer.
+ * (6) At most one instruction lists the fee payer. (7) No System AdvanceNonceAccount instruction, whatever its
+ * accounts, because a durable nonce keeps a co-signed transaction valid long after the simulation.
  * A program can move lamports only from an account its instruction lists, so no call path, CPI included, can
  * spend the fee payer's SOL except the transaction fee and the rent of a new token account. This holds even when execution differs from
  * the simulation in `checkPayerLoss`.
