@@ -1,8 +1,8 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
-import { SOLANA_ADDRESS } from "./mint-index.ts";
 import { USDC_MINT, quote as jupiterQuote } from "./jupiter.ts";
+import { DAY_MS, SLUG_ID, isSolanaAddress, toNumber, toText } from "./parse.ts";
 import { loadRwaList as loadRwaEntries } from "./rwa.ts";
 
 export type LiquidityLevel = "easy" | "ok" | "hard" | "none";
@@ -48,9 +48,7 @@ type Chart = Array<[number, number]>;
 type Raw = Record<string, any>;
 type Listed = { coinId: string; issuer: string; mint: string };
 
-const BRAND_ID = /^[a-z0-9-]{1,100}$/;
 const BRAND_TTL_MS = 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const QUOTE_PROBE_AMOUNT = 1000000n;
 
 /**
@@ -78,20 +76,6 @@ export function ifBoughtFrom(chart: Chart, nowMs: number): IfBought | null {
 
 function raw(value: unknown): Raw {
   return typeof value === "object" && value !== null ? (value as Raw) : {};
-}
-
-/**
- * Reads a CoinGecko number, which arrives as a number or as a numeric string.
- * It returns null for null, undefined, empty text, any other type and any value that is not finite.
- */
-export function toNumber(value: unknown): number | null {
-  if ((typeof value !== "number" && typeof value !== "string") || value === "") return null;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
-}
-
-function toText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
 }
 
 function percent(from: number, to: number): number | null {
@@ -123,7 +107,7 @@ function listSolanaTokens(rwa: Raw): Listed[] {
   for (const token of Array.isArray(rwa.tokens) ? rwa.tokens : []) {
     const mint = token?.platforms?.solana;
     const coinId = toText(token?.id);
-    if (typeof mint !== "string" || !SOLANA_ADDRESS.test(mint) || !coinId || seen.has(mint)) continue;
+    if (typeof mint !== "string" || !isSolanaAddress(mint) || !coinId || seen.has(mint)) continue;
     seen.add(mint);
     listed.push({ coinId, issuer: toText(token?.issuer_details?.name) ?? "Unknown", mint });
   }
@@ -249,7 +233,7 @@ export function getBrand(
   id: string,
   deps: Partial<BrandDeps> = {},
 ): Promise<BrandData> {
-  if (!BRAND_ID.test(id)) return Promise.reject(new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -"));
+  if (!SLUG_ID.test(id)) return Promise.reject(new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -"));
   const resolved: BrandDeps = {
     fetch: deps.fetch,
     quote: deps.quote ?? jupiterQuote,

@@ -2,6 +2,7 @@ import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { optionalEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
+import { isRecord, toText } from "./parse.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -47,10 +48,6 @@ export type ExecuteResult = { status: "Success" | "Failed"; signature: string | 
 
 type Reply = { ok: boolean; status: number; body: unknown };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function upstream(message: string): AppError {
   return new AppError("UPSTREAM_ERROR", message);
 }
@@ -66,10 +63,6 @@ function badResponse(): AppError {
 function toAmount(value: unknown): bigint {
   if (typeof value !== "string" || !/^\d+$/.test(value)) throw badResponse();
   return BigInt(value);
-}
-
-function toText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
 }
 
 /**

@@ -1,10 +1,9 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
-import { toNumber } from "./brand.ts";
 import { USDC_MINT } from "./jupiter.ts";
 import { loadMintIndex } from "./mint-index.ts";
-import { isValidAddress } from "./solana.ts";
+import { isSolanaAddress, toNumber } from "./parse.ts";
 
 /**
  * One tokenized stock that a wallet holds.
@@ -99,7 +98,7 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
 
 /**
  * Reads the tokenized stocks, the USDC balance and the PnL of one Solana wallet.
- * The address is checked with `isValidAddress` first, so a bad address throws INVALID_INPUT before any cache lookup or upstream call.
+ * The address is checked with `isSolanaAddress` first, so a bad address throws INVALID_INPUT before any cache lookup or upstream call.
  * One uncached call makes 2 CoinGecko calls, balances and PnL (`networks=solana`, `per_page=300` for the PnL), plus the mint index when it has expired.
  * A holding is a balance row whose mint the mint index knows as a stock mint. Rows with a zero balance are dropped.
  * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
@@ -109,6 +108,6 @@ async function loadWallet(address: string, doFetch?: Fetch): Promise<WalletView>
  * The cache only grows by addresses that reach CoinGecko, and the process-wide CoinGecko budget bounds those calls.
  */
 export function getWallet(address: string, deps: { fetch?: Fetch } = {}): Promise<WalletView> {
-  if (!isValidAddress(address)) return Promise.reject(new AppError("INVALID_INPUT", "address must be a Solana address"));
+  if (!isSolanaAddress(address)) return Promise.reject(new AppError("INVALID_INPUT", "address must be a Solana address"));
   return cached(`wallet:${address}`, WALLET_TTL_MS, () => loadWallet(address, deps.fetch));
 }
