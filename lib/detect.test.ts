@@ -105,6 +105,20 @@ test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async ()
   assert.deepEqual(calls.map((c) => c.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
 });
 
+test("detectBrand sends server-side fallbacks to an Opus model only", async () => {
+  const { client, calls } = fakeClient(answer(KO_ANSWER));
+  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-haiku-5-5", "claude-sonnet-5-5"]) {
+    await detectBrand(PNG_IMAGE, { client, model });
+  }
+  const sent = calls.map((c) => [c.model, c.betas, c.fallbacks, "betas" in c, "fallbacks" in c]);
+  assert.deepEqual(sent, [
+    ["claude-opus-5-5", ["server-side-fallback-2026-07-01"], "default", true, true],
+    ["claude-opus-5", ["server-side-fallback-2026-07-01"], "default", true, true],
+    ["claude-haiku-5-5", undefined, undefined, false, false],
+    ["claude-sonnet-5-5", undefined, undefined, false, false],
+  ]);
+});
+
 test("detectBrand returns nulls on a refusal", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const { client } = fakeClient(message("refusal", []));
