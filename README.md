@@ -187,9 +187,9 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - After a restart, or after the 10 minutes of a result, the call still gets a safe answer from the signature of the fee wallet. It makes no Jupiter call and no cap change.
   - A landed swap returns its result.
   - A transaction that has not landed yet answers `OUTCOME_UNKNOWN` until its blockhash expires, then `ORDER_EXPIRED`. The server waits 90 seconds after its own start before it calls such a transaction dead.
-  - The transaction of an order that the server still holds, sent with another `requestId`, answers `TX_MISMATCH`.
+  - The transaction of an order that the server still holds, sent with another `requestId`, answers `TX_MISMATCH`. A landed result that the server holds for the same transaction comes first.
   - A transaction without a valid signature of the fee wallet answers `ORDER_NOT_FOUND`.
-- A wallet whose sent swap is not settled yet cannot order again. `/api/swap/order` answers `SWAP_PENDING` (409) until the swap lands or the server calls it dead.
+- A swap counts as started when its first execute call starts. While a started swap of a wallet is not settled, the wallet cannot order or execute another swap. `/api/swap/order` and `/api/swap/execute` answer `SWAP_PENDING` (409) until the started swap lands or the server calls it dead. Execute calls for the started swap itself stay allowed.
 - Every result carries the signature of the fee wallet, which is also the transaction id. A different signature from Jupiter goes to the server log only.
 
 **Token-2022 stock mints.** The stock tokens use the Token-2022 program with the scaled UI amount extension. The raw token amount is not the number of shares. The server reads the mint with `getAccountInfo` and takes the decimals and the multiplier from `scaledUiAmountConfig`. It uses the new multiplier from its effective time on. The mint data is cached for 1 hour. Shares are `raw amount / 10^decimals * multiplier`. `/api/best` uses this to compare the versions of one stock.
@@ -199,10 +199,12 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 **Known limits.**
 
 - Caps, pending orders and caches live in process memory. A restart resets them. Run one server process.
+- Deploy rule: stop the old process before the new process starts. Do not use a zero-downtime overlap. All swap state and the 90-second process-start rule of the recovery path assume one process. During an overlap, the old process can call a transaction dead that the new process signed less than 90 seconds before.
 - The server trusts a "not found" only from a node view at or past the slot of the blockhash check that said "expired". A lookup from an earlier slot, or an answer without a slot, is an unknown outcome. A node that lacks part of the transaction history can still miss a landed signature. Thus the swap routes need one provider node in `SOLANA_RPC_URL`.
 - Three cases keep the slots although the swap never landed. The first is an order whose outcome a check still finds unknown 10 minutes or more after the order entered the settle list. The second is an order whose last valid block height stays above the chain height for 10 minutes in the settle list. The third is the oldest order, which the server drops when the settle list holds 1000 orders.
+- The full settle list and a chain halt can drop a started swap whose outcome is unknown. The counts stay, but the wallet is then no longer blocked with `SWAP_PENDING`. A full list needs `SPONSOR_GLOBAL_DAILY_CAP` near 1000. A chain halt keeps the block height below the last valid block height of the order for 10 minutes.
 - A wall-clock step forward of 90 s or more can open the 90 s rule early.
-- A wallet holds at most 2 open orders. An open order is signed by the fee wallet, not yet sent to Jupiter and not yet settled. A third order answers `SPONSOR_LIMIT`.
+- A wallet holds at most 2 open orders. An open order is signed by the fee wallet and not yet settled. A third order answers `SPONSOR_LIMIT`.
 - The order route does not prove that the caller owns the wallet. Thus a third party can place 2 open orders for any wallet and block its orders for about 2 minutes. The wallet proof comes with the login of the app.
 - A user can close the token account that the fee wallet funded and keep its rent. The global daily cap bounds this loss.
 

@@ -281,6 +281,8 @@ function signedOrders(): Pending[] {
 /**
  * SWAP_PENDING when an order of `wallet` other than `except` has a started execute run and is not settled (not landed,
  * not dead, still in `pending` or the settle list), because its swap can still land and a second swap could buy twice.
+ * Known limit: an order that the settle list drops (a full list, or the 10-minute give-up, also on a halted chain) no
+ * longer blocks its wallet, though its counts stay.
  */
 function swapPending(wallet: string, except?: Pending): void {
   if (signedOrders().some((order) => order !== except && order.wallet === wallet && order.started)) {
