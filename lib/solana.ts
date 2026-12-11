@@ -108,44 +108,71 @@ export async function simulateAccounts(
   return { err: value.err, lamports: accounts.map(accountLamports) };
 }
 
+/**
+ * Reads the block height at finalized commitment with `getBlockHeight`. A value that is not a safe integer throws
+ * UPSTREAM_ERROR, so a malformed answer never reaches the expiry rule.
+ */
+export async function getBlockHeight(deps: { fetch?: Fetch } = {}): Promise<number> {
+  const height = await rpc<unknown>("getBlockHeight", [{ commitment: "finalized" }], deps);
+  if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
+  return height as number;
+}
+
+/**
+ * One RPC answer with `slot`, the `context.slot` of the bank the node read for it. `slot` is null when the answer has
+ * no whole `context.slot`, so a caller cannot place the answer and must treat it as from an unknown node view.
+ */
+export type SlotAnswer<T> = { value: T; slot: number | null };
+
+export type SignatureStatus = { landed: boolean; err: unknown };
+
+function contextSlot(result: unknown): number | null {
+  const slot = isRecord(result) && isRecord(result.context) ? result.context.slot : undefined;
+  return Number.isSafeInteger(slot) ? (slot as number) : null;
+}
+
 function badStatus(): AppError {
   return new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid signature status");
 }
 
 /**
- * Reads the status of one transaction signature (base58) with `getSignatureStatuses` and `searchTransactionHistory: true`,
- * so an older landed signature is still found. Returns null when the RPC does not know the signature.
- * `landed` is true at `confirmed` or `finalized` and false at `processed`. `err` is the transaction error, null on success.
+ * Reads the status of one transaction signature (base58) with `getSignatureStatuses` and
+ * `searchTransactionHistory: true`, so an older landed signature is still found. `value` is null when the RPC does not
+ * know the signature. `landed` is true at `confirmed` or `finalized` and false at `processed`. `err` is the transaction
+ * error, null on success. `slot` is the answer's `context.slot`, the bank the node read the status cache from.
  * A result that is not exactly one status, or a status without an `err` field, throws UPSTREAM_ERROR.
  * Callers pass a signature the server made, and it travels in the request body, never in the URL.
  */
 export async function getSignatureStatus(
   signature: string,
   deps: { fetch?: Fetch } = {},
-): Promise<{ landed: boolean; err: unknown } | null> {
+): Promise<SlotAnswer<SignatureStatus | null>> {
   const result = await rpc<unknown>("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], deps);
   const values = isRecord(result) && Array.isArray(result.value) ? result.value : [];
   if (values.length !== 1) throw badStatus();
   const status: unknown = values[0];
-  if (status === null) return null;
+  const slot = contextSlot(result);
+  if (status === null) return { value: null, slot };
   if (!isRecord(status) || status.err === undefined) throw badStatus();
   const landed = status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized";
-  return { landed, err: status.err };
+  return { value: { landed, err: status.err }, slot };
 }
 
 /**
- * Reads with `isBlockhashValid` at finalized commitment whether the RPC node's finalized bank holds `blockhash` (base58)
- * as a valid recent blockhash. True means that a transaction with it can still land. False has two causes: the
+ * Reads with `isBlockhashValid` at finalized commitment whether the RPC node's finalized bank holds `blockhash`
+ * (base58) as a valid recent blockhash, and the answer's `context.slot`, the finalized slot the node read. True means
+ * that a transaction with it can still land. False has two causes: the
  * blockhash expired, so no later block can take the transaction, or the finalized bank does not hold it yet, because
  * the blockhash is newer than that bank or the node lags. Thus false alone does not prove an expiry; a caller must
  * rule out the second cause, for example by the age of the blockhash.
- * A result without a boolean `value` throws UPSTREAM_ERROR. Callers pass a blockhash from a message the server signed.
+ * A result without a boolean `value` throws UPSTREAM_ERROR. Callers pass a blockhash from a message the server
+ * signed.
  */
-export async function isBlockhashValid(blockhash: string, deps: { fetch?: Fetch } = {}): Promise<boolean> {
+export async function isBlockhashValid(blockhash: string, deps: { fetch?: Fetch } = {}): Promise<SlotAnswer<boolean>> {
   const result = await rpc<unknown>("isBlockhashValid", [blockhash, { commitment: "finalized" }], deps);
   const value = isRecord(result) ? result.value : undefined;
   if (typeof value !== "boolean") throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid blockhash status");
-  return value;
+  return { value, slot: contextSlot(result) };
 }
 
 function positive(value: unknown): number {

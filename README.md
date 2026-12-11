@@ -32,7 +32,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `COINGECKO_API_KEY` | Required | CoinGecko Pro API key. The server sends it in the `x-cg-pro-api-key` header. Without it, every route that reads CoinGecko answers `CONFIG_MISSING`. |
 | `ANTHROPIC_API_KEY` | Required for `/api/detect` and `/api/news/{id}` | Key for the Claude calls that read a photo and find news. Without it, both routes answer `CONFIG_MISSING`. |
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
-| `SOLANA_RPC_URL` | Optional locally, required in production | Solana RPC endpoint. Empty means the public mainnet-beta endpoint. Production must set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
+| `SOLANA_RPC_URL` | Required for the swap routes | Solana RPC endpoint. Without it, both swap routes answer `CONFIG_MISSING`. The other routes then use the public mainnet-beta endpoint. Set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
 | `JUPITER_API_KEY` | Optional | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows 0.5 requests per second. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
@@ -82,6 +82,7 @@ Every error has the same body:
 | `GUARD_REJECTED` | 422 |
 | `ORDER_NOT_FOUND` | 404 |
 | `ORDER_EXPIRED` | 410 |
+| `OUTCOME_UNKNOWN` | 409 |
 | `TX_MISMATCH` | 400 |
 | `INSUFFICIENT_FUNDS` | 400 |
 | `FORBIDDEN` | 403 |
@@ -161,18 +162,23 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
   1. At least 90 seconds passed since the fee wallet signed it.
   2. The finalized block height passed the last valid block height of the order.
   3. The RPC says at finalized commitment that the blockhash is not valid.
-  4. The signature is not in the transaction history.
+  4. After that check, the signature is not in the transaction history. The lookup must come from a node view at or past the slot of the blockhash check.
 - An order younger than 90 seconds is never called dead.
 
 **Repeat calls.** These rules make a retry of `/api/swap/execute` safe.
 
 - A final result is kept for 10 minutes. A repeat call with the same `requestId` returns it with no new Jupiter call.
 - A call that arrives during a running execute joins that run.
+- When the server does not know if the swap landed, it answers `OUTCOME_UNKNOWN` (409). Call execute again with the same `requestId`. Never order again, because a second order can buy twice.
+- Every Jupiter failure is an unknown outcome, because the transaction can still land.
+- After one send to Jupiter, every error except `ORDER_EXPIRED` answers `OUTCOME_UNKNOWN`. A plain RPC or Jupiter failure before any send answers `UPSTREAM_ERROR`.
 - After an unknown outcome, the next call reads the signature status on chain first.
 - A landed signature returns its result with no Jupiter call.
-- A processed signature answers `UPSTREAM_ERROR` and sends nothing.
-- A failed status lookup after one send answers `UPSTREAM_ERROR` and sends nothing.
+- A processed signature answers `OUTCOME_UNKNOWN` and sends nothing.
+- A failed status lookup after one send answers `OUTCOME_UNKNOWN` and sends nothing.
 - A signature that is not found may be sent again. This is safe, because the chain lands one signature at most once.
+- After a restart, or after the 10 minutes of a result, a landed swap is still found by its signature. The call returns its result with no Jupiter call and no cap change. A swap that did not land answers `ORDER_NOT_FOUND`.
+- Every result carries the signature of the fee wallet, which is also the transaction id. A different signature from Jupiter goes to the server log only.
 
 **Token-2022 stock mints.** The stock tokens use the Token-2022 program with the scaled UI amount extension. The raw token amount is not the number of shares. The server reads the mint with `getAccountInfo` and takes the decimals and the multiplier from `scaledUiAmountConfig`. It uses the new multiplier from its effective time on. The mint data is cached for 1 hour. Shares are `raw amount / 10^decimals * multiplier`. `/api/best` uses this to compare the versions of one stock.
 
@@ -181,8 +187,10 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 **Known limits.**
 
 - Caps, pending orders and caches live in process memory. A restart resets them. Run one server process.
-- A lagging RPC node can answer "not found" for a landed signature. The server then calls the order dead, gives its slots back and answers `ORDER_EXPIRED` for 10 minutes, although the swap landed. Production uses one provider node in `SOLANA_RPC_URL` for this reason.
-- Three cases keep the slots although the swap never landed. The first is a definite Jupiter failure. The second is an outcome that is still unknown 10 minutes after the order entered the settle list. The third is the oldest order, which the server drops when the settle list holds 1000 orders.
+- The server trusts a "not found" only from a node view at or past the slot of the blockhash check that said "expired". A lookup from an earlier slot, or an answer without a slot, is an unknown outcome. A node that lacks part of the transaction history can still miss a landed signature. Thus the swap routes need one provider node in `SOLANA_RPC_URL`.
+- Two cases keep the slots although the swap never landed. The first is an outcome that is still unknown 10 minutes after the order entered the settle list. The second is the oldest order, which the server drops when the settle list holds 1000 orders.
+- A wall-clock step forward of 90 s or more can open the 90 s rule early.
+- A wallet holds at most 2 open orders. An open order is signed by the fee wallet, not yet sent to Jupiter and not yet settled. A third order answers `SPONSOR_LIMIT`.
 - A user can close the token account that the fee wallet funded and keep its rent. The global daily cap bounds this loss.
 
 ## Security
@@ -195,4 +203,4 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - A news link comes only from a web search result of the same request, never from model text.
 - Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
 - Every answer that an API route builds has `Cache-Control: no-store`.
-- Input is checked once at the route boundary: ids, addresses, amounts and body size. A bad value gets 400, not 500.
+- Each POST route reads its body with a size limit. Each value is checked where it is used: the search route checks `q`, and the lib functions check ids, addresses, amounts, request ids and transaction size. A bad value gets a 4xx code, not 500.

@@ -6,7 +6,17 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { getBalance, getMintInfo, getSignatureStatus, isBlockhashValid, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
+import {
+  getBalance,
+  getBlockHeight,
+  getMintInfo,
+  getSignatureStatus,
+  isBlockhashValid,
+  isValidAddress,
+  loadFeePayer,
+  rpc,
+  simulateAccounts,
+} from "./solana.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -297,7 +307,7 @@ test("simulateAccounts maps a malformed result to UPSTREAM_ERROR", async () => {
 
 const SIGNATURE = bs58.encode(new Uint8Array(64).fill(9));
 
-test("getSignatureStatus searches the full history and counts confirmed and finalized as landed", async () => {
+test("getSignatureStatus searches the full history, counts confirmed and finalized as landed and gives the slot", async () => {
   const failure = { InstructionError: [3, { Custom: 6001 }] };
   const cases: [unknown, { landed: boolean; err: unknown } | null][] = [
     [null, null],
@@ -306,8 +316,8 @@ test("getSignatureStatus searches the full history and counts confirmed and fina
     [{ slot: 1, confirmations: null, err: failure, status: { Err: failure }, confirmationStatus: "finalized" }, { landed: true, err: failure }],
   ];
   for (const [status, expected] of cases) {
-    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: [status] }));
-    assert.deepEqual(await getSignatureStatus(SIGNATURE, { fetch: impl }), expected);
+    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 480207667 }, value: [status] }));
+    assert.deepEqual(await getSignatureStatus(SIGNATURE, { fetch: impl }), { value: expected, slot: 480207667 });
     assert.equal(sentBody(calls).method, "getSignatureStatuses");
     assert.deepEqual(sentBody(calls).params, [[SIGNATURE], { searchTransactionHistory: true }]);
   }
@@ -330,11 +340,21 @@ test("getSignatureStatus maps a malformed result to UPSTREAM_ERROR", async () =>
 });
 
 const BLOCKHASH = bs58.encode(new Uint8Array(32).fill(3));
+const NO_SLOT_CONTEXTS = [undefined, {}, { slot: null }, { slot: "480207666" }, { slot: 1.5 }];
 
-test("isBlockhashValid asks at finalized commitment and returns the value", async () => {
+test("getSignatureStatus and isBlockhashValid give a null slot when the answer has no whole context.slot", async () => {
+  for (const context of NO_SLOT_CONTEXTS) {
+    const status = fakeFetch(() => rpcReply({ context, value: [null] }));
+    assert.deepEqual(await getSignatureStatus(SIGNATURE, { fetch: status.impl }), { value: null, slot: null }, JSON.stringify(context));
+    const check = fakeFetch(() => rpcReply({ context, value: false }));
+    assert.deepEqual(await isBlockhashValid(BLOCKHASH, { fetch: check.impl }), { value: false, slot: null }, JSON.stringify(context));
+  }
+});
+
+test("isBlockhashValid asks at finalized commitment and returns the value and the slot", async () => {
   for (const value of [true, false]) {
-    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value }));
-    assert.equal(await isBlockhashValid(BLOCKHASH, { fetch: impl }), value);
+    const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 480207666 }, value }));
+    assert.deepEqual(await isBlockhashValid(BLOCKHASH, { fetch: impl }), { value, slot: 480207666 });
     assert.equal(calls.length, 1);
     assert.equal(sentBody(calls).method, "isBlockhashValid");
     assert.deepEqual(sentBody(calls).params, [BLOCKHASH, { commitment: "finalized" }]);
@@ -353,5 +373,20 @@ test("isBlockhashValid maps a malformed result to UPSTREAM_ERROR", async () => {
   for (const result of results) {
     const { impl } = fakeFetch(() => rpcReply(result));
     await assert.rejects(isBlockhashValid(BLOCKHASH, { fetch: impl }), isAppError("UPSTREAM_ERROR", /blockhash/));
+  }
+});
+
+test("getBlockHeight reads the block height at finalized commitment", async () => {
+  const { impl, calls } = fakeFetch(() => rpcReply(458215268));
+  assert.equal(await getBlockHeight({ fetch: impl }), 458215268);
+  assert.equal(calls.length, 1);
+  assert.equal(sentBody(calls).method, "getBlockHeight");
+  assert.deepEqual(sentBody(calls).params, [{ commitment: "finalized" }]);
+});
+
+test("getBlockHeight maps a height that is not a safe integer to UPSTREAM_ERROR", async () => {
+  for (const result of [null, "458215268", 1.5, Number.MAX_SAFE_INTEGER + 2, { value: 1 }]) {
+    const { impl } = fakeFetch(() => rpcReply(result));
+    await assert.rejects(getBlockHeight({ fetch: impl }), isAppError("UPSTREAM_ERROR", /block height/), String(result));
   }
 });

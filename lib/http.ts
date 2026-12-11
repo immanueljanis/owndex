@@ -13,6 +13,7 @@ export type ErrorCode =
   | "INSUFFICIENT_FUNDS"
   | "FORBIDDEN"
   | "UPSTREAM_ERROR"
+  | "OUTCOME_UNKNOWN"
   | "BUSY"
   | "CONFIG_MISSING"
   | "INTERNAL";
@@ -32,6 +33,7 @@ export const STATUS: Record<ErrorCode, number> = {
   INSUFFICIENT_FUNDS: 400,
   FORBIDDEN: 403,
   UPSTREAM_ERROR: 502,
+  OUTCOME_UNKNOWN: 409,
   BUSY: 503,
   CONFIG_MISSING: 500,
   INTERNAL: 500,
@@ -82,7 +84,8 @@ async function readText(req: Request, maxBytes: number): Promise<string> {
 
 /**
  * Reads a JSON body of at most `maxBytes` (default 16 KB) and returns the parsed value, of any JSON type.
- * A larger body throws INVALID_INPUT "Body is too large"; an empty body or one that is not JSON throws INVALID_INPUT "Body must be JSON".
+ * A larger body throws INVALID_INPUT "Body is too large"; an empty body or one that is not JSON throws INVALID_INPUT
+ * "Body must be JSON".
  */
 export async function readJson(req: Request, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const text = await readText(req, maxBytes);
