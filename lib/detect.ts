@@ -182,7 +182,7 @@ function toImage(body: unknown): DetectImage {
     throw new AppError("INVALID_INPUT", `image.base64 must be padded base64 of at most ${MAX_BASE64_LENGTH} characters`);
   }
   if (!MAGIC[type].test(Buffer.from(base64.slice(0, 16), "base64").toString("hex"))) {
-    throw new AppError("INVALID_INPUT", `image.base64 is not a ${type} image`);
+    throw new AppError("INVALID_INPUT", `image.base64 bytes do not match ${type}`);
   }
   return { base64, mediaType: type };
 }
