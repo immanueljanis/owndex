@@ -23,6 +23,7 @@ const feePayer = Keypair.generate();
 const user = Keypair.generate();
 const wallet = user.publicKey.toBase58();
 const GUARD_MESSAGE = "Swap transaction failed the fee payer check";
+const PENDING = { code: "SWAP_PENDING", message: "Your last swap is not settled yet. Wait for it before you order again." };
 const OPEN_LIMIT = { code: "SPONSOR_LIMIT", message: "This wallet has too many open orders" };
 const UNKNOWN = { code: "OUTCOME_UNKNOWN", message: "Swap outcome is not known yet. Call execute again with the same requestId." };
 const log = mock.method(console, "error", () => {});
@@ -298,7 +299,7 @@ test("createOrder keeps the caps spent after the fee payer signs, even when the 
   const a = await ordered(first.deps);
   const input = { requestId: a.requestId, signedTransaction: a.signed };
   await assert.rejects(executeOrder(input, first.deps), UNKNOWN);
-  await assert.rejects(createOrder(buy(), first.deps), { code: "SPONSOR_LIMIT" });
+  await assert.rejects(createOrder(buy(), first.deps), PENDING);
   status = { landed: true, err: { InstructionError: [0, { Custom: 1 }] } };
   assert.equal((await executeOrder(input, first.deps)).status, "Failed");
   await assert.rejects(createOrder(buy(), first.deps), { code: "SPONSOR_LIMIT" });
@@ -312,7 +313,7 @@ test("createOrder keeps the caps spent after the fee payer signs, even when the 
   const other = Keypair.generate();
   const b = await ordered(second.deps, other);
   await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, second.deps), UNKNOWN);
-  await assert.rejects(createOrder(buy("5", other.publicKey.toBase58()), second.deps), { code: "SPONSOR_LIMIT" });
+  await assert.rejects(createOrder(buy("5", other.publicKey.toBase58()), second.deps), PENDING);
   await assert.rejects(createOrder(buy("5", newWallet()), second.deps), { code: "SPONSOR_LIMIT" });
 });
 
@@ -332,7 +333,7 @@ test("createOrder lets exactly 3 of 4 parallel calls from different wallets thro
   assert.equal(settled.filter((s) => s.status === "fulfilled").length, 3);
 });
 
-test("a wallet holds at most 2 open orders, in pending or the settle list, until one is sent", async () => {
+test("a wallet holds at most 2 open orders, in pending or the settle list, and a sent one with an unknown outcome blocks it", async () => {
   let now = NOW;
   const { deps, calls } = fake({
     now: () => now,
@@ -350,9 +351,42 @@ test("a wallet holds at most 2 open orders, in pending or the settle list, until
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 2 });
   await createOrder(buy("5", newWallet()), deps);
   await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), UNKNOWN);
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  assert.equal(calls.getOrder.length, 3);
+});
+
+test("a sent order with an unknown outcome blocks a new order of its wallet until it lands or is called dead", async () => {
+  let now = NOW;
+  let height = LAST_VALID - 10;
+  let status: Status = null;
+  const { deps, calls } = fake({
+    now: () => now,
+    getBlockHeight: async () => height,
+    getSignatureStatus: async () => status,
+    execute: async () => {
+      throw new AppError("UPSTREAM_ERROR", "timeout");
+    },
+  });
+  const a = await ordered(deps);
+  await assert.rejects(executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), UNKNOWN);
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  assert.equal(calls.getOrder.length, 1);
+  await createOrder(buy("5", newWallet()), deps);
+  status = { landed: true, err: null };
+  await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
   await createOrder(buy(), deps);
-  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
-  assert.equal(calls.getOrder.length, 4);
+  status = null;
+  const other = Keypair.generate();
+  const b = await ordered(deps, other);
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), UNKNOWN);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(swapStateSize().settling, 3);
+  await assert.rejects(createOrder(buy("5", other.publicKey.toBase58()), deps), PENDING);
+  now += 90000;
+  height = LAST_VALID + 1;
+  await assert.rejects(executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), { code: "ORDER_EXPIRED" });
+  await createOrder(buy("5", other.publicKey.toBase58()), deps);
 });
 
 test("a wallet's parallel orders count while they are placed, so 2 of 3 pass", async () => {
@@ -912,6 +946,7 @@ test("a Jupiter -1005 whose signature never lands ends by the dead rule with ORD
   const { deps } = fake({
     now: () => now,
     dailyCap: 1,
+    globalDailyCap: 1,
     getBlockHeight: async () => height,
     execute: async () => {
       sent += 1;
@@ -921,7 +956,8 @@ test("a Jupiter -1005 whose signature never lands ends by the dead rule with ORD
   const { requestId, signed } = await ordered(deps);
   const input = { requestId, signedTransaction: signed };
   await assert.rejects(executeOrder(input, deps), UNKNOWN);
-  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  await assert.rejects(createOrder(buy(), deps), PENDING);
+  await assert.rejects(createOrder(buy("5", newWallet()), deps), { code: "SPONSOR_LIMIT" });
   now += 90000;
   height = LAST_VALID + 1;
   await assert.rejects(executeOrder(input, deps), { code: "ORDER_EXPIRED" });
