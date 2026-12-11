@@ -722,7 +722,7 @@ test("settling keeps the count of an order that landed, with or without an error
     await createOrder(buy(), deps);
     now += 120000;
     await settleOrders(deps);
-    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 0, settling: 0 });
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 0, results: 1, settling: 0 });
     await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
   }
 });
@@ -965,4 +965,60 @@ test("createOrder and executeOrder start a settle pass in the background and nev
   releaseHeight(LAST_VALID + 1);
   await settleOrders(deps);
   assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+});
+
+test("a swap that lands after a settle pass gave its caps back takes them again", async () => {
+  let now = NOW;
+  const heights = [LAST_VALID];
+  let releaseExecute: (result: ExecuteResult) => void = () => {};
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => heights.shift() ?? LAST_VALID + 1,
+    execute: () =>
+      new Promise<ExecuteResult>((resolve) => {
+        releaseExecute = resolve;
+      }),
+  });
+  const a = await ordered(deps);
+  const running = executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  now += 120000;
+  await settleOrders(deps);
+  assert.deepEqual(swapStateSize(), { caps: 0, pending: 0, results: 0, settling: 0 });
+  releaseExecute(SUCCESS);
+  assert.deepEqual(await running, { ...SUCCESS, requestId: a.requestId });
+  assert.equal(swapStateSize().caps, 2);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+});
+
+test("a settle pass that finds a landed swap after execute gave its caps back takes them again", async () => {
+  let now = NOW;
+  let lookups = 0;
+  const waiting: ((status: Status) => void)[] = [];
+  const { deps } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: () => {
+      lookups += 1;
+      if (lookups === 3) return Promise.resolve(null);
+      return new Promise<Status>((resolve) => waiting.push(resolve));
+    },
+  });
+  const a = await ordered(deps);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const running = executeOrder(input, deps);
+  now += 120000;
+  const pass = settleOrders(deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(waiting.length, 2);
+  waiting[0](null);
+  await assert.rejects(running, { code: "ORDER_EXPIRED" });
+  assert.equal(swapStateSize().caps, 0);
+  waiting[1]({ landed: true, err: null });
+  await pass;
+  assert.equal(swapStateSize().caps, 2);
+  await assert.rejects(createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  assert.equal((await executeOrder(input, deps)).status, "Success");
 });
