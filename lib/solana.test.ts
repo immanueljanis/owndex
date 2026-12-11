@@ -6,7 +6,7 @@ import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { getMintInfo, isValidAddress, loadFeePayer, rpc } from "./solana.ts";
+import { getBalance, getMintInfo, isValidAddress, loadFeePayer, rpc, simulateAccounts } from "./solana.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -214,5 +214,83 @@ test("loadFeePayer throws CONFIG_MISSING for a malformed secret and never echoes
         return true;
       },
     );
+  }
+});
+
+function rpcReply(result: unknown) {
+  return Response.json({ jsonrpc: "2.0", id: 1, result });
+}
+
+function sentBody(calls: { init?: RequestInit }[], index = 0) {
+  return JSON.parse(String(calls[index].init?.body));
+}
+
+const TX_BASE64 = "AQAAAAAAAAAA";
+const SIM_OPTIONS = { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true };
+
+test("getBalance returns the lamports of an address", async () => {
+  const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: 1_236_912_690 }));
+  assert.equal(await getBalance(KOX_MINT, { fetch: impl }), 1_236_912_690);
+  assert.equal(calls.length, 1);
+  assert.equal(sentBody(calls).method, "getBalance");
+  assert.deepEqual(sentBody(calls).params, [KOX_MINT]);
+});
+
+test("getBalance rejects an invalid address without a request", async () => {
+  const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: 1 }));
+  await assert.rejects(getBalance("abc", { fetch: impl }), isAppError("INVALID_INPUT", /address/));
+  assert.equal(calls.length, 0);
+});
+
+test("getBalance maps a value that is not a lamport count to UPSTREAM_ERROR", async () => {
+  for (const value of [null, "5", -1, 1.5, Number.MAX_VALUE]) {
+    const { impl } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value }));
+    await assert.rejects(getBalance(KOX_MINT, { fetch: impl }), isAppError("UPSTREAM_ERROR", /balance/));
+  }
+  const noValue = fakeFetch(() => rpcReply(null));
+  await assert.rejects(getBalance(KOX_MINT, { fetch: noValue.impl }), isAppError("UPSTREAM_ERROR", /balance/));
+});
+
+test("simulateAccounts simulates without signatures and reads the lamports of each address", async () => {
+  const { impl, calls } = fakeFetch(() =>
+    rpcReply({
+      context: { slot: 1 },
+      value: { err: null, logs: [], accounts: [{ lamports: 999_990_000, data: ["", "base64"] }, null] },
+    }),
+  );
+  const result = await simulateAccounts(TX_BASE64, [KOX_MINT, USDC_MINT], { fetch: impl });
+  assert.deepEqual(result, { err: null, lamports: [999_990_000, 0] });
+  assert.equal(calls.length, 1);
+  assert.equal(sentBody(calls).method, "simulateTransaction");
+  assert.deepEqual(sentBody(calls).params, [
+    TX_BASE64,
+    { ...SIM_OPTIONS, accounts: { encoding: "base64", addresses: [KOX_MINT, USDC_MINT] } },
+  ]);
+});
+
+test("simulateAccounts returns the simulation error and no lamports when the simulation fails", async () => {
+  const err = { InstructionError: [2, { Custom: 1 }] };
+  const { impl } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: { err, logs: [], accounts: null } }));
+  assert.deepEqual(await simulateAccounts(TX_BASE64, [KOX_MINT], { fetch: impl }), { err, lamports: [] });
+});
+
+test("simulateAccounts rejects an invalid address without a request", async () => {
+  const { impl, calls } = fakeFetch(() => rpcReply({ context: { slot: 1 }, value: { err: null, accounts: [] } }));
+  await assert.rejects(simulateAccounts(TX_BASE64, [KOX_MINT, "abc"], { fetch: impl }), isAppError("INVALID_INPUT", /address/));
+  assert.equal(calls.length, 0);
+});
+
+test("simulateAccounts maps a malformed result to UPSTREAM_ERROR", async () => {
+  const results = [
+    null,
+    { context: { slot: 1 } },
+    { context: { slot: 1 }, value: { err: null, accounts: [{ lamports: "5" }] } },
+    { context: { slot: 1 }, value: { err: null, accounts: [{ data: [] }] } },
+    { context: { slot: 1 }, value: { err: null, accounts: [{ lamports: -1 }] } },
+    { context: { slot: 1 }, value: { err: null, accounts: "none" } },
+  ];
+  for (const result of results) {
+    const { impl } = fakeFetch(() => rpcReply(result));
+    await assert.rejects(simulateAccounts(TX_BASE64, [KOX_MINT], { fetch: impl }), isAppError("UPSTREAM_ERROR", /simulation/));
   }
 });
