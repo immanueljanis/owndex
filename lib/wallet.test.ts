@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { cacheSize, clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
+import { AppError } from "./http.ts";
 import { loadMintIndex } from "./mint-index.ts";
-import { getWallet } from "./wallet.ts";
+import { getWallet as getWalletLive } from "./wallet.ts";
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8"));
@@ -14,6 +15,7 @@ function fixture(name: string): any {
 const WALLET = "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs";
 const OTHER_WALLET = "E9LBfA9FkqXnNF86WqN4fQJmDNUEevJruvGUJ1tPDA8E";
 const KOX = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const GOOGLX = "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN";
 const TSLAX = "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB";
 const NVDAX = "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh";
@@ -39,6 +41,12 @@ after(() => {
   if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
   else process.env.COINGECKO_API_KEY = savedKey;
 });
+
+type MintInfoRead = NonNullable<Parameters<typeof getWalletLive>[1]>["getMintInfo"];
+
+function getWallet(address: string, deps: Parameters<typeof getWalletLive>[1] = {}) {
+  return getWalletLive(address, { getMintInfo: async () => ({ decimals: 8, uiMultiplier: 1 }), ...deps });
+}
 
 type Setup = { balances?: unknown; pnl?: unknown; balancesStatus?: number; pnlStatus?: number };
 
@@ -84,6 +92,7 @@ function koxRow(fields: Record<string, unknown>) {
     symbol: "KOx",
     decimals: 8,
     coingecko_coin_id: "coca-cola-xstock",
+    balance_raw: "500000000",
     balance: "5.0",
     price_usd: "70.0",
     value_usd: "350.0",
@@ -106,6 +115,9 @@ test("getWallet keeps stock tokens from the mint index", async () => {
     symbol: "GOOGLX",
     name: "Alphabet xStock",
     uiAmount: 2125.43375288,
+    rawAmount: "212543375288",
+    decimals: 8,
+    shares: 2125.43375288,
     valueUsd: GOOGLX_VALUE,
     pnlUsd: Number("-209386.0903013076744647200000000000000010560625788"),
   });
@@ -213,4 +225,85 @@ test("getWallet does not cache a failed load", async () => {
   await assert.rejects(getWallet(WALLET, { fetch: failing.impl }), { code: "UPSTREAM_ERROR" });
   const view = await getWallet(WALLET, { fetch: fakeFetch().impl });
   assert.equal(view.holdings.length, 4);
+});
+
+test("getWallet gives the raw amount that a sell of the whole position sends, and its decimals", async () => {
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl });
+  assert.deepEqual(view.holdings.map((h) => h.rawAmount), ["212543375288", "120455199038", "249435152461", "89896276079"]);
+  for (const h of view.holdings) {
+    assert.equal(h.decimals, 8);
+    assert.match(h.rawAmount, /^\d+$/);
+    assert.equal(Number(h.rawAmount) / 10 ** h.decimals, h.uiAmount);
+  }
+});
+
+test("getWallet drops a stock row whose raw amount is missing or not a whole number", async () => {
+  for (const bad of [undefined, null, "", "12.5", "-5", "1e8", "0x10", " 5", "5 ", 500000000, "abc"]) {
+    const balances = balancesWith((rows) => [...rows, koxRow({ balance_raw: bad })]);
+    const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
+    assert.equal(view.holdings.some((h) => h.mint === KOX), false, String(bad));
+    assert.equal(view.holdings.length, 4);
+  }
+});
+
+test("getWallet drops a stock row whose decimals are missing or not a whole number from 0 to 255", async () => {
+  for (const bad of [undefined, null, "", "x", 8.5, -1, 256]) {
+    const balances = balancesWith((rows) => [...rows, koxRow({ decimals: bad })]);
+    const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
+    assert.equal(view.holdings.some((h) => h.mint === KOX), false, String(bad));
+  }
+});
+
+test("getWallet reads the USDC balance from a row that has no raw amount", async () => {
+  const balances = balancesWith((rows) => rows.map((r) => (r.address === USDC_MINT ? { ...r, balance_raw: undefined } : r)));
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
+  assert.equal(view.usdc, 850.061472);
+});
+
+test("getWallet gives shares as the amount in tokens times the scaled UI multiplier of the mint", async () => {
+  const reads: string[] = [];
+  const getMintInfo: MintInfoRead = async (mint) => {
+    reads.push(mint);
+    return { decimals: 8, uiMultiplier: 1.0226 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  assert.deepEqual([...reads].sort(), [...STOCK_MINTS].sort());
+  for (const h of view.holdings) {
+    assert.equal(h.shares, h.uiAmount * 1.0226);
+    assert.equal(h.uiAmount, Number(h.rawAmount) / 10 ** h.decimals);
+  }
+  assert.equal(view.holdings[0].shares, 2125.43375288 * 1.0226);
+});
+
+test("getWallet gives null shares for a mint whose read fails and keeps the holding", async () => {
+  const getMintInfo: MintInfoRead = async (mint) => {
+    if (mint === TSLAX) throw new AppError("UPSTREAM_ERROR", "Solana RPC request failed");
+    return { decimals: 8, uiMultiplier: 1.0226 };
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  const byMint = new Map(view.holdings.map((h) => [h.mint, h]));
+  assert.equal(byMint.get(TSLAX)?.shares, null);
+  assert.equal(byMint.get(TSLAX)?.rawAmount, "120455199038");
+  assert.equal(byMint.get(GOOGLX)?.shares, 2125.43375288 * 1.0226);
+  assert.equal(view.holdings.length, 4);
+});
+
+test("getWallet gives null shares for every holding when no mint read works", async () => {
+  const getMintInfo: MintInfoRead = async () => {
+    throw new AppError("UPSTREAM_ERROR", "Solana RPC request failed");
+  };
+  const view = await getWallet(WALLET, { fetch: fakeFetch().impl, getMintInfo });
+  assert.equal(view.holdings.length, 4);
+  assert.ok(view.holdings.every((h) => h.shares === null));
+});
+
+test("getWallet reads no mint for a wallet with no stocks", async () => {
+  const balances = balancesWith((rows) => rows.filter((r) => !STOCK_MINTS.includes(r.address)));
+  const reads: string[] = [];
+  const getMintInfo: MintInfoRead = async (mint) => {
+    reads.push(mint);
+    return { decimals: 8, uiMultiplier: 1 };
+  };
+  await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl, getMintInfo });
+  assert.deepEqual(reads, []);
 });
