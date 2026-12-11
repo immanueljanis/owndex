@@ -12,8 +12,9 @@ import { getMintInfo as readMintInfo } from "./solana.ts";
  * because a token of a scaled UI mint stands for `uiMultiplier` shares.
  * `rawAmount` is the `balance_raw` field, the whole number of the smallest token units, as text. A "Sell 100%" order sends it
  * as its `amount`, so the order never rounds a float. `decimals` is the `decimals` field of the row.
- * `shares` is `uiAmount` times the scaled UI multiplier of the mint, the number of shares the position is worth.
- * It is null when the mint read fails, so a client must not use it for a sell.
+ * `shares` is `rawAmount` / 10^(decimals of the mint) times the scaled UI multiplier of the mint, the number of shares the position is worth.
+ * It does not come from the float `balance` of CoinGecko. It is null when the mint read fails or the decimals of the mint differ from `decimals`,
+ * so a client must not use it for a sell.
  * `valueUsd` is the `value_usd` field, and it is null when CoinGecko cannot price the token.
  * `pnlUsd` is the `unrealized_pnl_usd` field of the PnL row of the same mint, the gain or loss on the position the wallet still holds.
  * It is null when the PnL call fails or has no unrealized value for the mint.
@@ -51,6 +52,7 @@ const RAW_AMOUNT = /^\d+$/;
 const MAX_DECIMALS = 255;
 const MINT_READ_CONCURRENCY = 4;
 const MINT_READ_FAILED_LOG = "wallet: mint read failed, shares unknown";
+const DECIMALS_MISMATCH_LOG = "wallet: mint decimals differ from CoinGecko, shares unknown";
 
 type WalletDeps = { fetch?: Fetch; getMintInfo?: typeof readMintInfo };
 
@@ -82,9 +84,14 @@ function toDecimals(value: unknown): number | null {
   return n !== null && Number.isInteger(n) && n >= 0 && n <= MAX_DECIMALS ? n : null;
 }
 
-async function loadShares(mint: string, uiAmount: number, read: typeof readMintInfo): Promise<number | null> {
+async function loadShares(row: { mint: string; rawAmount: string; decimals: number }, read: typeof readMintInfo): Promise<number | null> {
   try {
-    return uiAmount * (await read(mint)).uiMultiplier;
+    const info = await read(row.mint);
+    if (info.decimals !== row.decimals) {
+      console.error(DECIMALS_MISMATCH_LOG);
+      return null;
+    }
+    return (Number(row.rawAmount) / 10 ** info.decimals) * info.uiMultiplier;
   } catch (err) {
     if (err instanceof AppError) {
       console.error(MINT_READ_FAILED_LOG);
@@ -131,7 +138,7 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
   const read = deps.getMintInfo ?? readMintInfo;
   const holdings: Holding[] = await mapLimited(rows, MINT_READ_CONCURRENCY, async (row) => ({
     ...row,
-    shares: await loadShares(row.mint, row.uiAmount, read),
+    shares: await loadShares(row, read),
   }));
   holdings.sort((a, b) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
   const totalUsd = holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0);
@@ -144,7 +151,8 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
  * One uncached call makes 2 CoinGecko calls, balances and PnL (`networks=solana`, `per_page=300` for the PnL), plus the mint index when it has expired.
  * A holding is a balance row whose mint the mint index knows as a stock mint. Rows with a zero balance are dropped,
  * and so is a row without a `balance_raw` of digits only or without `decimals` that is a whole number from 0 to 255.
- * `shares` of each holding comes from `getMintInfo`, the cached mint read that the best pick also uses, and is null when that read fails.
+ * `shares` of each holding is `rawAmount` / 10^decimals times the scaled UI multiplier of `getMintInfo`, the cached mint read that the best pick also uses,
+ * with the decimals of the mint. It is null when that read fails, or when the decimals of the mint differ from the decimals of the CoinGecko row (one fixed line is logged).
  * The mint reads run 4 at a time, so a wallet with many stocks cannot start a burst of RPC calls. A failed read logs one fixed line
  * for the mint, without the mint or any upstream text.
  * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
