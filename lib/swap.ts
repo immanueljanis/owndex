@@ -1,3 +1,4 @@
+import { createPublicKey, verify } from "node:crypto";
 import { PublicKey, VersionedTransaction, type Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AppError } from "./http.ts";
@@ -205,17 +206,27 @@ export async function createOrder(input: OrderInput, deps: SwapDeps): Promise<Si
 }
 
 /**
+ * True when `signature` is a valid ed25519 signature of `message` by the wallet's public key.
+ */
+function signedBy(wallet: string, message: Uint8Array, signature: Uint8Array): boolean {
+  const x = Buffer.from(bs58.decode(wallet)).toString("base64url");
+  return verify(null, message, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }), signature);
+}
+
+/**
  * True when `bytes` are exactly a canonical transaction with the stored message, the stored fee payer signature
- * and a non-zero second signature. Bytes that do not parse are a mismatch, never a throw.
+ * and a second signature that the order's wallet made over that message. Bytes that do not parse are a mismatch,
+ * never a throw.
  */
 function matchesOrder(bytes: Buffer, order: Pending): boolean {
   try {
     const tx = VersionedTransaction.deserialize(bytes);
+    const message = tx.message.serialize();
     return (
       Buffer.from(tx.serialize()).equals(bytes) &&
-      base64(tx.message.serialize()) === order.message &&
+      base64(message) === order.message &&
       bs58.encode(tx.signatures[0]) === order.payerSignature &&
-      tx.signatures[1].some((byte) => byte !== 0)
+      signedBy(order.wallet, message, tx.signatures[1])
     );
   } catch {
     return false;
@@ -268,7 +279,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
  * Sends the user-signed order to Jupiter once.
  * A malformed `requestId` or a transaction over 4096 bytes throws INVALID_INPUT. A stored result returns at once,
  * with no Jupiter call, for 10 minutes. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
- * changes the stored message or fee payer signature, or lacks the user signature throws TX_MISMATCH.
+ * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A call for an order already in flight returns the same promise. A landed fee payer signature returns its result
  * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED and ends the order when the signature is not found, or UPSTREAM_ERROR when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
