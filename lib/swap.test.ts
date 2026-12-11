@@ -5,7 +5,7 @@ import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, Version
 import bs58 from "bs58";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
-import { USDC_MINT, type ExecuteResult, type Order } from "./jupiter.ts";
+import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { createOrder, executeOrder, realSwapDeps, resetSwapState, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { POST as orderRoute } from "../app/api/swap/order/route.ts";
@@ -177,6 +177,34 @@ test("createOrder takes a buy amount of 1 to 10000 USD with at most 6 decimals",
   await assert.rejects(createOrder(buy("0"), deps), { code: "AMOUNT_TOO_SMALL" });
   for (const amount of ["1", "5.25", "1.000001", "10000"]) await createOrder(buy(amount), deps);
   assert.deepEqual(calls.getOrder.map((p) => p.amount), [1000000n, 5250000n, 1000001n, 10000000000n]);
+});
+
+test("createOrder answers a bad buy amount text with the message of parseUsd and keeps INVALID_INPUT", async () => {
+  const { deps } = fake();
+  for (const amount of ["1e3", "5.1234567", "05", ""]) {
+    await assert.rejects(createOrder(buy(amount), deps), { code: "INVALID_INPUT", message: "usd must be a USD amount with at most 6 decimals" }, amount);
+  }
+});
+
+test("createOrder takes the same buy amounts as parseUsd, to the raw unit", async () => {
+  const texts = ["1", "5.25", "1.000001", "10000", "0", "0.99", "10000.000001", "10001", "5.", ".5", "1e1", "0x10", "-5", " 5", "05", "5.1234567", "", "9".repeat(400)];
+  for (const text of texts) {
+    const { deps, calls } = fake();
+    let expected: { code: string } | bigint;
+    try {
+      expected = parseUsd(text);
+    } catch (err) {
+      expected = { code: (err as AppError).code };
+    }
+    if (typeof expected === "bigint") {
+      await createOrder(buy(text), deps);
+      assert.deepEqual(calls.getOrder.map((p) => p.amount), [expected], text);
+    } else {
+      await assert.rejects(createOrder(buy(text), deps), expected, text);
+      assert.equal(calls.getOrder.length, 0, text);
+    }
+    resetSwapState();
+  }
 });
 
 test("createOrder takes a sell amount of 1 to the u64 maximum in raw token units", async () => {
