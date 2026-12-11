@@ -80,7 +80,11 @@ function raw(value: unknown): Raw {
   return typeof value === "object" && value !== null ? (value as Raw) : {};
 }
 
-function toNumber(value: unknown): number | null {
+/**
+ * Reads a CoinGecko number, which arrives as a number or as a numeric string.
+ * It returns null for null, undefined, empty text, any other type and any value that is not finite.
+ */
+export function toNumber(value: unknown): number | null {
   if ((typeof value !== "number" && typeof value !== "string") || value === "") return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
