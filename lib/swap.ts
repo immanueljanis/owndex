@@ -35,6 +35,8 @@ const U64_MAX = 18446744073709551615n;
 const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
 const MAX_TX_BYTES = 4096;
 const MAX_TX_BASE64 = Math.ceil(MAX_TX_BYTES / 3) * 4;
+const FAILED_MESSAGE = "The swap failed";
+const LOG_TEXT_LIMIT = 200;
 
 /**
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call and drops cap keys of earlier
@@ -111,7 +113,19 @@ function rawAmount(side: OrderInput["side"], amount: string): bigint {
   return BigInt(amount);
 }
 
-function guardRejected(): AppError {
+/**
+ * Writes one server log line with the prefix `swap:`, cut to 200 characters after the prefix, so a long upstream
+ * text never floods the log. Callers pass reasons and codes only, never a transaction, a key or an env value.
+ */
+function logSwap(text: string): void {
+  console.error(`swap: ${text.slice(0, LOG_TEXT_LIMIT)}`);
+}
+
+/**
+ * Logs the guard reason and returns a GUARD_REJECTED error with a fixed message, so the reason never reaches a response.
+ */
+function guardRejected(reason: string): AppError {
+  logSwap(`guard rejected: ${reason}`);
   return new AppError("GUARD_REJECTED", "Swap transaction failed the fee payer check");
 }
 
@@ -132,8 +146,10 @@ async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: Versi
   } catch {
     throw new AppError("UPSTREAM_ERROR", "Jupiter returned an unreadable transaction");
   }
-  if (!deps.checkStructure(tx, { feePayer: payer, taker: new PublicKey(input.wallet) }).ok) throw guardRejected();
-  if (!(await deps.checkLoss(tx)).ok) throw guardRejected();
+  const structure = deps.checkStructure(tx, { feePayer: payer, taker: new PublicKey(input.wallet) });
+  if (!structure.ok) throw guardRejected(structure.reason);
+  const loss = await deps.checkLoss(tx);
+  if (!loss.ok) throw guardRejected(loss.reason);
   tx.sign([deps.feePayer]);
   return { tx, order };
 }
@@ -146,8 +162,8 @@ async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: Versi
  * signs. After the signature they stay spent, even when the swap later fails, because a failed swap still costs the fee wallet.
  * The global cap bounds the daily loss of many wallets, since a user can close the token account the fee payer
  * funded and keep its rent.
- * The signed order waits 2 minutes for `executeOrder`. A guard rejection has a fixed message without the guard reason,
- * so no error carries the transaction, a key or an upstream body.
+ * The signed order waits 2 minutes for `executeOrder`. A guard rejection has a fixed message; its reason goes to the
+ * server log only, so no error carries the transaction, a key or an upstream body.
  */
 export async function createOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isValidAddress(input.wallet)) throw invalid("wallet must be a Solana address");
@@ -190,14 +206,24 @@ function matchesOrder(bytes: Buffer, order: Pending): boolean {
   }
 }
 
+/**
+ * Stores the final result for 10 minutes and ends the pending order. `error` is a fixed server text for a failed
+ * swap and null for a success, never an upstream string.
+ */
+function finish(requestId: string, status: ExecuteResult["status"], signature: string | null, code: number, deps: SwapDeps): SwapResult {
+  const value = { status, signature, code, error: status === "Failed" ? FAILED_MESSAGE : null, requestId };
+  results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
+  pending.delete(requestId);
+  return value;
+}
+
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) throw new AppError("ORDER_EXPIRED", "Order has expired");
-  const value = { ...(await deps.execute({ signedTransaction, requestId })), requestId };
-  results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
-  pending.delete(requestId);
-  return value;
+  const result = await deps.execute({ signedTransaction, requestId });
+  if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
+  return finish(requestId, result.status, result.signature, result.code, deps);
 }
 
 /**
@@ -207,6 +233,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
  * changes the stored message or fee payer signature, or lacks the user signature throws TX_MISMATCH.
  * A call for an order already in flight returns the same promise. A block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED. Jupiter receives the checked bytes, encoded again, never the text as received.
+ * Jupiter's error text goes to the server log only; the result carries a fixed text.
  * When Jupiter gives no result (UPSTREAM_ERROR), the order stays, so a retry sends the same signed transaction,
  * which the chain lands at most once.
  */
