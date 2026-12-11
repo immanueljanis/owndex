@@ -9,7 +9,7 @@ export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 const MIN_USD = 1;
 const MAX_USD = 10000;
-const USDC_UNITS = 1e6;
+export const USDC_UNITS = 1e6;
 const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 
 /**
