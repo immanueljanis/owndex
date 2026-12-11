@@ -1,7 +1,8 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AppError, toResponse } from "./http.ts";
-import { clientIp, enforceBudget, enforceRateLimit, ipKey, rateLimit, rateLimitSize } from "./rate-limit.ts";
+import { DAY_MS } from "./parse.ts";
+import { clientIp, enforceBudget, enforceRateLimit, enforceUpstreamLimit, ipKey, rateLimit, rateLimitSize } from "./rate-limit.ts";
 
 test("rateLimit allows the limit and blocks the next call", () => {
   const results = [0, 1, 2, 3].map((i) => rateLimit("allow", 3, 1000, 100 + i));
@@ -211,6 +212,33 @@ test("enforceRateLimit uses the given window", (t) => {
   assert.throws(() => enforceRateLimit(req, "window-a", 1, hour), isRateLimited);
   t.mock.timers.setTime(hour);
   assert.doesNotThrow(() => enforceRateLimit(req, "window-a", 1, hour));
+});
+
+test("enforceUpstreamLimit allows 30 calls a minute and 1000 a day per address, and a refused call spends no day unit", (t) => {
+  setAppOrigin(t, undefined);
+  freezeTime(t, 0);
+  const req = requestFrom("10.10.10.10");
+  for (let minute = 0; minute < 33; minute++) {
+    t.mock.timers.setTime(minute * 60000);
+    for (let call = 0; call < 30; call++) assert.doesNotThrow(() => enforceUpstreamLimit(req), `minute ${minute} call ${call}`);
+    for (let call = 0; call < 5; call++) assert.throws(() => enforceUpstreamLimit(req), isRateLimited);
+  }
+  t.mock.timers.setTime(33 * 60000);
+  for (let call = 0; call < 10; call++) assert.doesNotThrow(() => enforceUpstreamLimit(req), `last minute call ${call}`);
+  assert.throws(() => enforceUpstreamLimit(req), isRateLimited);
+  t.mock.timers.setTime(34 * 60000);
+  assert.throws(() => enforceUpstreamLimit(req), isRateLimited);
+  assert.doesNotThrow(() => enforceUpstreamLimit(requestFrom("10.10.10.11")));
+  t.mock.timers.setTime(DAY_MS);
+  assert.doesNotThrow(() => enforceUpstreamLimit(req));
+});
+
+test("enforceUpstreamLimit refuses a cross-site request before it spends a unit", (t) => {
+  setAppOrigin(t, undefined);
+  const foreign = new Request("http://x", { headers: { "x-forwarded-for": "10.10.10.12", "sec-fetch-site": "cross-site" } });
+  assert.throws(() => enforceUpstreamLimit(foreign), isForbidden);
+  assert.equal(rateLimit("upstream:10.10.10.12", 1, 60000, Date.now()), true);
+  assert.equal(rateLimit("upstream-day:10.10.10.12", 1, DAY_MS, Date.now()), true);
 });
 
 test("enforceBudget throws BUSY after the cap", (t) => {

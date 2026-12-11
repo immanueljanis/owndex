@@ -2,7 +2,8 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clearCache } from "./cache.ts";
-import { clearRateLimits } from "./rate-limit.ts";
+import { DAY_MS } from "./parse.ts";
+import { clearRateLimits, rateLimit } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
 import { POST as ask } from "../app/api/ask/route.ts";
 import { GET as best } from "../app/api/best/[id]/route.ts";
@@ -150,4 +151,47 @@ test("a call that its own route limit refuses spends no unit of the shared upstr
   }
   assert.equal((await brandRoute.call(from("203.0.113.7"))).status, 429);
   assert.equal(networkCalls, 0);
+});
+
+test("the routes that can reach CoinGecko or Jupiter share one limit of 1000 calls a day per address", async (t) => {
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const routes = UPSTREAM_ROUTES.filter((route) => ["brand", "best", "wallet"].includes(route.name));
+  for (let minute = 0; minute < 33; minute++) {
+    t.mock.timers.setTime(start + minute * 60000);
+    for (let i = 0; i < UPSTREAM_LIMIT; i++) {
+      const route = routes[i % routes.length];
+      assert.equal((await route.call(from("203.0.113.8"))).status, route.expected, route.name);
+    }
+  }
+  t.mock.timers.setTime(start + 33 * 60000);
+  for (let i = 0; i < 10; i++) assert.equal((await routes[i % routes.length].call(from("203.0.113.8"))).status, 400);
+  for (const route of UPSTREAM_ROUTES) {
+    const res = await route.call(from("203.0.113.8"));
+    assert.equal(res.status, 429, route.name);
+    assert.equal(await codeOf(res), "RATE_LIMITED", route.name);
+  }
+  assert.equal((await ROUTES[0].call(from("203.0.113.8"))).status, ROUTES[0].expected);
+  for (const route of UPSTREAM_ROUTES) assert.equal((await route.call(from("203.0.113.9"))).status, route.expected, route.name);
+  t.mock.timers.setTime(start + DAY_MS);
+  for (const route of routes) assert.equal((await route.call(from("203.0.113.8"))).status, route.expected, route.name);
+  assert.equal(networkCalls, 0);
+});
+
+test("a call that the shared upstream limit refuses spends no unit of the own day limit of ask or news", async () => {
+  const brandRoute = UPSTREAM_ROUTES.find((route) => route.name === "brand")!;
+  for (let i = 0; i < UPSTREAM_LIMIT; i++) assert.equal((await brandRoute.call(from("203.0.113.10"))).status, 400);
+  for (const name of ["ask", "news"]) {
+    const route = UPSTREAM_ROUTES.find((r) => r.name === name)!;
+    for (let i = 0; i < 5; i++) assert.equal((await route.call(from("203.0.113.10"))).status, 429, name);
+    assert.equal(rateLimit(`${name}-day:203.0.113.10`, 1, DAY_MS, Date.now()), true, name);
+  }
+  assert.equal(networkCalls, 0);
+});
+
+test("a call inside every limit spends one unit of the own day limit and one of the shared day limit", async () => {
+  const askRoute = UPSTREAM_ROUTES.find((route) => route.name === "ask")!;
+  assert.equal((await askRoute.call(from("203.0.113.11"))).status, 400);
+  assert.equal(rateLimit("ask-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
+  assert.equal(rateLimit("upstream-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
 });
