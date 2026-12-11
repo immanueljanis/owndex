@@ -1,8 +1,9 @@
-import { after, beforeEach, test } from "node:test";
+import { after, beforeEach, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
+import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import { USDC_MINT, execute, getOrder, parseUsd, quote } from "./jupiter.ts";
 
@@ -30,10 +31,13 @@ const savedKey = process.env.JUPITER_API_KEY;
 
 beforeEach(() => {
   delete process.env.JUPITER_API_KEY;
+  delete process.env.JUPITER_QUOTE_MINUTE_CAP;
   clearCache();
+  clearRateLimits();
 });
 
 after(() => {
+  delete process.env.JUPITER_QUOTE_MINUTE_CAP;
   if (savedKey === undefined) delete process.env.JUPITER_API_KEY;
   else process.env.JUPITER_API_KEY = savedKey;
 });
@@ -347,4 +351,60 @@ test("a quote without a payer that finds no route, and an empty order transactio
   const empty = fakeFetch(() => Response.json({ ...orderBody, transaction: "" }));
   await assert.rejects(getOrder(orderArgs, { fetch: empty.impl }), isAppError("NO_ROUTE", /no transaction/));
   assert.equal(log.mock.calls.length, 0);
+});
+
+const MIDDLE_OF_A_MINUTE = Date.UTC(2026, 11, 11, 12, 0, 30);
+
+function freezeTime(t: TestContext): void {
+  t.mock.timers.enable({ apis: ["Date"], now: MIDDLE_OF_A_MINUTE });
+}
+
+test("quote allows 40 upstream calls a minute by default, then throws BUSY and sends nothing", async (t) => {
+  freezeTime(t);
+  const { impl, calls } = fakeFetch(() => Response.json(koxQuote));
+  for (let i = 0; i < 40; i++) await quote({ ...quoteArgs, amount: BigInt(1000000 + i) }, { fetch: impl });
+  await assert.rejects(quote({ ...quoteArgs, amount: 5000000n }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal(calls.length, 40);
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 30000);
+  assert.equal((await quote({ ...quoteArgs, amount: 5000000n }, { fetch: impl }))?.outAmount, 1018489n);
+  assert.equal(calls.length, 41);
+});
+
+test("quote reads the cap from JUPITER_QUOTE_MINUTE_CAP and spends no unit on a cached answer", async (t) => {
+  freezeTime(t);
+  process.env.JUPITER_QUOTE_MINUTE_CAP = "2";
+  const { impl, calls } = fakeFetch(() => Response.json(koxQuote));
+  for (let i = 0; i < 5; i++) await quote(quoteArgs, { fetch: impl });
+  await quote({ ...quoteArgs, amount: 2000000n }, { fetch: impl });
+  assert.equal(calls.length, 2);
+  await assert.rejects(quote({ ...quoteArgs, amount: 3000000n }, { fetch: impl }), isAppError("BUSY", /busy/i));
+  assert.equal((await quote(quoteArgs, { fetch: impl }))?.outAmount, 1018489n);
+  assert.equal(calls.length, 2);
+});
+
+test("a quote that the budget refuses is not cached", async (t) => {
+  freezeTime(t);
+  process.env.JUPITER_QUOTE_MINUTE_CAP = "1";
+  const { impl, calls } = fakeFetch(() => Response.json(koxQuote));
+  await quote(quoteArgs, { fetch: impl });
+  const other = { ...quoteArgs, amount: 2000000n };
+  await assert.rejects(quote(other, { fetch: impl }), isAppError("BUSY", /busy/i));
+  await assert.rejects(quote(other, { fetch: impl }), isAppError("BUSY", /busy/i));
+  t.mock.timers.setTime(MIDDLE_OF_A_MINUTE + 30000);
+  assert.equal((await quote(other, { fetch: impl }))?.outAmount, 1018489n);
+  assert.equal(calls.length, 2);
+});
+
+test("the quote budget never limits getOrder or execute", async (t) => {
+  freezeTime(t);
+  process.env.JUPITER_QUOTE_MINUTE_CAP = "1";
+  const quoted = fakeFetch(() => Response.json(koxQuote));
+  await quote(quoteArgs, { fetch: quoted.impl });
+  await assert.rejects(quote({ ...quoteArgs, amount: 2000000n }, { fetch: quoted.impl }), isAppError("BUSY", /busy/i));
+  const orders = fakeFetch(() => Response.json(orderBody));
+  for (let i = 0; i < 60; i++) await getOrder(orderArgs, { fetch: orders.impl });
+  assert.equal(orders.calls.length, 60);
+  const executes = fakeFetch(() => Response.json({ status: "Success", signature: "sig", code: 0 }));
+  for (let i = 0; i < 60; i++) await execute({ signedTransaction: "AQ", requestId: "r" }, { fetch: executes.impl });
+  assert.equal(executes.calls.length, 60);
 });
