@@ -45,6 +45,14 @@ const LANDED_FAILED_CODE = -1;
 const LOG_TEXT_LIMIT = 200;
 
 /**
+ * Jupiter execute codes that end an order for good, because Jupiter refused the transaction before it was sent or its
+ * blockhash expired: -2 invalid signed transaction, -3 invalid message bytes, -1002 invalid transaction, -1003 transaction
+ * not fully signed, -1005 transaction expired before it landed. Every other Failed code leaves the outcome unknown,
+ * among them -1 (missing cached order), -1000 (failed to land), -1001 (unknown error) and any code not listed here.
+ */
+const FINAL_FAILURE_CODES: ReadonlySet<number> = new Set([-2, -3, -1002, -1003, -1005]);
+
+/**
  * Process-memory swap state. Every map stays bounded: `prune` runs on each call and drops cap keys of earlier
  * UTC dates and pending orders and results past their time. A wallet cap key exists only while it counts at least
  * one order that the global cap also counts, so the cap keys of one day number at most the global cap plus one.
@@ -249,8 +257,11 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     throw new AppError("ORDER_EXPIRED", "Order has expired");
   }
   const result = await deps.execute({ signedTransaction, requestId });
-  if (result.status === "Failed") logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
-  return finish(requestId, result.status, result.signature, result.code, deps);
+  if (result.status === "Failed") {
+    logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
+    if (!FINAL_FAILURE_CODES.has(result.code)) throw new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+  }
+  return finish(requestId, result.status, result.signature ?? order.payerSignature, result.code, deps);
 }
 
 /**
@@ -261,9 +272,10 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
  * A call for an order already in flight returns the same promise. A landed fee payer signature returns its result
  * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED and ends the order when the signature is not found, or UPSTREAM_ERROR when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
- * Jupiter's error text goes to the server log only; the result carries a fixed text.
- * When Jupiter gives no result (UPSTREAM_ERROR), the order stays, so a retry sends the same signed transaction,
- * which the chain lands at most once.
+ * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
+ * for a code in `FINAL_FAILURE_CODES`. Any other Failed answer, and a Jupiter call that throws, leave the outcome unknown:
+ * the order stays, no result is stored and UPSTREAM_ERROR is thrown, so the next call goes through the signature lookup.
+ * The result signature is Jupiter's, or the fee payer signature when Jupiter gives none.
  */
 export async function executeOrder(
   input: { requestId: string; signedTransaction: string },

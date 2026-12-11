@@ -248,7 +248,7 @@ test("createOrder gives back only its own count when other orders of the wallet 
 });
 
 test("createOrder keeps the caps spent after the fee payer signs, even when the swap fails", async () => {
-  const failed: ExecuteResult = { status: "Failed", signature: "f4il", code: -1000, error: "slippage" };
+  const failed: ExecuteResult = { status: "Failed", signature: "f4il", code: -1005, error: "expired" };
   const first = fake({ dailyCap: 1, globalDailyCap: 2, execute: async () => failed });
   const a = await ordered(first.deps);
   assert.equal((await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, first.deps)).status, "Failed");
@@ -478,14 +478,14 @@ test("a guard rejection logs its reason and keeps the response message generic",
 
 test("executeOrder never returns Jupiter's error text and logs it, cut to 200 characters", async () => {
   const upstreamText = `Simulation failed: custom program error 0x1771 ${"y".repeat(400)}`;
-  const failed = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1000, error: upstreamText }) });
+  const failed = fake({ execute: async () => ({ status: "Failed", signature: "f4il", code: -1005, error: upstreamText }) });
   const a = await ordered(failed.deps);
   const result = await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, failed.deps);
-  assert.deepEqual(result, { status: "Failed", signature: "f4il", code: -1000, error: "The swap failed", requestId: a.requestId });
+  assert.deepEqual(result, { status: "Failed", signature: "f4il", code: -1005, error: "The swap failed", requestId: a.requestId });
   assert.doesNotMatch(JSON.stringify(result), /Simulation failed/);
   const lines = logged();
   assert.equal(lines.length, 1);
-  assert.ok(lines[0].startsWith(`swap: order ${a.requestId} failed with code -1000: Simulation failed: custom program error 0x1771`));
+  assert.ok(lines[0].startsWith(`swap: order ${a.requestId} failed with code -1005: Simulation failed: custom program error 0x1771`));
   assert.ok(lines[0].length <= "swap: ".length + 200);
   const succeeded = fake({ execute: async () => ({ ...SUCCESS, error: "note from upstream" }) });
   const b = await ordered(succeeded.deps, Keypair.generate());
@@ -538,4 +538,58 @@ test("executeOrder looks up the payer signature and calls Jupiter when it is unk
   const { requestId, signed, signature } = await ordered(deps);
   await executeOrder({ requestId, signedTransaction: signed }, deps);
   assert.deepEqual(calls.status, [signature]);
+});
+
+test("executeOrder keeps the order when a Jupiter failure leaves the outcome unknown", async () => {
+  for (const code of [-1000, -1001, -1004, -1, -2000, -9999]) {
+    resetSwapState();
+    let landed = false;
+    let sent = 0;
+    const { deps } = fake({
+      execute: async () => {
+        sent += 1;
+        return { status: "Failed", signature: null, code, error: "Failed to land" };
+      },
+      getSignatureStatus: async () => (landed ? { landed: true, err: null } : null),
+    });
+    const { requestId, signed, signature } = await ordered(deps);
+    const input = { requestId, signedTransaction: signed };
+    await assert.rejects(executeOrder(input, deps), { code: "UPSTREAM_ERROR" }, String(code));
+    assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 0 });
+    landed = true;
+    assert.deepEqual(await executeOrder(input, deps), { status: "Success", signature, code: 0, error: null, requestId });
+    assert.equal(sent, 1);
+  }
+});
+
+test("executeOrder stores a Jupiter failure with a definite code as final", async () => {
+  for (const code of [-2, -3, -1002, -1003, -1005]) {
+    resetSwapState();
+    let sent = 0;
+    const { deps } = fake({
+      execute: async () => {
+        sent += 1;
+        return { status: "Failed", signature: "f4il", code, error: "refused" };
+      },
+    });
+    const { requestId, signed } = await ordered(deps);
+    const input = { requestId, signedTransaction: signed };
+    const expected = { status: "Failed", signature: "f4il", code, error: "The swap failed", requestId };
+    assert.deepEqual(await executeOrder(input, deps), expected);
+    assert.deepEqual(await executeOrder(input, deps), expected);
+    assert.equal(sent, 1);
+  }
+});
+
+test("executeOrder reports the payer signature when Jupiter gives none", async () => {
+  const answers: ExecuteResult[] = [
+    { status: "Failed", signature: null, code: -1005, error: "expired" },
+    { status: "Success", signature: null, code: 0, error: null },
+  ];
+  for (const answer of answers) {
+    resetSwapState();
+    const { deps } = fake({ execute: async () => answer });
+    const { requestId, signed, signature } = await ordered(deps);
+    assert.equal((await executeOrder({ requestId, signedTransaction: signed }, deps)).signature, signature);
+  }
 });
