@@ -647,10 +647,12 @@ function recoveredLanding(requestId: string, signature: string, err: unknown, de
  * the result's 10 minutes, so the swap of a transaction that the fee payer signed still gets a safe answer. It never
  * calls Jupiter and never changes a cap count.
  * - A transaction without a valid fee payer signature on account key 0 throws ORDER_NOT_FOUND with no RPC call.
- * - The transaction of an order still in `pending` or the settle list, sent under another requestId, throws
- *   TX_MISMATCH with no RPC call.
  * - A stored permanent answer for the signature (`storedAnswer`) returns with no RPC call: a landed result with the
  *   caller's requestId, or ORDER_EXPIRED. The key is the signature alone, so a new requestId never skips the store.
+ *   It comes before the next check, because twin orders (one message, so one fee payer signature) are one
+ *   transaction: when one twin landed, the other twin is still held but the swap has its answer.
+ * - The transaction of an order still in `pending` or the settle list, sent under another requestId, throws
+ *   TX_MISMATCH with no RPC call.
  * - Else it follows the order of `attempt`, read-only: landed gives its `landedResult`; processed or a failed lookup
  *   throws OUTCOME_UNKNOWN; not found goes to the blockhash check at finalized commitment (`expiredAt`, with the
  *   process start in place of the signing time) and a second lookup. Landed then gives its result; not found from a
@@ -662,10 +664,10 @@ async function recover(requestId: string, bytes: Buffer, deps: SwapDeps): Promis
   const signed = feePayerSigned(bytes, deps.feePayer);
   if (signed === null) throw orderNotFound();
   const { signature, blockhash } = signed;
-  if (signedOrders().some((order) => order.payerSignature === signature)) throw txMismatch();
   const stored = storedAnswer(signature);
   if (stored === "expired") throw orderExpired();
   if (stored) return { ...stored, requestId };
+  if (signedOrders().some((order) => order.payerSignature === signature)) throw txMismatch();
   const found = await lookup(signature, deps);
   if (found?.value?.landed) return recoveredLanding(requestId, signature, found.value.err, deps);
   if (found?.value !== null) throw outcomeUnknown();

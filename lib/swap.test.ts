@@ -633,6 +633,19 @@ test("with no order for the requestId, the transaction of an order in pending or
   assert.deepEqual([calls.status.length, calls.blockhash.length, calls.execute.length], [0, 0, 0]);
 });
 
+test("twin orders share one fee payer signature, and the stored landed answer of one twin wins over the held-order check of the other", async () => {
+  const { deps, calls } = fake();
+  const a = await ordered(deps);
+  const b = await ordered(deps);
+  assert.equal(a.signed, b.signed);
+  assert.deepEqual(await executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), success(a.requestId, a.signature));
+  const reads = calls.status.length;
+  const other = randomUUID();
+  assert.deepEqual(await executeOrder({ requestId: other, signedTransaction: b.signed }, deps), success(other, b.signature));
+  assert.deepEqual([calls.status.length - reads, calls.blockhash.length, calls.execute.length], [0, 0, 1]);
+  assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
+});
+
 test("with no order for the requestId, a swap that this process finished answers its stored result with no RPC call", async () => {
   let now = NOW;
   const { deps, calls } = fake({ now: () => now });
@@ -933,7 +946,7 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   const { deps } = fake({ now: () => now });
   const done = await ordered(deps);
   await executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps);
-  const open = await ordered(deps);
+  const open = await orderedApart(deps);
   assert.deepEqual(swapStateSize(), { caps: 2, pending: 1, results: 1, settling: 0 });
   now += 119999;
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "TX_MISMATCH" });
