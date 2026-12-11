@@ -433,6 +433,24 @@ test("POST /api/detect rate limits one address to 60 calls a minute", async () =
   assert.equal((await POST(detectRequest("{}", "203.0.113.8"))).status, 400);
 });
 
+test("POST /api/detect allows one address 200 calls a day", async (t) => {
+  clearRateLimits();
+  t.after(() => clearRateLimits());
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
+  const statuses: number[] = [];
+  for (let minute = 0; minute < 4; minute++) {
+    for (let i = 0; i < 50; i++) statuses.push((await POST(detectRequest("{}", "203.0.113.20"))).status);
+    t.mock.timers.tick(60_000);
+  }
+  assert.deepEqual(statuses, Array(200).fill(400));
+  const limited = await POST(detectRequest("{}", "203.0.113.20"));
+  assert.equal(limited.status, 429);
+  assert.equal((await limited.json()).error.code, "RATE_LIMITED");
+  assert.equal((await POST(detectRequest("{}", "203.0.113.21"))).status, 400);
+  t.mock.timers.tick(86_400_000);
+  assert.equal((await POST(detectRequest("{}", "203.0.113.20"))).status, 400);
+});
+
 test("POST /api/detect refuses a body over the detect limit", async () => {
   assert.equal(DETECT_BODY_BYTES, 2_100_000);
   const tooLarge = await POST(detectRequest("x".repeat(DETECT_BODY_BYTES + 1), "203.0.113.9"));
