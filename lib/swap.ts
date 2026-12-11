@@ -303,15 +303,21 @@ function finish(
   return value;
 }
 
+function outcomeUnknown(): AppError {
+  return new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+}
+
 /**
- * Looks up the fee payer signature first. The lookup has three states: landed (confirmed or finalized), not found (null),
- * and unknown (`undefined` when the lookup fails, or a status that is only processed).
- * Landed gives its result without a Jupiter call, even after the block height passed.
+ * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed,
+ * not found (null) and failed (`undefined`).
+ * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws UPSTREAM_ERROR
+ * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
+ * call could answer a definite failure for a swap that then lands.
  * Past `lastValidBlockHeight` (read at the RPC default commitment, finalized), not found ends the order with ORDER_EXPIRED
- * and gives its cap counts back once, because the transaction can never land. Unknown throws UPSTREAM_ERROR and keeps
- * the order for a later retry.
- * With a valid block height, not found and unknown both go on to Jupiter, which is safe because the chain lands one
- * signature at most once.
+ * and gives its cap counts back once, because the transaction can never land. A failed lookup throws UPSTREAM_ERROR and
+ * keeps the order for a later retry.
+ * With a valid block height, not found and a failed lookup both go on to Jupiter, which is safe because the chain lands
+ * one signature at most once.
  */
 async function run(requestId: string, signedTransaction: string, order: Pending, deps: SwapDeps): Promise<SwapResult> {
   const status = await deps.getSignatureStatus(order.payerSignature).catch(() => undefined);
@@ -320,10 +326,11 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
     if (!ok) logSwap(`order ${requestId} landed with error ${JSON.stringify(status.err)}`);
     return finish(requestId, order, ok ? "Success" : "Failed", order.payerSignature, ok ? 0 : LANDED_FAILED_CODE, deps);
   }
+  if (status?.landed === false) throw outcomeUnknown();
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   if (height > order.lastValidBlockHeight) {
-    if (status !== null) throw new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+    if (status !== null) throw outcomeUnknown();
     refundOnce(order);
     pending.delete(requestId);
     throw new AppError("ORDER_EXPIRED", "Order has expired");
@@ -331,7 +338,7 @@ async function run(requestId: string, signedTransaction: string, order: Pending,
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.status === "Failed") {
     logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
-    if (!FINAL_FAILURE_CODES.has(result.code)) throw new AppError("UPSTREAM_ERROR", "Swap outcome is not known yet");
+    if (!FINAL_FAILURE_CODES.has(result.code)) throw outcomeUnknown();
   }
   return finish(requestId, order, result.status, result.signature ?? order.payerSignature, result.code, deps);
 }
@@ -365,7 +372,8 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * order's 2 minutes passed, like a stored result. A missing order throws ORDER_NOT_FOUND. A transaction that does not parse,
  * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws TX_MISMATCH.
  * A landed fee payer signature returns its result
- * (code 0, or -1 when it landed with an error) without Jupiter. Else a block height past `lastValidBlockHeight` throws
+ * (code 0, or -1 when it landed with an error) without Jupiter. A processed one throws UPSTREAM_ERROR and keeps the
+ * order, also without Jupiter. Else a block height past `lastValidBlockHeight` throws
  * ORDER_EXPIRED, ends the order and gives its cap counts back once when the signature is not found, or UPSTREAM_ERROR
  * when its outcome is unknown. Jupiter receives the checked bytes, encoded again, never the text as received.
  * Jupiter's error text goes to the server log only; the result carries a fixed text. A Failed answer is final only
