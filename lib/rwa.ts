@@ -8,6 +8,7 @@ export type RwaEntry = { id: string; symbol: string; name: string; assetType: "s
 type RawEntry = { id?: unknown; symbol?: unknown; name?: unknown; asset_type?: unknown } | null;
 
 const LIST_TTL_MS = DAY_MS;
+const LIST_RETRY_MS = 10 * 1000;
 const STOP_WORDS = new Set(
   "the inc incorporated corp corporation company co plc ltd limited group holdings sa ag nv".split(" "),
 );
@@ -47,10 +48,12 @@ function toEntries(body: unknown): RwaEntry[] {
  * Loads the CoinGecko RWA list and keeps stocks and ETFs, with upper-case symbols.
  * The filtered list is cached for 24 hours.
  * An empty or malformed answer throws UPSTREAM_ERROR and is not cached.
+ * The raw answer, a failure included, is kept for 10 seconds by `cgGet`. Every route loads this list first, so during a CoinGecko
+ * outage the routes send one list request per 10 seconds, not one per request, and do not use up the daily CoinGecko budget.
  */
 export function loadRwaList(deps: { fetch?: Fetch } = {}): Promise<RwaEntry[]> {
   return cached("rwa:list", LIST_TTL_MS, async () => {
-    const entries = toEntries(await cgGet<unknown>("/rwas/list", {}, { fetch: deps.fetch }));
+    const entries = toEntries(await cgGet<unknown>("/rwas/list", {}, { fetch: deps.fetch, ttlMs: LIST_RETRY_MS }));
     if (entries.length === 0) throw new AppError("UPSTREAM_ERROR", "CoinGecko list response invalid");
     return entries;
   });
