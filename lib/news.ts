@@ -38,6 +38,8 @@ const NEWS_TTL_MS = 6 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 10 * 60 * 1000;
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_COIN_IDS = 3;
+const MAX_RELATED_COINS = 3;
+const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 const DEFAULT_NEWS_DAILY_CAP = 200;
 const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
@@ -206,17 +208,20 @@ function failureStatus(err: unknown): string {
 
 /**
  * Maps one entry of a CoinGecko `/insights` or `/news` list to a news item, or null when it has no title, its `posted_at`
- * is not a date or is older than 30 days, or, for a news entry, its url is not https or is longer than 2048 characters.
+ * is not a date, is older than 30 days or is more than 1 hour in the future, or, for a news entry, its `type` is not "news"
+ * (a guide is not news), it relates to more than 3 coins (it is then about the whole market, not about this company),
+ * or its url is not https or is longer than 2048 characters.
  * An insight has no url, the source "CoinGecko" and its cleaned description as `whyItMatters`. A news entry keeps its url
  * and its source name (its hostname when the name is empty) and has no `whyItMatters`.
  */
 function toCoinGeckoItem(raw: unknown, isInsight: boolean, now: number): NewsItem | null {
-  const { title, description, url, source_name: sourceName, posted_at: postedAt } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const { title, description, url, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const text = (value: unknown) => (typeof value === "string" ? cleanText(value, MAX_TEXT_LENGTH) : "");
   const time = typeof postedAt === "string" ? Date.parse(postedAt) : NaN;
   const link = !isInsight && typeof url === "string" && url.length <= MAX_URL_LENGTH ? url : null;
   const host = link ? httpsHost(link) : null;
-  if (!text(title) || Number.isNaN(time) || now - time > WINDOW_MS || (!isInsight && !host)) return null;
+  if (!text(title) || Number.isNaN(time) || now - time > WINDOW_MS || time - now > FUTURE_TOLERANCE_MS || (!isInsight && !host)) return null;
+  if (!isInsight && (type !== "news" || !Array.isArray(related) || related.length > MAX_RELATED_COINS)) return null;
   return {
     title: text(title),
     url: link,
