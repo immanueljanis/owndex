@@ -407,14 +407,16 @@ test("handleDetect gives no match and no brand call for an unknown brand", async
   assert.deepEqual(calls.brand, []);
 });
 
-test("handleDetect keeps the match with unknown price and tradable when getBrand fails", async () => {
+test("handleDetect keeps the match with unknown price and tradable when getBrand fails, and logs one fixed line", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
   const { deps } = handleDeps(KO, async () => {
-    throw new Error("CoinGecko down");
+    throw new Error("CoinGecko down SECRET-UPSTREAM");
   });
   const res = await handleDetect(body(PNG), deps);
   assert.deepEqual(res.match, { id: "coca-cola", name: "Coca-Cola", symbol: "KO" });
   assert.equal(res.tradable, null);
   assert.equal(res.priceUsd, null);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: brand lookup failed"]]);
 });
 
 function detectRequest(payload: string, forwardedFor: string): Request {

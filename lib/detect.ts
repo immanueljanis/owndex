@@ -214,7 +214,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  * budget or Claude call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
- * the match stays, with `tradable` and `priceUsd` null.
+ * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
@@ -223,7 +223,10 @@ export async function handleDetect(body: unknown, deps: DetectDeps): Promise<Det
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
   if (!entry) return { ...detection, match: null, tradable: null, priceUsd: null, attribution: ATTRIBUTION };
-  const brand = await deps.getBrand(entry.id).catch(() => null);
+  const brand = await deps.getBrand(entry.id).catch(() => {
+    console.error("detect: brand lookup failed");
+    return null;
+  });
   return {
     ...detection,
     match: { id: entry.id, name: entry.name, symbol: entry.symbol },
