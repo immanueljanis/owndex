@@ -1,8 +1,9 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
-import { optionalEnv } from "./env.ts";
+import { intEnv, optionalEnv } from "./env.ts";
 import type { Fetch } from "./cg.ts";
 import { isRecord, toText } from "./parse.ts";
+import { enforceBudget } from "./rate-limit.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -38,6 +39,7 @@ const BASE_URL = "https://api.jup.ag/swap/v2";
 const TIMEOUT_MS = 8000;
 const EXECUTE_TIMEOUT_MS = 40000;
 const QUOTE_TTL_MS = 20000;
+const DEFAULT_QUOTE_MINUTE_CAP = 40;
 const NO_ROUTE_ERROR = "Failed to get quotes";
 const NO_QUOTE_WITH_PAYER_LOG = "jupiter: no quote with payer; check fee wallet SOL balance";
 
@@ -131,6 +133,9 @@ function toQuote(body: Record<string, unknown>): Quote {
  * Returns null when Jupiter has no route for the pair, which is a 400 with the error "Failed to get quotes".
  * Any other failure, such as 429, 5xx, another 400 or a malformed body, throws UPSTREAM_ERROR.
  * The result, including null, is cached for 20 seconds by its parameters.
+ * Each call that reaches Jupiter (not a cache hit) spends one unit of a budget of `JUPITER_QUOTE_MINUTE_CAP` calls per minute for the whole
+ * process (default 40), so read routes cannot use the whole Jupiter limit and starve the swap orders. A used-up budget throws BUSY and sends
+ * nothing. `getOrder` and `execute` have no such budget.
  * Expired entries are pruned once the shared cache holds more than 5000 keys, so a user-chosen amount cannot grow it
  * for ever.
  */
@@ -146,6 +151,7 @@ export function quote(
   });
   const doFetch = deps.fetch ?? fetch;
   return cached(`jupiter-quote:${query}`, QUOTE_TTL_MS, async () => {
+    enforceBudget("jupiter-quote", intEnv("JUPITER_QUOTE_MINUTE_CAP", DEFAULT_QUOTE_MINUTE_CAP), 60000);
     const reply = await call(`/order?${query}`, {}, doFetch);
     if (isNoRoute(reply)) return null;
     return toQuote(recordBody(reply));

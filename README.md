@@ -34,6 +34,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
 | `SOLANA_RPC_URL` | Required for the swap routes | Solana RPC endpoint. Without it, both swap routes answer `CONFIG_MISSING`. The other routes then use the public mainnet-beta endpoint. Set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
 | `JUPITER_API_KEY` | Required in production | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows about 30 calls per minute (0.5 requests per second) for the whole server. A busy server then gets Jupiter 429 answers, and its brands show as not tradable. |
+| `JUPITER_QUOTE_MINUTE_CAP` | Optional | Most Jupiter quote calls the whole server sends per minute. Default 40. The brand probe and the best pick use quotes. Orders and executes have no such cap. A used-up cap answers `BUSY` (503) on `/api/best`, and the brand probe then counts as a failed quote. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
 | `CG_DAILY_CAP` | Optional | Most CoinGecko calls the whole server sends per UTC day. Default 15000. A used-up budget answers `BUSY` (503). |
@@ -150,7 +151,7 @@ A user buys or sells a tokenized stock for USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G
 3. The user signs the transaction in their wallet.
 4. `POST /api/swap/execute` checks that the signed transaction is the one the server signed. It reads the signature status on chain. Then it sends the transaction to Jupiter `/execute`, which lands it.
 
-The quotes for the preview and the best price use `GET /order` without a `taker`. They are cached for 20 seconds. Orders use the Metis router.
+The quotes for the preview and the best price use `GET /order` without a `taker`. They are cached for 20 seconds. A quote that reaches Jupiter spends one unit of a budget of `JUPITER_QUOTE_MINUTE_CAP` quotes per minute (default 40) for the whole server, so the read routes cannot use the whole Jupiter limit and starve the swap orders. Orders and executes have no such budget. Orders use the Metis router.
 
 **The user needs no SOL.** The fee wallet pays the network fee. It also pays the rent of the user's first token account for a stock. The user pays only in the token they sell, which is USDC for a buy.
 
