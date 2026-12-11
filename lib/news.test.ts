@@ -223,7 +223,7 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
   const long = "x".repeat(300);
   const { client } = fakeClient(
     answer(
-      [result(urls[0], "\u202eLine one\u2028 line\u200b two\u0007\u2029", "\u200e2 days ago\n"), result(urls[1], long), result(urls[2])],
+      [result(urls[0], "\u202eLine one\u2028\u0007line\u200b two\u0007\u2029", "\u200e2 days ago\n"), result(urls[1], long), result(urls[2])],
       [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t\u200b\u2028 " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
     ),
   );
@@ -232,7 +232,7 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
     items.map(({ url, title, publishedAt, whyItMatters }) => ({ url, title, publishedAt, whyItMatters })),
     [
       { url: urls[0], title: "Line one line two", publishedAt: "2 days ago", whyItMatters: `Why ${urls[0]} matters.` },
-      { url: urls[1], title: "x".repeat(200), publishedAt: "December 9, 2026", whyItMatters: `Grows${long}`.slice(0, 200) },
+      { url: urls[1], title: "x".repeat(200), publishedAt: "December 9, 2026", whyItMatters: `Grows ${long}`.slice(0, 200) },
     ],
   );
 });
