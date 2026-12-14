@@ -77,8 +77,8 @@ function Loaded({ brand }: { brand: BrandResponse }) {
       <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
       <Answers brand={brand} best={best} />
       <PriceChart brand={brand} />
-      <News id={brand.id} name={brand.name} />
       <AskBox id={brand.id} name={brand.name} />
+      <News id={brand.id} name={brand.name} />
     </div>
   );
 }

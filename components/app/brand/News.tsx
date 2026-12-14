@@ -41,7 +41,8 @@ function Row({ row }: { row: NewsRow }) {
 function Body({ view, name, onRetry }: { view: NewsView | null; name: string; onRetry(): void }) {
   if (view === null) {
     return (
-      <div role="status" aria-label="Loading news">
+      <div role="status">
+        <p className="nw-wait">Looking for recent news. This can take a few seconds.</p>
         <div className="skel nw-sk" />
         <div className="skel nw-sk" />
         <div className="skel nw-sk" />
@@ -79,7 +80,8 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
 
 /**
  * Up to 3 recent news items about the brand from `/api/news/{id}`. It mounts with the loaded brand, so the news call starts
- * after the brand data and never holds up the order panel. Every error stays inside this card.
+ * after the brand data and never holds up the order panel. It is the last card of the page, because an answer can take
+ * 12 seconds and its height then changes: no other card moves. Every error stays inside this card.
  */
 export function News({ id, name }: { id: string; name: string }) {
   const [view, setView] = useState<NewsView | null>(null);
