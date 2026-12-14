@@ -77,10 +77,19 @@ export const SETTLE_LEASE_MS = 120000;
 export const PLACING_TTL_MS = 120000;
 
 const KEEP_MS = 7 * DAY_MS;
-const CLEANUP_INTERVAL_MS = 3600000;
+const KEEP_BATCH = 1000;
 const WALLET_LOCK = "SELECT pg_advisory_xact_lock(1, hashtext($1))";
 
 const START =
+  "UPDATE swap_settle SET last_pass_at = $1::bigint WHERE id = 1 " +
+  "AND NOT (last_pass_at IS NOT NULL AND $1::bigint >= last_pass_at AND $1::bigint - last_pass_at < $2::bigint) " +
+  "AND (EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'settling') " +
+  "OR EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'pending' AND signed_at <= $1::bigint - $3::bigint) " +
+  "OR EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'placing' AND created_at <= $1::bigint - $4::bigint) " +
+  "OR EXISTS (SELECT 1 FROM swap_orders WHERE result_expires_at <= $1::bigint) " +
+  "OR EXISTS (SELECT 1 FROM swap_answers WHERE expires_at <= $1::bigint) " +
+  "OR EXISTS (SELECT 1 FROM swap_orders WHERE created_at <= $1::bigint - $5::bigint)) RETURNING 1";
+const TIDY =
   "WITH moved AS (" +
   "UPDATE swap_orders SET phase = 'settling', settle_since = $1::bigint WHERE request_id IN (" +
   "SELECT request_id FROM swap_orders WHERE phase = 'pending' AND signed_at <= $1::bigint - $2::bigint FOR UPDATE SKIP LOCKED) RETURNING 1" +
@@ -89,12 +98,10 @@ const START =
   "SELECT request_id FROM swap_orders WHERE result_expires_at <= $1::bigint FOR UPDATE SKIP LOCKED) RETURNING 1" +
   "), forgotten AS (" +
   "DELETE FROM swap_answers WHERE expires_at <= $1::bigint RETURNING 1" +
-  "), passed AS (" +
-  "UPDATE swap_settle SET last_pass_at = $1::bigint WHERE id = 1 AND $3::boolean " +
-  "AND NOT (last_pass_at IS NOT NULL AND $1::bigint >= last_pass_at AND $1::bigint - last_pass_at < $4::bigint) " +
-  "AND EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'settling' OR (phase = 'pending' AND signed_at <= $1::bigint - $2::bigint) " +
-  "OR (phase = 'placing' AND created_at <= $1::bigint - $5::bigint)) RETURNING 1" +
-  ") SELECT (SELECT count(*) FROM moved)::int AS moved, EXISTS (SELECT 1 FROM passed) AS pass";
+  ") SELECT (SELECT count(*) FROM moved)::int AS moved, EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'settling') AS settling";
+const FORGET_OLD =
+  "DELETE FROM swap_orders WHERE request_id IN (" +
+  "SELECT request_id FROM swap_orders WHERE created_at <= $1::bigint LIMIT $2::int FOR UPDATE SKIP LOCKED)";
 const OVERFLOW =
   "UPDATE swap_orders SET phase = 'closed' WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
   "ORDER BY settle_since DESC, signed_at DESC, request_id COLLATE \"C\" DESC OFFSET $1::int FOR UPDATE SKIP LOCKED)";
@@ -130,7 +137,6 @@ type Row = {
 const schemas = new WeakMap<Db, ReturnType<typeof schemaOnce>>();
 const loggedStacks = new Set<string>();
 const STACKS_MAX = 100;
-let cleanedAt = Number.NEGATIVE_INFINITY;
 
 /**
  * The order of a row. A `bigint` column reads as a string from pg, so each one goes through `Number`.
@@ -432,23 +438,32 @@ export async function giveUp(db: Db, requestId: string): Promise<void> {
 }
 
 /**
- * The start of a settle pass, one statement for every replica: pending orders past their 2 minutes enter the settle
- * list (`settle_since` = `now`), ended results and recovered answers stop counting, and, when `mayPass` (no pass of this
- * process runs), the shared start time of the last pass moves to `now` and the pass may run. That happens only when an
- * order is or enters the settle list or a placing row is older than `PLACING_TTL_MS`, and when the last pass started 5
- * seconds or more before `now` or after it (a clock that stepped back). A move that fills the list over 1000 orders
- * then closes its oldest orders without a refund. Rows older than 7 days are deleted at most once an hour of `now`,
- * without waiting.
+ * The start of a settle pass, which every swap call runs: one UPDATE of the one row of `swap_settle`, the shared start
+ * time of the last pass of all replicas. It moves that time to `now` and allows the pass only when the last pass
+ * started 5 seconds or more before `now` or after it (a clock that stepped back), and when the pass has work: an order
+ * on the settle list, a pending order past its 2 minutes, a placing row older than `PLACING_TTL_MS`, an ended result or
+ * recovered answer, or a row older than 7 days. Each probe of that work reads one index of steps 10 to 13 and stops at
+ * its first row, so the statement costs the same at any table size. The work itself runs in the pass (`tidySettle`).
  */
-export function startSettle(db: Db, now: number, mayPass: boolean): Promise<boolean> {
+export function startSettle(db: Db, now: number): Promise<boolean> {
   return step(db, "settle start", async () => {
-    const [start] = (await db.query(START, [now, PENDING_TTL_MS, mayPass, SETTLE_INTERVAL_MS, PLACING_TTL_MS])).rows as { moved: number; pass: boolean }[];
-    if (start.moved > 0) await db.query(OVERFLOW, [SETTLING_MAX]);
-    if (!(now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS)) {
-      cleanedAt = now;
-      void quietly(step(db, "cleanup", () => db.query("DELETE FROM swap_orders WHERE created_at <= $1::bigint", [now - KEEP_MS])));
-    }
-    return start.pass;
+    const { rows } = await db.query(START, [now, SETTLE_INTERVAL_MS, PENDING_TTL_MS, PLACING_TTL_MS, KEEP_MS]);
+    return rows.length > 0;
+  });
+}
+
+/**
+ * The first step of a settle pass: pending orders past their 2 minutes enter the settle list (`settle_since` = `now`),
+ * ended results and recovered answers stop counting, and a move that fills the list over 1000 orders then closes its
+ * oldest orders without a refund. Then it deletes at most 1000 rows older than 7 days; a pass after it deletes the next
+ * ones. True when the settle list holds an order, so the pass needs the chain.
+ */
+export function tidySettle(db: Db, now: number): Promise<boolean> {
+  return step(db, "settle tidy", async () => {
+    const [tidy] = (await db.query(TIDY, [now, PENDING_TTL_MS])).rows as { moved: number; settling: boolean }[];
+    if (tidy.moved > 0) await db.query(OVERFLOW, [SETTLING_MAX]);
+    await db.query(FORGET_OLD, [now - KEEP_MS, KEEP_BATCH]);
+    return tidy.moved > 0 || tidy.settling;
   });
 }
 

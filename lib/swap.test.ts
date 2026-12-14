@@ -10,6 +10,7 @@ import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { createOrder, executeOrder, realSwapDeps, resetSwapState as resetSwapModule, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 import { clearRateLimits } from "./rate-limit.ts";
+import { tidySettle } from "./swap-orders.ts";
 import { POST as orderRoute } from "../server/routes/swap-order.ts";
 import { POST as executeRoute } from "../server/routes/swap-execute.ts";
 
@@ -1552,7 +1553,7 @@ test("the settling list keeps at most 1000 orders and drops the oldest without a
   assert.equal(lookups, 1);
   await createOrder(buy(), deps);
   now += 120000;
-  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.equal(await tidySettle(db, now), true);
   assert.equal((await swapStateSize(db)).settling, 1000);
   releaseOldest(null);
   await pass;
@@ -2341,19 +2342,48 @@ test("the claim of a process that stopped ends with its lease after 3 minutes, a
   assert.equal(calls.execute.length, 1);
 });
 
-test("a settle start deletes the rows of swap orders 7 days after they were made, at most once an hour", async () => {
+test("a swap call that allows no settle pass runs one statement on swap_settle and changes no order row", async () => {
+  let now = NOW;
+  const statements: string[] = [];
+  const recording: Db = {
+    query: (text, params) => {
+      statements.push(text.split(" ").slice(0, 2).join(" "));
+      return db.query(text, params);
+    },
+    transaction: (run) => db.transaction(run),
+  };
+  const { deps } = fake({ now: () => now, db: recording });
+  const done = await ordered(deps);
+  await executeOrder({ requestId: done.requestId, signedTransaction: done.signed }, deps);
+  await settleOrders(deps);
+  now += 4000;
+  statements.length = 0;
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  assert.deepEqual(statements, ["SELECT *", "UPDATE swap_settle"]);
+  now = NOW + 600000;
+  statements.length = 0;
+  await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  await settleOrders(deps);
+  assert.deepEqual(statements.slice(0, 5), ["SELECT *", "UPDATE swap_settle", "WITH moved", "DELETE FROM", "SELECT request_id"]);
+  assert.deepEqual(await state(), { caps: 2, pending: 0, results: 0, settling: 0 });
+});
+
+test("a settle pass deletes the rows of swap orders 7 days after they were made, at most 1000 rows per pass", async () => {
   let now = NOW;
   const { deps } = fake({ now: () => now });
-  await createOrder(buy(), deps);
+  await db.query(
+    "INSERT INTO swap_orders (request_id, wallet, phase, created_at, cap_day, cap_keys, counts) " +
+      "SELECT 'old-' || n, 'w', 'closed', $1::bigint + n, '2026-12-11', '{}', 'kept' FROM generate_series(0, 1000) AS n",
+    [NOW],
+  );
   const rows = async () => ((await db.query("SELECT count(*)::int AS n FROM swap_orders")).rows[0] as { n: number }).n;
-  assert.equal(await rows(), 1);
   now = NOW + 7 * DAY_MS - 1;
   await settleOrders(deps);
-  assert.equal(await rows(), 1);
-  now = NOW + 7 * DAY_MS;
+  assert.equal(await rows(), 1001);
+  now = NOW + 7 * DAY_MS + 1000;
   await settleOrders(deps);
   assert.equal(await rows(), 1);
-  now = NOW + 7 * DAY_MS - 1 + 3600000;
+  now += 5000;
   await settleOrders(deps);
   assert.equal(await rows(), 0);
 });

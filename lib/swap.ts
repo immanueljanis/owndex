@@ -38,6 +38,7 @@ import {
   storeOrder,
   storedAnswer,
   swapStateSize as storedSizes,
+  tidySettle,
   SETTLE_GIVE_UP_MS,
   type Answer,
   type SwapOrder,
@@ -646,8 +647,10 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
 }
 
 /**
- * One settle pass. First it deletes the placing rows that a stopped process left and gives their counts back, and
- * `passing` runs. Then one block height read: when it fails, the whole pass ends with nothing dropped. An order whose `lastValidBlockHeight` is
+ * One settle pass. First it moves the pending orders past their 2 minutes to the settle list and deletes what ended
+ * (`tidySettle`), then it deletes the placing rows that a stopped process left and gives their counts back, and
+ * `passing` runs. With an empty settle list the pass ends there, with no RPC call. Else one block height read: when it
+ * fails, the whole pass ends with nothing dropped. An order whose `lastValidBlockHeight` is
  * at or above that height is not ready: it waits without an RPC call, and when it entered the list 10 minutes or more
  * before `now` (the time the pass started), it leaves with its counts kept, so a far-future height never keeps an order
  * for ever. The 20 oldest ready orders that no pass of another replica holds (`claimReady`) then get one blockhash
@@ -655,8 +658,10 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
  * cannot stall the orders behind them.
  */
 async function settlePass(deps: SwapDeps, now: number, passing: () => void): Promise<void> {
+  const settling = await tidySettle(deps.db, now);
   for (const id of await stalePlacings(deps.db, now)) await dropPlacing(deps.db, id);
   passing();
+  if (!settling) return;
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   await dropUnready(deps.db, height, now);
@@ -672,17 +677,17 @@ async function settlePass(deps: SwapDeps, now: number, passing: () => void): Pro
 }
 
 /**
- * Starts the settle step of one call. `started` resolves once the start statement (`startSettle`) ran: orders past
- * their 2 minutes are on the settle list, and the pass, when one may run, swept the placing rows and sent its block
+ * Starts the settle step of one call. `started` resolves once the start statement (`startSettle`) ran and the pass,
+ * when one may run, moved the orders past their 2 minutes to the settle list, swept the placing rows and sent its block
  * height read. `done` resolves when the pass
- * ends. While a pass of this process runs, a call only runs the start statement and joins that pass. A pass runs only
+ * ends. While a pass of this process runs, a call runs no statement and joins that pass. A pass runs only
  * when the shared start time allows it (5 seconds or more after the last pass of any replica), so a flood of calls
  * costs one block height read per 5 seconds at most. It never rejects: a failed pass goes to the server log with its
  * error code (a failed database step logged its own line), and its orders wait for the next pass.
  */
 function beginSettle(deps: SwapDeps): { started: Promise<void>; done: Promise<void> } {
   const now = deps.now();
-  if (settleRun) return { started: startSettle(deps.db, now, false).then(() => undefined, () => undefined), done: settleRun };
+  if (settleRun) return { started: Promise.resolve(), done: settleRun };
   let markStarted = () => {};
   const started = new Promise<void>((resolve) => (markStarted = resolve));
   const done: Promise<void> = settle(deps, now, () => markStarted()).finally(() => {
@@ -699,7 +704,7 @@ function beginSettle(deps: SwapDeps): { started: Promise<void>; done: Promise<vo
  */
 async function settle(deps: SwapDeps, now: number, passing: () => void): Promise<void> {
   try {
-    if (!(await startSettle(deps.db, now, true))) return;
+    if (!(await startSettle(deps.db, now))) return;
     await settlePass(deps, now, passing);
   } catch (err) {
     if (!(err instanceof AppError && err.code === "BUSY")) logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`);

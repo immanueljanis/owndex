@@ -107,7 +107,9 @@ export function poolDb(pool: pg.Pool): Db {
  * ignores. Only a later release, after no running replica reads it any more, drops the old one.
  * Steps 4 to 9 hold the swap state of lib/swap-orders.ts: `swap_orders` (one row per order, from the cap take to 7
  * days after it), `swap_answers` (answers read from the chain for a fee payer signature) and `swap_settle` (one row,
- * the start time of the last settle pass of all replicas).
+ * the start time of the last settle pass of all replicas). Steps 10 to 13 index the predicates of the settle start
+ * (lib/swap-orders.ts), which every swap call runs: the phase with the signing time, the creation time, the end of a
+ * result and the end of a recovered answer.
  */
 export const SCHEMA_STEPS: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))",
@@ -125,6 +127,10 @@ export const SCHEMA_STEPS: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS swap_answers (signature text PRIMARY KEY, result jsonb NOT NULL, expires_at bigint NOT NULL)",
   "CREATE TABLE IF NOT EXISTS swap_settle (id integer PRIMARY KEY CHECK (id = 1), last_pass_at bigint)",
   "INSERT INTO swap_settle (id) VALUES (1) ON CONFLICT (id) DO NOTHING",
+  "CREATE INDEX IF NOT EXISTS swap_orders_phase ON swap_orders (phase, signed_at)",
+  "CREATE INDEX IF NOT EXISTS swap_orders_created ON swap_orders (created_at)",
+  "CREATE INDEX IF NOT EXISTS swap_orders_result_expiry ON swap_orders (result_expires_at) WHERE result_expires_at IS NOT NULL",
+  "CREATE INDEX IF NOT EXISTS swap_answers_expiry ON swap_answers (expires_at)",
 ];
 
 /**
