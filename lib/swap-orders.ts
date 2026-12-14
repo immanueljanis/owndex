@@ -96,6 +96,11 @@ export const PLACING_TTL_MS = 120000;
 
 const KEEP_MS = 7 * DAY_MS;
 const KEEP_BATCH = 1000;
+
+/**
+ * The most placing rows that one settle pass deletes, each in its own transaction. Later passes delete the next ones.
+ */
+export const SWEEP_BATCH = 20;
 const WALLET_LOCK = "SELECT pg_advisory_xact_lock(1, hashtext($1))";
 
 const START =
@@ -309,17 +314,22 @@ export function openPlacing(
 
 /**
  * Deletes a placing row and gives back its cap counts in one transaction, once: a row that is no longer placing stays.
- * It never rejects; a failure logs one line, and a settle pass deletes the row later.
+ */
+function deletePlacing(db: Db, id: string): Promise<void> {
+  return step(db, "give back", () =>
+    db.transaction(async (tx) => {
+      const [row] = (await tx.query("DELETE FROM swap_orders WHERE request_id = $1 AND phase = 'placing' RETURNING cap_day, cap_keys", [id])).rows as Row[];
+      if (row) await giveBackIn(tx, row.cap_day, row.cap_keys);
+    }),
+  );
+}
+
+/**
+ * `deletePlacing` for an order that failed. It never rejects; a failure logs one line, and the next order of the wallet
+ * or a settle pass deletes the row later.
  */
 export function dropPlacing(db: Db, id: string): Promise<void> {
-  return quietly(
-    step(db, "give back", () =>
-      db.transaction(async (tx) => {
-        const [row] = (await tx.query("DELETE FROM swap_orders WHERE request_id = $1 AND phase = 'placing' RETURNING cap_day, cap_keys", [id])).rows as Row[];
-        if (row) await giveBackIn(tx, row.cap_day, row.cap_keys);
-      }),
-    ),
-  );
+  return quietly(deletePlacing(db, id));
 }
 
 /**
@@ -512,13 +522,15 @@ export function tidySettle(db: Db, now: number): Promise<boolean> {
 }
 
 /**
- * The ids of the placing rows older than `PLACING_TTL_MS`, which a stopped process left.
+ * Deletes the `SWEEP_BATCH` oldest placing rows older than `PLACING_TTL_MS`, which a stopped process left, and gives
+ * their cap counts back. Each row has its own transaction, so no transaction holds the counts of two wallets. The first
+ * database failure rejects, so a database that answers nothing costs one failed step and not one for each row.
  */
-export function stalePlacings(db: Db, now: number): Promise<string[]> {
-  return step(db, "sweep", async () => {
-    const { rows } = await db.query("SELECT request_id FROM swap_orders WHERE phase = 'placing' AND created_at <= $1::bigint", [now - PLACING_TTL_MS]);
-    return (rows as Row[]).map((row) => row.request_id);
-  });
+export async function sweepPlacings(db: Db, now: number): Promise<void> {
+  const { rows } = await step(db, "sweep", () =>
+    db.query("SELECT request_id FROM swap_orders WHERE phase = 'placing' AND created_at <= $1::bigint ORDER BY created_at LIMIT $2::int", [now - PLACING_TTL_MS, SWEEP_BATCH]),
+  );
+  for (const row of rows as Row[]) await deletePlacing(db, row.request_id);
 }
 
 /**

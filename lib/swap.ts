@@ -33,11 +33,11 @@ import {
   releaseClaim,
   releaseSettle,
   remember,
-  stalePlacings,
   startSettle,
   storeOrder,
   storedAnswer,
   swapStateSize as storedSizes,
+  sweepPlacings,
   tidySettle,
   SETTLE_BUDGET_MS,
   SETTLE_GIVE_UP_MS,
@@ -619,14 +619,19 @@ export function executeOrder(input: { requestId: string; signedTransaction: stri
 }
 
 /**
- * Waits for one swap call, then for the start of a settle pass (`beginSettle`) whatever its outcome. The call never
- * waits for the pass itself.
+ * Waits for one swap call, then for the start statement of a settle pass (`beginSettle`). The call never waits for the
+ * pass itself. A call that failed with BUSY starts no pass: the database most likely answers nothing, and a second
+ * failed statement would only make the caller wait longer. The next call starts the pass.
  */
 async function settleAfter<T>(call: Promise<T>, deps: SwapDeps): Promise<T> {
+  let failure: unknown;
   try {
     return await call;
+  } catch (err) {
+    failure = err;
+    throw err;
   } finally {
-    await beginSettle(deps).started;
+    if (!(failure instanceof AppError && failure.code === "BUSY")) await beginSettle(deps).started;
   }
 }
 
@@ -652,9 +657,9 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
 
 /**
  * One settle pass. First it moves the pending orders past their 2 minutes to the settle list and deletes what ended
- * (`tidySettle`), then it deletes the placing rows that a stopped process left and gives their counts back, and
- * `passing` runs. With an empty settle list the pass ends there, with no RPC call. Else one block height read: when it
- * fails, the whole pass ends with nothing dropped. An order whose `lastValidBlockHeight` is
+ * (`tidySettle`), then it deletes the oldest 20 placing rows that a stopped process left and gives their counts back
+ * (`sweepPlacings`). A database failure ends the pass. With an empty settle list the pass ends there, with no RPC call.
+ * Else one block height read: when it fails, the whole pass ends with nothing dropped. An order whose `lastValidBlockHeight` is
  * at or above that height is not ready: it waits without an RPC call, and when it entered the list 10 minutes or more
  * before `now` (the time the pass started), it leaves with its counts kept, so a far-future height never keeps an order
  * for ever. The 20 oldest ready orders that no pass of another replica holds (`claimReady`) then get one blockhash
@@ -662,10 +667,9 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
  * cannot stall the orders behind them. A pass begins no order `SETTLE_BUDGET_MS` (90 seconds) or more after its start,
  * so it ends inside its lease, and the orders that are left wait for the next pass.
  */
-async function settlePass(deps: SwapDeps, now: number, passing: () => void): Promise<void> {
+async function settlePass(deps: SwapDeps, now: number): Promise<void> {
   const settling = await tidySettle(deps.db, now);
-  for (const id of await stalePlacings(deps.db, now)) await dropPlacing(deps.db, id);
-  passing();
+  await sweepPlacings(deps.db, now);
   if (!settling) return;
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
@@ -685,11 +689,10 @@ async function settlePass(deps: SwapDeps, now: number, passing: () => void): Pro
 }
 
 /**
- * Starts the settle step of one call. `started` resolves once the start statement (`startSettle`) ran and the pass,
- * when one may run, moved the orders past their 2 minutes to the settle list, swept the placing rows and sent its block
- * height read. `done` resolves when the pass
- * ends. While a pass of this process runs, a call runs no statement and joins that pass. A pass runs only
- * when the shared start time allows it (5 seconds or more after the last pass of any replica), so a flood of calls
+ * Starts the settle step of one call. `started` resolves once the start statement (`startSettle`) ran, before the first
+ * step of the pass that it may allow, so a swap call waits for no cleanup of other orders. `done` resolves when the
+ * pass ends. While a pass of this process runs, a call runs no statement and joins that pass. A pass runs only when the
+ * shared start time allows it (5 seconds or more after the last pass of any replica), so a flood of calls
  * costs one block height read per 5 seconds at most. It never rejects: a failed pass goes to the server log with its
  * error code (a failed database step logged its own line), and its orders wait for the next pass.
  */
@@ -707,13 +710,13 @@ function beginSettle(deps: SwapDeps): { started: Promise<void>; done: Promise<vo
 }
 
 /**
- * The start statement and, when it allows one, the pass. `passing` runs right before the block height read of the
- * pass. It never rejects.
+ * The start statement and, when it allows one, the pass. `passing` runs between the two. It never rejects.
  */
 async function settle(deps: SwapDeps, now: number, passing: () => void): Promise<void> {
   try {
     if (!(await startSettle(deps.db, now))) return;
-    await settlePass(deps, now, passing);
+    passing();
+    await settlePass(deps, now);
   } catch (err) {
     if (!(err instanceof AppError && err.code === "BUSY")) logSwap(`settle pass failed: ${err instanceof AppError ? err.code : "unexpected error"}`);
   }

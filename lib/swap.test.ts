@@ -10,7 +10,7 @@ import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { createOrder, executeOrder, realSwapDeps, releaseHolds, resetSwapState as resetSwapModule, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 import { clearRateLimits } from "./rate-limit.ts";
-import { tidySettle } from "./swap-orders.ts";
+import { openPlacing, tidySettle } from "./swap-orders.ts";
 import { POST as orderRoute } from "../server/routes/swap-order.ts";
 import { POST as executeRoute } from "../server/routes/swap-execute.ts";
 
@@ -432,7 +432,7 @@ test("createOrder answers BUSY, asks Jupiter nothing and frees the open slot whe
   const { deps, calls } = fake({ maxOpenOrders: 1, db: down });
   await assert.rejects(createOrder(buy(), deps), { code: "BUSY", message: "Service is busy, try again later" });
   assert.equal(calls.getOrder.length, 0);
-  assert.deepEqual(logged(), ["swap: order failed (ECONNREFUSED)", "swap: settle start failed (ECONNREFUSED)"]);
+  assert.deepEqual(logged(), ["swap: order failed (ECONNREFUSED)"]);
   await createOrder(buy(), { ...deps, db });
   assert.equal(calls.getOrder.length, 1);
 });
@@ -456,7 +456,7 @@ test("an unexpected error of a swap step logs its stack frames once and never it
   assert.deepEqual(stacks(), first);
   assert.deepEqual(
     logged().filter((line) => !line.includes("\n")),
-    ["swap: order failed (TypeError)", "swap: settle start failed (TypeError)", "swap: order failed (TypeError)", "swap: settle start failed (TypeError)"],
+    ["swap: order failed (TypeError)", "swap: order failed (TypeError)"],
   );
   assert.ok(!logged().some((line) => line.includes("db.internal.example")));
 });
@@ -1095,12 +1095,15 @@ test("swap state drops old cap days, orders after 2 minutes and results after 10
   assert.deepEqual(await state(), { caps: 2, pending: 1, results: 1, settling: 0 });
   now += 1;
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: open.signed }, deps), { code: "TX_MISMATCH" });
+  await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 2, pending: 0, results: 1, settling: 1 });
   now = NOW + 600000;
   await assert.rejects(executeOrder({ requestId: done.requestId, signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
+  await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 2, pending: 0, results: 0, settling: 1 });
   now = NOW + DAY_MS;
   await createOrder(buy("5", newWallet()), deps);
+  await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 2, pending: 1, results: 0, settling: 0 });
 });
 
@@ -1730,13 +1733,13 @@ test("createOrder and executeOrder start a settle pass in the background and nev
   await createOrder(buy(), deps);
   now += 120000;
   await createOrder(buy(), deps);
-  assert.equal(heightReads, 1);
+  await until(() => heightReads === 1);
   releaseHeight(LAST_VALID + 1);
   await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 2, pending: 1, results: 1, settling: 0 });
   now += 120000;
   await assert.rejects(executeOrder({ requestId: randomUUID(), signedTransaction: "AAAA" }, deps), { code: "ORDER_NOT_FOUND" });
-  assert.equal(heightReads, 2);
+  await until(() => heightReads === 2);
   releaseHeight(LAST_VALID + 1);
   await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 0, pending: 0, results: 2, settling: 0 });
@@ -1894,12 +1897,15 @@ test("settle passes start at most once per 5 seconds", async () => {
   await createOrder(buy(), deps);
   now += 120000;
   for (let i = 0; i < 50; i++) await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  await settleOrders(deps);
   assert.equal(heightReads, 1);
   now += 4999;
   await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  await settleOrders(deps);
   assert.equal(heightReads, 1);
   now += 1;
   await assert.rejects(executeOrder(garbage, deps), { code: "INVALID_INPUT" });
+  await settleOrders(deps);
   assert.equal(heightReads, 2);
 });
 
@@ -2526,6 +2532,71 @@ test("a settle pass that outlived its lease never releases the order that a late
   await pass;
   assert.deepEqual(await holder(), { settle_claim: null, until: null });
   assert.deepEqual(await state(), { caps: 0, pending: 0, results: 1, settling: 0 });
+});
+
+test("a swap call answers while the first cleanup statement of its settle pass still runs", REPLICA_TEST, async () => {
+  let now = NOW;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let cleanups = 0;
+  const slow: Db = {
+    query: async (text, params) => {
+      if (text.startsWith("WITH moved")) {
+        cleanups += 1;
+        await held;
+      }
+      return db.query(text, params);
+    },
+    transaction: (run) => db.transaction(run),
+  };
+  const { deps } = fake({ now: () => now, db: slow });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await createOrder(buy(), deps);
+  await until(() => cleanups === 1);
+  assert.deepEqual(await state(), { caps: 2, pending: 2, results: 0, settling: 0 });
+  release();
+  await settleOrders(deps);
+  assert.deepEqual(await state(), { caps: 2, pending: 1, results: 0, settling: 1 });
+});
+
+test("a settle pass gives back the 20 oldest placing rows at most, and the next pass the rest", async () => {
+  let now = NOW;
+  const { deps } = fake({ now: () => now });
+  for (let i = 0; i < 25; i++) await openPlacing(db, `W${i}`, NOW + i, { dailyCap: 10, globalDailyCap: 200, maxOpenOrders: 2 });
+  const left = async () => ((await db.query("SELECT request_id, wallet FROM swap_orders ORDER BY created_at")).rows as { wallet: string }[]).map((row) => row.wallet);
+  now += 121000;
+  await settleOrders(deps);
+  assert.deepEqual(await left(), ["W20", "W21", "W22", "W23", "W24"]);
+  assert.equal(await capKeys(), 6);
+  now += 5000;
+  await settleOrders(deps);
+  assert.deepEqual(await left(), []);
+  assert.equal(await capKeys(), 0);
+});
+
+test("a settle pass stops at the first placing row that the database fails to give back", async () => {
+  let now = NOW;
+  let down = false;
+  let transactions = 0;
+  let heightReads = 0;
+  const failing: Db = {
+    query: (text, params) => db.query(text, params),
+    transaction: async (run) => {
+      if (!down) return db.transaction(run);
+      transactions += 1;
+      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    },
+  };
+  const { deps } = fake({ now: () => now, db: failing, getBlockHeight: async () => ((heightReads += 1), LAST_VALID) });
+  await createOrder(buy(), deps);
+  down = true;
+  for (let i = 0; i < 3; i++) await openPlacing(db, `W${i}`, NOW, { dailyCap: 10, globalDailyCap: 200, maxOpenOrders: 2 });
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(transactions, 1);
+  assert.equal(heightReads, 0);
+  assert.deepEqual(logged(), ["swap: give back failed (ECONNREFUSED)"]);
 });
 
 test("a swap call that allows no settle pass runs one statement on swap_settle and changes no order row", async () => {
