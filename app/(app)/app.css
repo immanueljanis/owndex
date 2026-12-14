@@ -18,7 +18,6 @@ em{font-style:normal;color:#2F6BF0}
 
 .top{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;position:sticky;top:0;z-index:20;background:#FFFFFFE6;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .logo{display:flex;align-items:center;gap:8px;font:600 17px var(--font-sans);text-decoration:none;letter-spacing:-.02em}
-.logo i{width:30px;height:30px;border-radius:9px;background:#0A0A0C;display:grid;place-items:center}
 .pill-btn{text-decoration:none;height:40px;min-width:44px;padding:0 14px;border-radius:999px;background:var(--soft);font:500 13px var(--font-sans);display:flex;align-items:center;gap:8px}
 .pill-btn.dark{background:#0A0A0C;color:#fff}
 .main{flex:1;padding:4px 18px 24px;display:flex;flex-direction:column}
@@ -408,3 +407,9 @@ h2{font:500 22px/1.15 var(--font-sans);letter-spacing:-.025em;margin:0 0 4px}
 .pg-head{text-align:center;margin-bottom:20px}
 .pg-head .sub{margin-left:auto;margin-right:auto}
 .lg-letter{font:600 16px var(--font-sans);color:var(--ink)}
+.mark-play .mk-a{animation:mk-a 1.6s var(--ease) infinite}
+.mark-play .mk-b{animation:mk-b 1.6s var(--ease) infinite}
+@keyframes mk-a{0%{transform:translate(-4px,-4px);opacity:0}15%{opacity:1}45%,85%{transform:translate(0,0);opacity:1}100%{transform:translate(0,0);opacity:0}}
+@keyframes mk-b{0%{transform:translate(4px,4px);opacity:0}15%{opacity:1}45%,85%{transform:translate(0,0);opacity:1}100%{transform:translate(0,0);opacity:0}}
+@media (prefers-reduced-motion:reduce){.mark-play .mk-a,.mark-play .mk-b{animation:none}}
+.page-load{display:grid;place-items:center;min-height:50vh;color:var(--sky)}

@@ -73,7 +73,7 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
     <div className="shell">
       <header className="top">
         <Link className="logo" href="/" aria-label="Owndex home">
-          <OwndexMark size={30} />
+          <OwndexMark size={18} />
           Owndex
         </Link>
         <nav className="dnav" aria-label="App">

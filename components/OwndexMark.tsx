@@ -1,13 +1,20 @@
 /**
- * The Owndex mark: an "O" with one piece lifted out, for "own a piece of what you buy".
- * It sits on a rounded tile in the brand blue. `size` is the tile edge in px.
+ * The Owndex mark: a slanted O built from two identical pieces that lock together, one for the user and one for the company.
+ * It takes the text color. `size` is the height in px. `animate` makes the pieces slide in and lock, for loading states.
  */
-export function OwndexMark({ size = 30, className }: { size?: number; className?: string }) {
+export function OwndexMark({ size = 18, animate = false, className }: { size?: number; animate?: boolean; className?: string }) {
   return (
-    <svg className={className} width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Owndex">
-      <rect width="32" height="32" rx="9" fill="#0A5FE0" />
-      <path d="M22.5 17A7.5 7.5 0 1 1 15 9.5" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" />
-      <path d="M17.2 14.8V6.2a8.6 8.6 0 0 1 8.6 8.6z" fill="#fff" />
+    <svg
+      className={[animate ? "mark-play" : "", className ?? ""].join(" ").trim() || undefined}
+      width={(size * 25.2) / 18}
+      height={size}
+      viewBox="0 0 25.2 18"
+      fill="currentColor"
+      role="img"
+      aria-label="Owndex"
+    >
+      <path className="mk-a" d="M7.2 0H17.4L15 6H10.8L6 18H0Z" />
+      <path className="mk-b" d="M19.2 0H25.2L18 18H7.8L10.2 12H14.4Z" />
     </svg>
   );
 }
