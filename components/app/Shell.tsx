@@ -90,7 +90,7 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
       <div className="legal">
         Not investment advice. Stock tokens are issued by third parties.
         <br />
-        <b>Data by CoinGecko</b>
+        <b>Data by CoinGecko API</b>
       </div>
       <nav className="tabs" aria-label="App">
         {TABS.map((x) => (

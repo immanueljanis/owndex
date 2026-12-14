@@ -71,7 +71,7 @@ function ReceiptPane({ ko }: { ko: BrandCard | null }) {
         </>
       ) : null}
       <div className="rc-line" />
-      <div className="rc-foot">Data by CoinGecko</div>
+      <div className="rc-foot">Data by CoinGecko API</div>
     </div>
   );
 }

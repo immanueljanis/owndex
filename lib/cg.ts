@@ -6,7 +6,7 @@ import { enforceBudget } from "./rate-limit.ts";
 
 export type Fetch = typeof fetch;
 
-export const ATTRIBUTION = "Data by CoinGecko";
+export const ATTRIBUTION = "Data by CoinGecko API";
 
 const BASE_URL = "https://pro-api.coingecko.com/api/v3";
 const TIMEOUT_MS = 8000;

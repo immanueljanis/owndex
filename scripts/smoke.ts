@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_BASE_URL = "http://localhost:3000";
 const REQUEST_TIMEOUT_MS = 60000;
-const ATTRIBUTION = "Data by CoinGecko";
+const ATTRIBUTION = "Data by CoinGecko API";
 const ERROR_CODE = /^[A-Z_]{1,40}$/;
 
 /**
@@ -64,7 +64,7 @@ export const CHECKS: Check[] = [
 /**
  * Lists what is wrong with one reply, or returns an empty list when the reply passes.
  * Every route of the smoke run returns CoinGecko data, so every reply needs status 200, `Cache-Control: no-store`
- * and `attribution: "Data by CoinGecko"`. The attribution text is written out here on purpose: it checks the wire format
+ * and `attribution: "Data by CoinGecko API"`. The attribution text is written out here on purpose: it checks the wire format
  * and not the constant of the server. A status other than 200 ends the check, and the error code of the body is named
  * only when it looks like one. The Cache-Control value is never put in a message.
  */

@@ -17,7 +17,7 @@ const LIST: RwaEntry[] = [
   { id: "starbucks", symbol: "SBUX", name: "Starbucks", assetType: "stock" },
   { id: "nvidia", symbol: "NVDA", name: "NVIDIA", assetType: "stock" },
 ];
-const ATTRIBUTION = "Data by CoinGecko";
+const ATTRIBUTION = "Data by CoinGecko API";
 
 function fixtureText(name: string): string {
   return readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");

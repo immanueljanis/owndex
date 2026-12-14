@@ -110,7 +110,7 @@ test("getWallet keeps stock tokens from the mint index", async () => {
   const view = await getWallet(WALLET, { fetch: impl });
   const index = await loadMintIndex({ fetch: impl });
   assert.equal(view.address, WALLET);
-  assert.equal(view.attribution, "Data by CoinGecko");
+  assert.equal(view.attribution, "Data by CoinGecko API");
   assert.deepEqual(view.holdings.map((h) => h.mint), STOCK_MINTS);
   assert.ok(view.holdings.every((h) => index.has(h.mint)));
   assert.deepEqual(view.holdings[0], {
