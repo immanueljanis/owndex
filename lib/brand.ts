@@ -256,14 +256,20 @@ async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<Br
  * sends one request per read every 10 seconds, not one per load, and does not use up the daily CoinGecko budget.
  */
 export async function getBrand(id: string, deps: Partial<BrandDeps> = {}): Promise<BrandData> {
-  if (!SLUG_ID.test(id)) throw new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -");
-  const resolved: BrandDeps = {
-    fetch: deps.fetch,
-    quote: deps.quote ?? jupiterQuote,
-    now: deps.now ?? Date.now,
-    loadRwaList: deps.loadRwaList ?? loadRwaEntries,
-  };
-  const brand = await cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
-  const versions = await markTradable(brand.versions, resolved.quote);
+  const brand = await getBrandMarket(id, deps);
+  const versions = await markTradable(brand.versions, deps.quote ?? jupiterQuote);
   return { ...brand, versions, tradable: versions.some((v) => v.tradable) };
+}
+
+/**
+ * The CoinGecko part of a brand only: prices, chart, versions, liquidity and people, with no Jupiter quote.
+ * Every `tradable` flag is false, because nothing was checked. It is for pages that show prices only, such as the landing page,
+ * so their traffic costs no Jupiter calls. It shares the 60 second brand cache with `getBrand` and returns new version objects,
+ * so a caller that changes the result cannot change the cache. Bad and unknown ids fail as in `getBrand`.
+ */
+export async function getBrandMarket(id: string, deps: Partial<Omit<BrandDeps, "quote">> = {}): Promise<BrandData> {
+  if (!SLUG_ID.test(id)) throw new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -");
+  const resolved = { fetch: deps.fetch, now: deps.now ?? Date.now, loadRwaList: deps.loadRwaList ?? loadRwaEntries };
+  const brand = await cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
+  return { ...brand, versions: brand.versions.map((v) => ({ ...v })) };
 }
