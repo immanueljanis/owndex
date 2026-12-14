@@ -189,9 +189,6 @@ export function Hero({ live }: { live: Live }) {
                 See how it works
               </a>
             </div>
-            <div className="store-note" style={{ transitionDelay: "0.91s" }}>
-              Free to start. No download needed.
-            </div>
           </div>
         </div>
         <Bubbles live={live} />

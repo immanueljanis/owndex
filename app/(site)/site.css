@@ -463,7 +463,6 @@ body.intro .fl{opacity:1;transform:none}
 .fc-msg{margin:10px 0 0;font:400 13px/1.45 var(--font-sans),sans-serif;color:#3A4463}
 .floats.off .fl{pointer-events:none}
 .store{display:flex;justify-content:center;gap:12px;margin-top:32px;flex-wrap:wrap}
-.store-note{margin-top:16px;font:500 13px var(--font-sans),sans-serif;color:#EAF3FF}
 .cta-main,.cta-ghost{display:inline-flex;align-items:center;justify-content:center;gap:10px;height:56px;padding:0 26px;border-radius:14px;font:600 16px/1 var(--font-sans),sans-serif;text-decoration:none;transition:transform .2s,background .2s,box-shadow .2s}
 .cta-main{background:#0A0A0C;color:#fff;box-shadow:0 12px 28px -12px #04185A99}
 .cta-main:hover{transform:translateY(-2px);background:#17171B}
