@@ -94,13 +94,11 @@ function said(text: string) {
 function fakeClient(...replies: unknown[]) {
   const calls: any[] = [];
   const client = {
-    beta: {
-      messages: {
-        create: async (params: unknown) => {
-          calls.push(params);
-          const reply = replies[Math.min(calls.length, replies.length) - 1];
-          return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
-        },
+    messages: {
+      create: async (params: unknown) => {
+        calls.push(params);
+        const reply = replies[Math.min(calls.length, replies.length) - 1];
+        return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
       },
     },
   };

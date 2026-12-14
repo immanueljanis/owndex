@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet as realCgGet } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
@@ -25,15 +25,14 @@ export type NewsItem = {
 export type NewsAnswer = { items: NewsItem[]; attribution?: typeof ATTRIBUTION };
 
 type NewsDeps = {
-  client?: Client;
+  client?: AiClient;
   loadRwaList?: () => Promise<RwaEntry[]>;
   loadMintIndex?: () => Promise<Map<string, MintInfo>>;
   cgGet?: (path: string, params: Record<string, string>) => Promise<unknown>;
 };
 
-type Client = Pick<Anthropic, "beta">;
-type Block = Anthropic.Beta.BetaContentBlock;
-type SearchResult = Anthropic.Beta.BetaWebSearchResultBlock;
+type Block = Anthropic.ContentBlock;
+type SearchResult = Anthropic.WebSearchResultBlock;
 
 const NEWS_TTL_MS = 6 * 60 * 60 * 1000;
 const PARTIAL_TTL_MS = 10 * 60 * 1000;
@@ -57,7 +56,7 @@ const REPORT_TOOL = "report_news";
  * documented. `report_news` has only `name`, `description` and `input_schema`, the client tool fields that DeepSeek
  * documents (`type: "custom"` gives 422), and DeepSeek does not enforce the schema, so `toItems` checks every field.
  */
-const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
+const TOOLS: Anthropic.ToolUnion[] = [
   { type: "web_search_20250305", name: "web_search", max_uses: 3 },
   {
     name: REPORT_TOOL,
@@ -165,20 +164,21 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
  * left at `auto`, which DeepSeek supports in both modes. Any end other than `tool_use` gives no items and logs the stop
  * reason only. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
-async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
+async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
   requireEnv("AI_API_KEY");
-  const client = injected ?? aiClient(REQUEST_TIMEOUT_MS);
+  const client = injected ?? aiClient();
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
   const today = new Date().toISOString().slice(0, 10);
-  let messages: Anthropic.Beta.BetaMessageParam[] = [
+  let messages: Anthropic.MessageParam[] = [
     { role: "user", content: `Find up to ${wanted} news ${wanted === 1 ? "item" : "items"} from the last 30 days about ${entry.name} (stock ticker ${entry.symbol}). Today is ${today}.` },
   ];
   let container: string | undefined;
   const results = new Map<string, SearchResult>();
   for (let request = 1; ; request++) {
     await spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
-    const response = await client.beta.messages
-      .create({
+    const response = await createMessage(
+      client,
+      {
         model,
         max_tokens: MAX_TOKENS,
         ...(container ? { container } : {}),
@@ -187,11 +187,12 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: 
         system: PROMPT,
         tools: TOOLS,
         messages,
-      })
-      .catch((err: unknown) => {
-        console.error(`news: request failed, status ${errorStatus(err)}`);
-        throw new AppError("UPSTREAM_ERROR", "News request failed");
-      });
+      },
+      REQUEST_TIMEOUT_MS,
+    ).catch((err: unknown) => {
+      console.error(`news: request failed, status ${errorStatus(err)}`);
+      throw new AppError("UPSTREAM_ERROR", "News request failed");
+    });
     collectResults(response.content, results);
     if (response.stop_reason === "tool_use") return toItems(response.content, results, wanted, knownUrls);
     if (response.stop_reason !== "pause_turn" || request === MAX_REQUESTS) {

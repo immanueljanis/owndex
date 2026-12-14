@@ -78,12 +78,10 @@ function answer(value: unknown) {
 function fakeClient(reply: unknown | (() => Promise<unknown>)) {
   const calls: any[] = [];
   const client = {
-    beta: {
-      messages: {
-        create: async (params: unknown) => {
-          calls.push(params);
-          return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
-        },
+    messages: {
+      create: async (params: unknown) => {
+        calls.push(params);
+        return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
       },
     },
   };

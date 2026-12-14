@@ -18,6 +18,12 @@ const DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic";
 const DEFAULT_AI_DAILY_CAP = 2000;
 
 /**
+ * The part of the SDK client that the model calls use: the non-beta Messages API only. Its parameter types have no
+ * Anthropic-only fields such as `betas` or `fallbacks`, so the compiler refuses them.
+ */
+export type AiClient = Pick<Anthropic, "messages">;
+
+/**
  * Builds the SDK client for one paid model call, with the key from AI_API_KEY (CONFIG_MISSING when unset) and the base
  * URL from AI_BASE_URL, else the DeepSeek endpoint. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
  * the explicit key means the SDK reads no other credential from the environment.
@@ -26,18 +32,25 @@ const DEFAULT_AI_DAILY_CAP = 2000;
  * The client does not retry (`maxRetries: 0`), because the `ai` budget counts model calls: one budget unit pays for
  * exactly one billed attempt, and a retry is a new request that spends a new unit.
  * The log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request body,
- * which can hold a user photo.
+ * which can hold a user photo. The timeout is set per request by `createMessage`.
  */
-export function aiClient(timeoutMs: number): Anthropic {
+export function aiClient(): Anthropic {
   const apiKey = requireEnv("AI_API_KEY");
   return new Anthropic({
     apiKey,
     baseURL: optionalEnv("AI_BASE_URL") ?? DEFAULT_BASE_URL,
     defaultHeaders: { "x-api-key": apiKey, authorization: null },
-    timeout: timeoutMs,
     maxRetries: 0,
     logLevel: "warn",
   });
+}
+
+/**
+ * Sends one model request through the non-beta Messages API, with the timeout of the calling feature. Every model call
+ * of detect, news and ask goes through this function.
+ */
+export function createMessage(client: AiClient, params: Anthropic.MessageCreateParamsNonStreaming, timeoutMs: number): Promise<Anthropic.Message> {
+  return client.messages.create(params, { timeout: timeoutMs });
 }
 
 /**

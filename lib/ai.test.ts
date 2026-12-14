@@ -3,9 +3,17 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
-import { aiClient, cleanText, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, createMessage, spendAiBudget } from "./ai.ts";
 
 const DAY_MS = 86_400_000;
+const HI = { model: "deepseek-flash", max_tokens: 1, messages: [{ role: "user" as const, content: "Hi" }] };
+
+/**
+ * True when the parameters of `createMessage` accept `Field`. The compiler checks the constant below, so a switch to
+ * the beta parameter types, which accept `betas` and `fallbacks`, fails `tsc`.
+ */
+type Accepts<Field extends string> = Field extends keyof Parameters<typeof createMessage>[1] ? true : false;
+const ACCEPTED: [Accepts<"betas">, Accepts<"fallbacks">, Accepts<"thinking">] = [false, false, true];
 const saved = {
   TEST_ROUTE_CAP: process.env.TEST_ROUTE_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
@@ -34,18 +42,18 @@ after(() => {
 test("aiClient sends to the DeepSeek endpoint when AI_BASE_URL is unset or empty, whatever ANTHROPIC_BASE_URL holds", () => {
   process.env.AI_API_KEY = "test-ai-key";
   process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
-  const client = aiClient(1000);
+  const client = aiClient();
   assert.equal(client.baseURL, "https://api.deepseek.com/anthropic");
   assert.equal(client.apiKey, "test-ai-key");
   assert.equal(client.maxRetries, 0);
   process.env.AI_BASE_URL = "";
-  assert.equal(aiClient(1000).baseURL, "https://api.deepseek.com/anthropic");
+  assert.equal(aiClient().baseURL, "https://api.deepseek.com/anthropic");
 });
 
 test("aiClient sends to AI_BASE_URL when it is set", () => {
   process.env.AI_API_KEY = "test-ai-key";
   process.env.AI_BASE_URL = "http://127.0.0.1:9/anthropic";
-  assert.equal(aiClient(1000).baseURL, "http://127.0.0.1:9/anthropic");
+  assert.equal(aiClient().baseURL, "http://127.0.0.1:9/anthropic");
 });
 
 test("aiClient sends the key in x-api-key and sends no Authorization header", async (t) => {
@@ -63,17 +71,26 @@ test("aiClient sends the key in x-api-key and sends no Authorization header", as
   });
   process.env.AI_API_KEY = "test-ai-key";
   process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const request = aiClient(5000).beta.messages.create({ model: "deepseek-flash", max_tokens: 1, messages: [{ role: "user", content: "Hi" }] });
+  const request = createMessage(aiClient(), HI, 5000);
   await assert.rejects(request, { status: 500 });
   assert.equal(seen.length, 1);
   assert.equal(seen[0]["x-api-key"], "test-ai-key");
   assert.ok(!("authorization" in seen[0]));
 });
 
+test("createMessage uses the non-beta Messages API with the timeout of the caller, and its parameters have no Anthropic-only fields", async () => {
+  assert.deepEqual(ACCEPTED, [false, false, true]);
+  const seen: unknown[][] = [];
+  const message = { type: "message", content: [] };
+  const client = { messages: { create: async (...args: unknown[]) => (seen.push(args), message) } };
+  assert.equal(await createMessage(client as never, HI, 1234), message);
+  assert.deepEqual(seen, [[HI, { timeout: 1234 }]]);
+});
+
 test("aiClient without AI_API_KEY throws CONFIG_MISSING", () => {
-  assert.throws(() => aiClient(1000), { code: "CONFIG_MISSING", message: "Missing environment variable AI_API_KEY" });
+  assert.throws(() => aiClient(), { code: "CONFIG_MISSING", message: "Missing environment variable AI_API_KEY" });
   process.env.AI_API_KEY = "";
-  assert.throws(() => aiClient(1000), { code: "CONFIG_MISSING" });
+  assert.throws(() => aiClient(), { code: "CONFIG_MISSING" });
 });
 
 test("cleanText turns a run of control or line break characters into one space", () => {

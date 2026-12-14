@@ -1,12 +1,10 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getBrand as loadBrand } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
-
-type Client = Pick<Anthropic, "beta">;
 
 /**
  * Most bytes the ask route reads from a request body: 500 characters of question take at most 2000 bytes in UTF-8,
@@ -80,16 +78,17 @@ function toQuestion(input: unknown): { id: string; question: string } {
  */
 export async function ask(
   input: unknown,
-  deps: { client?: Client; getBrand?: typeof loadBrand } = {},
+  deps: { client?: AiClient; getBrand?: typeof loadBrand } = {},
 ): Promise<{ answer: string; attribution: typeof ATTRIBUTION }> {
   const { id, question } = toQuestion(input);
   requireEnv("AI_API_KEY");
   const { chart1y: _chart, ...promptBrand } = await (deps.getBrand ?? loadBrand)(id);
   await spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
-  const client = deps.client ?? aiClient(REQUEST_TIMEOUT_MS);
+  const client = deps.client ?? aiClient();
   const model = optionalEnv("ASK_MODEL") ?? DEFAULT_MODEL;
-  const response = await client.beta.messages
-    .create({
+  const response = await createMessage(
+    client,
+    {
       model,
       max_tokens: MAX_TOKENS,
       output_config: { effort: "low" },
@@ -109,13 +108,14 @@ export async function ask(
           ].join("\n"),
         },
       ],
-    })
-    .catch((err: unknown) => {
-      console.error(`ask: request failed, status ${errorStatus(err)}`);
-      throw new AppError("UPSTREAM_ERROR", "Ask request failed");
-    });
+    },
+    REQUEST_TIMEOUT_MS,
+  ).catch((err: unknown) => {
+    console.error(`ask: request failed, status ${errorStatus(err)}`);
+    throw new AppError("UPSTREAM_ERROR", "Ask request failed");
+  });
   const text = response.content
-    .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text")
+    .filter((block): block is Anthropic.TextBlock => block.type === "text")
     .map((block) => block.text)
     .join("");
   const answer = response.stop_reason === "end_turn" ? cleanText(text, MAX_ANSWER_LENGTH) : "";

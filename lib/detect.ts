@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
@@ -77,7 +77,7 @@ const REPORT_TOOL = "report_detection";
  * (`output_config.format`) is not supported, and a client tool has only `name`, `description` and `input_schema`
  * (`type: "custom"` gives 422). DeepSeek does not enforce the schema, so `toDetection` checks every field.
  */
-const TOOL: Anthropic.Beta.BetaTool = {
+const TOOL: Anthropic.Tool = {
   name: REPORT_TOOL,
   description: "Reports the brand in the photo to the app. Call it once.",
   input_schema: {
@@ -151,12 +151,13 @@ function toDetection(value: unknown): Detection | null {
  */
 export async function detectBrand(
   image: DetectImage,
-  deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
+  deps: { client?: AiClient; model?: string } = {},
 ): Promise<Detection> {
-  const client = deps.client ?? aiClient(REQUEST_TIMEOUT_MS);
+  const client = deps.client ?? aiClient();
   const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
-  const response = await client.beta.messages
-    .create({
+  const response = await createMessage(
+    client,
+    {
       model,
       max_tokens: MAX_TOKENS,
       thinking: { type: "disabled" },
@@ -173,14 +174,15 @@ export async function detectBrand(
           ],
         },
       ],
-    })
-    .catch((err: unknown) => {
-      console.error(`detect: request failed, status ${errorStatus(err)}`);
-      throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
-    });
+    },
+    REQUEST_TIMEOUT_MS,
+  ).catch((err: unknown) => {
+    console.error(`detect: request failed, status ${errorStatus(err)}`);
+    throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
+  });
   const call =
     response.stop_reason === "tool_use"
-      ? response.content.find((block): block is Anthropic.Beta.BetaToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL)
+      ? response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL)
       : undefined;
   const detection = call ? toDetection(call.input) : null;
   if (detection) return detection;
