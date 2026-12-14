@@ -329,8 +329,8 @@ body.home .nav{top:12px;left:12px;right:12px}
 .st-prog{justify-self:start;display:flex;flex-direction:column;gap:4px}
 .st-prog button{display:flex;align-items:center;justify-content:center;width:24px;height:44px;padding:0;border:0;background:none;cursor:pointer}
 .st-prog button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:6px}
-.st-prog i{width:6px;height:28px;border-radius:3px;background:#E3E8F3;transition:background .4s,height .4s}
-.st-prog .on i{background:#2F54EB;height:40px}
+.st-prog i{width:6px;height:40px;border-radius:3px;background:#E3E8F3;transform:scaleY(.7);transition:background .4s,transform .4s cubic-bezier(.2,.8,.2,1)}
+.st-prog .on i{background:#2F54EB;transform:none}
 .st-hint{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);font:500 12px var(--font-sans),sans-serif;color:#fff;background:#0A0A0C99;backdrop-filter:blur(8px);padding:7px 12px;border-radius:999px;transition:opacity .4s;white-space:nowrap}
 .st-scan{opacity:0;transition:opacity .5s}
 .st-scan .scx-tag{opacity:0;transform:translate(-50%,8px) scale(.9);transition:opacity .4s .5s,transform .5s .5s cubic-bezier(.2,.8,.2,1);animation:none}
