@@ -5,7 +5,7 @@ import { enforceRateLimit, enforceUpstreamLimit } from "../../../../lib/rate-lim
 
 /**
  * Up to 3 recent news items about one brand. Each address may call it 30 times per minute and 60 times per day, because
- * each uncached brand costs one Claude call with paid web searches. Without the day limit, one address could use the whole
+ * each uncached brand costs one model call with paid web searches. Without the day limit, one address could use the whole
  * default `news` budget of 200 calls per day in about 7 minutes. The day limit is checked last, so a call that an earlier
  * limit refuses does not use one of the 60.
  * Imports use relative paths, not `@/lib`, because lib/news.test.ts loads this route under `node --test`, which cannot resolve the alias.
