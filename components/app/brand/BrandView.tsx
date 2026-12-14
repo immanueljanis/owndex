@@ -10,6 +10,7 @@ import { addScan } from "../../../lib/client/scans.ts";
 import { useWallet } from "../../../lib/client/wallet.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
 import { Answers } from "./Answers.tsx";
+import { AskBox } from "./AskBox.tsx";
 import { News } from "./News.tsx";
 import { OrderPanel } from "./OrderPanel.tsx";
 import { PriceChart } from "./PriceChart.tsx";
@@ -77,6 +78,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
       <Answers brand={brand} best={best} />
       <PriceChart brand={brand} />
       <News id={brand.id} name={brand.name} />
+      <AskBox id={brand.id} name={brand.name} />
     </div>
   );
 }

@@ -1,0 +1,37 @@
+/* brand page: question box */
+.ask{padding:16px}
+.ask h2{font:500 15px var(--font-sans);letter-spacing:-.01em;margin:0}
+.ask-sub{margin:4px 0 12px;font-size:13.5px;color:var(--ink-2)}
+.ask-row{display:flex;align-items:center;gap:6px;height:58px;padding:0 6px 0 16px;border:1px solid var(--line);border-radius:14px;background:#fff;transition:border-color .2s}
+.ask-row:focus-within{border-color:var(--ink)}
+.ask-row.over{border-color:var(--dn)}
+.ask-row input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font:400 16px var(--font-sans);color:var(--ink)}
+.ask-row input::placeholder{color:var(--ink-3)}
+.ask-row:has(input:focus-visible){outline:2px solid var(--sky-2);outline-offset:2px}
+.ask-mic,.ask-go{height:44px;flex:none;display:grid;place-items:center;border-radius:11px;transition:background .2s,color .2s,transform .15s}
+.ask-mic{width:44px;background:var(--soft);color:var(--ink)}
+.ask-mic.on{background:var(--sky-2);color:#fff;animation:ask-pulse 1.4s var(--ease) infinite}
+.ask-go{padding:0 18px;background:#0A0A0C;color:#fff;font:600 15px var(--font-sans)}
+.ask-mic:active,.ask-go:active{transform:scale(.96)}
+.ask-mic[disabled],.ask-go[disabled]{background:var(--soft);color:var(--ink-3);cursor:not-allowed}
+.ask-mic:focus-visible,.ask-go:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
+@keyframes ask-pulse{0%{box-shadow:0 0 0 0 #2F54EB55}70%{box-shadow:0 0 0 10px #2F54EB00}100%{box-shadow:0 0 0 0 #2F54EB00}}
+.ask-count{min-height:18px;margin:6px 2px 0;font-size:12.5px;color:var(--ink-2)}
+.ask-count.over{color:var(--dn)}
+.ask-out{display:grid;gap:10px}
+.ask-out:not(:empty){margin-top:6px}
+.ask-out>*{animation:fade .3s var(--ease) both}
+.ask-status{display:flex;align-items:center;margin:0;font-size:14px;color:var(--ink-2)}
+.ask-note{margin:0}
+.ask-answer{border-radius:14px;background:var(--soft);padding:14px 16px}
+.ask-answer p{margin:0;font-size:15px;line-height:1.55;color:var(--ink)}
+.ask-refused p:first-child{color:var(--ink-2)}
+.ask-answer .ask-hint{margin-top:8px;font-size:13.5px;color:var(--ink-2)}
+.ask-answer .ask-credit{margin-top:10px;font-size:12px;color:var(--ink-2)}
+.ask-credit a{border-radius:6px}
+.ask-credit a:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
+.ask-legal{margin:12px 0 0;font-size:12px;color:var(--ink-2)}
+@media (min-width:960px){
+  .bp>.ask{grid-column:1}
+  .ask{padding:20px 22px}
+}
