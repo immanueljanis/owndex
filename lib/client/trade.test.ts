@@ -294,7 +294,7 @@ const HOLDING = {
 const KO = { name: "Coca-Cola", symbol: "KO" };
 
 test("the buy plan orders the best mint for the USD amount and shows USDC first, then the estimated shares", () => {
-  assert.deepEqual(buyPlan(5, BEST, KO), {
+  assert.deepEqual(buyPlan("5", BEST, KO), {
     side: "buy",
     brand: "Coca-Cola",
     symbol: "KO",
@@ -305,8 +305,8 @@ test("the buy plan orders the best mint for the USD amount and shows USDC first,
       ["You get about", "0.05191 KO"],
     ],
   });
-  assert.equal(buyPlan(12.5, BEST, KO)?.amount, "12.5");
-  assert.equal(buyPlan(5, { ...BEST, best: null }, KO), null);
+  assert.equal(buyPlan("12.50", BEST, KO)?.amount, "12.50");
+  assert.equal(buyPlan("5", { ...BEST, best: null }, KO), null);
 });
 
 test("the sell plan orders the raw units of the part and shows USDC first, then the shares", () => {

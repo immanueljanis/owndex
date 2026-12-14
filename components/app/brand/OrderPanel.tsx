@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { BrandResponse } from "../../../lib/brand.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
-import { checkAmount, cleanAmount } from "../../../lib/client/order-view.ts";
+import { checkAmount } from "../../../lib/client/order-view.ts";
 import type { BestState } from "./hooks.ts";
 import { Fee, TradeSheet } from "./TradeSheet.tsx";
 import { useTrade, type Trade } from "./useTrade.ts";
@@ -37,7 +37,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           value={text}
           aria-describedby="bp-amt-msg"
           aria-invalid={check.message !== null}
-          onChange={(e) => onText(cleanAmount(e.target.value))}
+          onChange={(e) => onText(e.target.value)}
         />
         <span className="tr-cur">
           <i aria-hidden="true">$</i>USDC
@@ -69,7 +69,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           </p>
         )}
       </div>
-      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.usd !== null && trade.onBuy(check.usd, fresh)}>
+      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh)}>
         {label}
       </button>
       <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : "Sign in with Google or Phantom. No crypto app needed with Google."}</p>

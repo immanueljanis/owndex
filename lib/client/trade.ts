@@ -239,17 +239,17 @@ export type TradePlan = TradeInput & { rows: Array<[label: string, value: string
 
 type Brand = { name: string; symbol: string };
 
-/** The buy of `usd` with the best pick of `best`, or null when no version has a price for it. */
-export function buyPlan(usd: number, best: BestResult, brand: Brand): TradePlan | null {
+/** The buy of `usd`, the checked decimal text of the amount box, with the best pick of `best`, or null when no version has a price for it. */
+export function buyPlan(usd: string, best: BestResult, brand: Brand): TradePlan | null {
   if (!best.best) return null;
   return {
     side: "buy",
     brand: brand.name,
     symbol: brand.symbol,
     mint: best.best.mint,
-    amount: String(usd),
+    amount: usd,
     rows: [
-      ["You pay", usdc(usd)],
+      ["You pay", usdc(Number(usd))],
       ["You get about", `${amount(best.best.shares)} ${brand.symbol}`],
     ],
   };

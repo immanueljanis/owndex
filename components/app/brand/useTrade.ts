@@ -13,7 +13,7 @@ import { useWallet } from "../../../lib/client/wallet.tsx";
  */
 export type Trade = {
   signedIn: boolean;
-  onBuy(usd: number, best: BestResult): void;
+  onBuy(usd: string, best: BestResult): void;
   onSell(fraction: number, holding: Holding): void;
   plan: TradePlan | null;
   step: TradeStep | null;
