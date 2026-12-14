@@ -16,13 +16,15 @@ type Loaded = { svg: string } | { failure: AppError };
 
 /**
  * Fetches one logo from the CDN. A 404 throws NOT_FOUND. Any other failure throws UPSTREAM_ERROR with fixed text:
- * a failed request, a timeout after 5 seconds, another status, a body over 100 KB, or a body that does not start with `<svg`.
+ * a failed request, a redirect, a timeout after 5 seconds, another status, a body over 100 KB, or a body that does not start with `<svg`.
+ * A failed request logs one fixed line, `logo: cdn request failed`.
  */
 async function fetchLogo(slug: string, doFetch: Fetch): Promise<string> {
   let res: Response;
   try {
-    res = await doFetch(`${CDN}/${slug}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await doFetch(`${CDN}/${slug}`, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "error" });
   } catch {
+    console.error("logo: cdn request failed");
     throw new AppError("UPSTREAM_ERROR", "Logo request failed");
   }
   if (!res.ok) {
@@ -40,18 +42,25 @@ async function fetchLogo(slug: string, doFetch: Fetch): Promise<string> {
  * Returns the Simple Icons SVG of `slug`, drawn in `color` when it is given.
  * `slug` must be 1 to 64 characters of a-z and 0-9, and `color` must be 6 hex digits without `#`. Each check throws INVALID_INPUT
  * before any cache lookup or upstream call.
- * The SVG is cached per slug, not per color, so the cache keys come from the bounded set of real logos: a logo for 24 hours,
- * a missing logo (NOT_FOUND) for 10 minutes and any other failure for 1 minute, so a bad slug or an outage does not send one
- * CDN request per caller. The color goes into the `fill` of the root `<svg>` element, the one place where the CDN puts the brand color.
+ * The SVG is cached per slug, not per color: a logo for 24 hours, a missing logo (NOT_FOUND) for 10 minutes and any other failure
+ * for 1 minute, so a bad slug or an outage does not send one CDN request per caller.
+ * `beforeFetch` runs on a cache miss only, before the CDN request. The route passes the limits there, so a cache hit spends no unit.
+ * When it throws, the load is dropped from the cache and the next call tries again. Those limits bound the CDN requests and the
+ * cache keys that random slugs can add: at most the process-wide miss budget per minute, each kept for at most 10 minutes. The color goes into the `fill` of the root `<svg>` element, the one place where the CDN puts the brand color.
  * A logo whose root has no such `fill` keeps the color of the CDN.
  */
-export async function getLogo(slug: string, color: string | null, deps: { fetch?: Fetch } = {}): Promise<string> {
+export async function getLogo(
+  slug: string,
+  color: string | null,
+  deps: { fetch?: Fetch; beforeFetch?: () => void | Promise<void> } = {},
+): Promise<string> {
   if (!SLUG.test(slug)) throw new AppError("INVALID_INPUT", "slug must be 1 to 64 characters: a-z and 0-9");
   if (color !== null && !COLOR.test(color)) throw new AppError("INVALID_INPUT", "color must be 6 hex digits");
   const loaded = await cached<Loaded>(
     `logo:${slug}`,
     (r) => ("svg" in r ? DAY_MS : r.failure.code === "NOT_FOUND" ? MISSING_TTL_MS : FAILED_TTL_MS),
     async () => {
+      await deps.beforeFetch?.();
       try {
         return { svg: await fetchLogo(slug, deps.fetch ?? fetch) };
       } catch (err) {

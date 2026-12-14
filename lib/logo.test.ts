@@ -94,12 +94,12 @@ test("logo keeps a logo for 24 hours", async (t) => {
   assert.equal(calls.length, 2);
 });
 
-test("logo answers 404 NOT_FOUND with no-store for a logo the CDN does not have, and keeps the miss for 10 minutes", async (t) => {
+test("logo answers 404 NOT_FOUND that a browser may keep for 10 minutes for a logo the CDN does not have, and keeps the miss for 10 minutes", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 14) });
   cdn(() => new Response(null, { status: 404 }));
   const res = await logo("nosuchbrand");
   assert.equal(res.status, 404);
-  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(res.headers.get("cache-control"), "public, max-age=600");
   assert.deepEqual(await errorOf(res), { code: "NOT_FOUND", message: "No logo for this slug" });
   assert.equal((await logo("nosuchbrand")).status, 404);
   t.mock.timers.tick(10 * 60 * 1000 - 1);
@@ -141,12 +141,48 @@ test("logo keeps an upstream failure for 1 minute only", async (t) => {
   assert.equal((await logo("cocacola")).status, 200);
 });
 
-test("logo allows one address 120 calls a minute and answers 429 RATE_LIMITED after them", async () => {
-  for (let i = 0; i < 120; i++) assert.equal((await logo("cocacola", "", "203.0.113.31")).status, 200);
-  const limited = await logo("cocacola", "", "203.0.113.31");
+test("logo refuses a cross-site request with 403 FORBIDDEN and no-store before any CDN request", async () => {
+  const res = await GET(new Request("http://localhost/api/logo/cocacola", { headers: { "sec-fetch-site": "cross-site" } }), {
+    params: Promise.resolve({ slug: "cocacola" }),
+  });
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal((await errorOf(res)).code, "FORBIDDEN");
+  assert.equal(calls.length, 0);
+});
+
+test("logo cache hits spend no limit: 300 calls from one address all pass with one CDN request", async () => {
+  for (let i = 0; i < 300; i++) assert.equal((await logo("cocacola", i % 2 ? "?color=ffffff" : "", "203.0.113.31")).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test("logo allows one address 60 cache misses a minute, and a refused miss is not cached for others", async () => {
+  for (let i = 0; i < 60; i++) assert.equal((await logo(`brand${i}`, "", "203.0.113.33")).status, 200);
+  const limited = await logo("brand60", "", "203.0.113.33");
   assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("cache-control"), "no-store");
   assert.equal((await errorOf(limited)).code, "RATE_LIMITED");
-  assert.equal((await logo("cocacola", "", "203.0.113.32")).status, 200);
+  assert.equal(calls.length, 60);
+  assert.equal((await logo("brand60", "", "203.0.113.34")).status, 200);
+  assert.equal((await logo("brand0", "", "203.0.113.33")).status, 200);
+});
+
+test("logo sends at most 300 CDN requests a minute for the whole process and answers 503 BUSY after them", async () => {
+  for (let i = 0; i < 300; i++) assert.equal((await logo(`brand${i}`, "", `203.0.113.${40 + Math.floor(i / 60)}`)).status, 200);
+  const busy = await logo("brand300", "", "203.0.113.50");
+  assert.equal(busy.status, 503);
+  assert.equal((await errorOf(busy)).code, "BUSY");
+  assert.equal(calls.length, 300);
+});
+
+test("logo refuses a CDN redirect", async () => {
+  let init: RequestInit | undefined;
+  globalThis.fetch = (async (_input: Parameters<typeof fetch>[0], given?: RequestInit) => {
+    init = given;
+    return new Response(SVG);
+  }) as typeof fetch;
+  await logo("cocacola");
+  assert.equal(init?.redirect, "error");
 });
 
 test("no client file loads a logo from the CDN: the browser goes through /api/logo", () => {

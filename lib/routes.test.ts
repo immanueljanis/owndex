@@ -10,7 +10,6 @@ import { POST as ask } from "../app/api/ask/route.ts";
 import { GET as best } from "../app/api/best/[id]/route.ts";
 import { GET as brand } from "../app/api/brand/[id]/route.ts";
 import { POST as detect } from "../app/api/detect/route.ts";
-import { GET as logo } from "../app/api/logo/[slug]/route.ts";
 import { GET as news } from "../app/api/news/[id]/route.ts";
 import { GET as search } from "../app/api/search/route.ts";
 import { POST as swapExecute } from "../app/api/swap/execute/route.ts";
@@ -77,7 +76,6 @@ const ROUTES: RouteCase[] = [
   { name: "best", ownLimit: null, upstream: true, expected: 400, call: (h) => best(get("/api/best/BAD?usd=5", h), paramsOf({ id: "BAD" })) },
   { name: "wallet", ownLimit: 30, upstream: true, expected: 400, call: (h) => wallet(get("/api/wallet/abc", h), paramsOf({ address: "abc" })) },
   { name: "detect", ownLimit: 60, upstream: false, expected: 400, call: (h) => detect(post("/api/detect", h)) },
-  { name: "logo", ownLimit: 120, upstream: false, expected: 400, call: (h) => logo(get("/api/logo/BAD", h), paramsOf({ slug: "BAD" })) },
   { name: "ask", ownLimit: 20, upstream: true, expected: 400, call: (h) => ask(post("/api/ask", h)) },
   { name: "news", ownLimit: 30, upstream: true, expected: 404, call: (h) => news(get("/api/news/no-such-brand", h), paramsOf({ id: "no-such-brand" })) },
   { name: "swap order", ownLimit: 20, upstream: false, expected: 400, call: (h) => swapOrder(post("/api/swap/order", h)) },
