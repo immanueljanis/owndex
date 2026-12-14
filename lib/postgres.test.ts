@@ -54,10 +54,11 @@ const pools: pg.Pool[] = [];
 const sessions: pg.Client[] = [];
 
 /**
- * A pool with the options of production, with `max` clients.
+ * A pool with the options of production, with `max` clients. Only the wait for a free client is longer: a test queues
+ * hundreds of calls on a few clients, and on a loaded machine the last ones wait longer than 5 seconds.
  */
 function newPool(max = 5): pg.Pool {
-  const pool = new pg.Pool({ connectionString: url, ...POOL_OPTIONS, max });
+  const pool = new pg.Pool({ connectionString: url, ...POOL_OPTIONS, connectionTimeoutMillis: 30000, max });
   pool.on("error", () => {});
   pools.push(pool);
   return pool;
