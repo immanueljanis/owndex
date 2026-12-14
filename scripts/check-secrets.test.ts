@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
+import { aiClient } from "../lib/ai.ts";
+import { PUBLIC_DEFAULTS, PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
 const SECRET = "SECRETVALUE123";
 const SCRIPT = fileURLToPath(new URL("./check-secrets.ts", import.meta.url));
@@ -99,7 +100,6 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
     BASE_URL: "http://localhost:3000",
     NEWS_MODEL: "deepseek-flash",
     ASK_MODEL: "deepseek-v4-pro",
-    AI_BASE_URL: "https://api.deepseek.com/anthropic",
     ASK_DAILY_CAP: "500000000",
   };
   assert.deepEqual(secretValues(env), []);
@@ -108,10 +108,29 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
   assert.ok(PUBLIC_ENV_KEYS.includes("NEWS_DAILY_CAP"));
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_MODEL"));
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_DAILY_CAP"));
-  assert.ok(PUBLIC_ENV_KEYS.includes("AI_BASE_URL"));
 });
 
-const SECRET_KEYS = ["COINGECKO_API_KEY", "AI_API_KEY", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY", "DATABASE_URL"];
+test("secretValues checks an AI_BASE_URL and skips only the exact default URL", () => {
+  assert.ok(!PUBLIC_ENV_KEYS.includes("AI_BASE_URL"));
+  assert.deepEqual(secretValues({ AI_BASE_URL: "https://api.deepseek.com/anthropic" }), []);
+  const gateways = ["https://gateway.example.test/v1/tok-abcdef123/anthropic", "https://api.deepseek.com/anthropic/", "https://api.deepseek.com"];
+  for (const url of gateways) assert.deepEqual(secretValues({ AI_BASE_URL: url }), [url], url);
+});
+
+test("the public default of AI_BASE_URL is the default base URL of aiClient", (t) => {
+  const saved = { AI_API_KEY: process.env.AI_API_KEY, AI_BASE_URL: process.env.AI_BASE_URL };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.AI_API_KEY = "test-ai-key";
+  delete process.env.AI_BASE_URL;
+  assert.equal(PUBLIC_DEFAULTS.AI_BASE_URL, aiClient().baseURL);
+});
+
+const SECRET_KEYS = ["COINGECKO_API_KEY", "AI_API_KEY", "AI_BASE_URL", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY", "DATABASE_URL"];
 
 test("every variable of .env.example is a secret key, a NEXT_PUBLIC_ key or a listed public key", () => {
   const example = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));

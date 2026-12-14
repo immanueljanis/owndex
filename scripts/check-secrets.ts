@@ -11,7 +11,7 @@ const BUILD_DIRS = [".next/static", ".next/server/app"];
 /**
  * Keys whose values are public by design: they appear in code defaults, the README or the client bundle.
  * Every other key is checked, so a secret added to `.env` later is covered without an edit here.
- * `SOLANA_RPC_URL` is not listed on purpose, because provider URLs often embed an API key.
+ * `SOLANA_RPC_URL` and `AI_BASE_URL` are not listed on purpose, because provider and gateway URLs often embed an API key.
  */
 export const PUBLIC_ENV_KEYS = [
   "APP_ORIGIN",
@@ -21,7 +21,6 @@ export const PUBLIC_ENV_KEYS = [
   "CG_DAILY_CAP",
   "JUPITER_QUOTE_MINUTE_CAP",
   "AI_DAILY_CAP",
-  "AI_BASE_URL",
   "SPONSOR_GLOBAL_DAILY_CAP",
   "FEE_PAYER_MAX_LOSS_LAMPORTS",
   "BASE_URL",
@@ -31,17 +30,25 @@ export const PUBLIC_ENV_KEYS = [
   "ASK_DAILY_CAP",
 ];
 
+/**
+ * Values that are public although their key is checked: the default of a key, which is in the code and the README.
+ * Only that exact value is skipped, so an `.env` with the default does not flag the README, and any other value is checked.
+ * `scripts/check-secrets.test.ts` checks that it is the default base URL of `aiClient`.
+ */
+export const PUBLIC_DEFAULTS: Record<string, string> = { AI_BASE_URL: "https://api.deepseek.com/anthropic" };
+
 function isCheckable(value: string | undefined): value is string {
   return value !== undefined && value.length >= MIN_VALUE_LENGTH;
 }
 
 /**
  * Picks the values of `env` that must never appear in a client bundle or a tracked file.
- * It drops every `NEXT_PUBLIC_*` key, every key in `PUBLIC_ENV_KEYS`, and every value shorter than 8 characters.
+ * It drops every `NEXT_PUBLIC_*` key, every key in `PUBLIC_ENV_KEYS`, the exact default value of a key in
+ * `PUBLIC_DEFAULTS`, and every value shorter than 8 characters.
  */
 export function secretValues(env: Record<string, string | undefined>): string[] {
   return Object.entries(env)
-    .filter(([key]) => !key.startsWith("NEXT_PUBLIC_") && !PUBLIC_ENV_KEYS.includes(key))
+    .filter(([key, value]) => !key.startsWith("NEXT_PUBLIC_") && !PUBLIC_ENV_KEYS.includes(key) && value !== PUBLIC_DEFAULTS[key])
     .map(([, value]) => value)
     .filter(isCheckable);
 }
