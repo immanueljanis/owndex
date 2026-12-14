@@ -91,7 +91,7 @@ Every success body is the data object. Every body that holds CoinGecko data has 
 
 ### Computed fields
 
-The server computes every number and rule that a screen shows. The web client only formats and words these fields.
+The server computes the figures and rules below. The web client formats and words them. Three known exceptions stay in the client: the wall adds up the holdings of one brand across its issuers (`lib/client/wall.ts`), the landing page computes its fixed example figures, and the amount box checks the typed text against `order` before it asks the server.
 
 `answers` of `/api/brand/{id}` holds numbers, times in milliseconds and flags only:
 
