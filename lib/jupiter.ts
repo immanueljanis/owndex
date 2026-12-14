@@ -9,7 +9,7 @@ export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /**
  * The USD limits of one buy, which `parseUsd` checks for `/api/best` and `/api/swap/order`. `/api/brand/{id}` sends them as `order`
- * so the client checks the amount box with the same values.
+ * so the client checks the amount box with the same values. `MIN_USD` is also the smallest part of a holding that `/api/wallet/{address}` offers to sell.
  */
 export const MIN_USD = 1;
 export const MAX_USD = 10000;

@@ -4,7 +4,7 @@ import { useWallet } from "../../../lib/client/wallet.tsx";
 
 /**
  * What the order panel can ask for. `usd` is an amount inside the buy limits that `/api/brand/{id}` sends, and `best` is the answer for that same amount,
- * with a best pick. `fraction` is 0.25, 0.5 or 1 of `holding`.
+ * with a best pick. `fraction` is the `fraction` of one of the `sellOptions` of `holding`.
  */
 export type Trade = {
   signedIn: boolean;

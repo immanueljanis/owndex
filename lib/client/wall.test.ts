@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { brandName, tickerOf, type Holding } from "../wallet.ts";
+import { brandName, sellOptions, tickerOf, type Holding } from "../wallet.ts";
 import type { Scan } from "./scans.ts";
 import { buildWall, wallKind } from "./wall.ts";
 
 const scan = (id: string, name: string, symbol: string, brand: string | null = null, ts = 1): Scan => ({ id, name, symbol, brand, ts });
 
-/** A holding as `/api/wallet/{address}` sends it: `brand` and `ticker` come from the server rules for its token name and symbol. */
+/** A holding as `/api/wallet/{address}` sends it: `brand`, `ticker` and `sellOptions` come from the server rules. */
 function holding(over: Partial<Holding>): Holding {
   const h = {
     mint: "Xs" + (over.coinId ?? "m"),
@@ -22,7 +22,7 @@ function holding(over: Partial<Holding>): Holding {
     pnlUsd: null,
     ...over,
   };
-  return { ...h, brand: brandName(h.name), ticker: tickerOf(h.symbol, h.name) };
+  return { ...h, brand: brandName(h.name), ticker: tickerOf(h.symbol, h.name), sellOptions: sellOptions(h) };
 }
 
 const KO = scan("coca-cola", "Coca-Cola", "ko", "Coca-Cola");
