@@ -5,7 +5,7 @@ import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
 import { USDC_MINT, type Quote } from "./jupiter.ts";
-import { getBrand as getBrandLive, ifBoughtFrom, liquidityLevel } from "./brand.ts";
+import { getBrand as getBrandLive, getBrandMarket, ifBoughtFrom, liquidityLevel } from "./brand.ts";
 import type { RwaEntry } from "./rwa.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
@@ -522,4 +522,33 @@ test("getBrand keeps a failed CoinGecko read for 10 seconds, so an outage sends 
   const up = fakeFetch(koRoutes());
   assert.equal((await getBrand("coca-cola", { fetch: up.impl, quote })).id, "coca-cola");
   assert.equal(up.calls.filter((url) => url.includes("/market_chart")).length, 1);
+});
+
+test("getBrandMarket reads prices from CoinGecko and never asks Jupiter", async () => {
+  const { impl } = fakeFetch(koRoutes());
+  const brand = await getBrandMarket("coca-cola", { fetch: impl, now: () => NOW, loadRwaList: async () => knownList });
+  assert.equal(brand.symbol, "KO");
+  assert.equal(brand.price.usd !== null, true);
+  assert.equal(brand.tradable, false);
+  assert.deepEqual(
+    brand.versions.map((v) => v.tradable),
+    [false, false],
+  );
+});
+
+test("getBrandMarket shares the CoinGecko cache with getBrand and returns new version objects", async () => {
+  const { impl, calls } = fakeFetch(koRoutes());
+  const q = fakeQuote(() => goodQuote);
+  const first = await getBrandMarket("coca-cola", { fetch: impl, now: () => NOW, loadRwaList: async () => knownList });
+  first.versions[0].tradable = true;
+  const before = calls.length;
+  const brand = await getBrand("coca-cola", { fetch: impl, quote: q.impl, now: () => NOW });
+  assert.equal(calls.length, before);
+  assert.equal(brand.versions[1].tradable, false);
+  const again = await getBrandMarket("coca-cola", { fetch: impl, now: () => NOW, loadRwaList: async () => knownList });
+  assert.equal(again.versions[0].tradable, false);
+});
+
+test("getBrandMarket rejects a bad id with INVALID_INPUT", async () => {
+  await assert.rejects(getBrandMarket("Bad Id"), (e: unknown) => e instanceof AppError && e.code === "INVALID_INPUT");
 });

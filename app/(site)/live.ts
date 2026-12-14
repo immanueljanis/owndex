@@ -1,11 +1,11 @@
-import { getBrand } from "../../lib/brand.ts";
+import { getBrandMarket } from "../../lib/brand.ts";
 import { brandCard, type BrandCard, type Live } from "../../lib/client/landing.ts";
 import { BRAND } from "../../components/site/brands.ts";
 
 /** Reads one brand. A failure gives null and is logged, so one brand never stops the page. */
 async function load(id: string): Promise<BrandCard | null> {
   try {
-    return brandCard(await getBrand(id));
+    return brandCard(await getBrandMarket(id));
   } catch (err) {
     console.error(`landing: no data for ${id}`, err instanceof Error ? err.message : err);
     return null;
