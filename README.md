@@ -31,7 +31,7 @@ The pages load brand logos through `/api/logo/{slug}`, so the browser never call
 4. Run `npm run dev`. The app listens on `http://localhost:3000` and answers the pages and the API. It needs no database: without `DATABASE_URL`, the daily counts stay in process memory.
 5. Run `npm run check` before a commit. It runs the unit tests, the production build and the secret search.
 
-To run the API alone, as the API service runs it, run `npm run start:api`. It listens on `PORT` (default 3000). Node does not read `.env`, so set the variables in the shell, or run `node --env-file=.env --conditions=react-server server/main.ts`.
+To run the API server alone, run `npm run start:api`. It listens on `PORT` (default 3000). The API image also sets `NODE_ENV=production`, so the service there needs `DATABASE_URL`. Node does not read `.env`, so set the variables in the shell, or run `node --env-file=.env --conditions=react-server server/main.ts`.
 
 To test a running server by hand:
 
@@ -92,7 +92,7 @@ The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each 
 
 `GET /health` answers 200 `{ "ok": true }`. It is a liveness check: it has no limit and makes no database or upstream call. Both services answer it.
 
-On the API service, an unknown path or method answers 404 `NOT_FOUND`.
+On the API service, an unknown path, a wrong method and `OPTIONS` answer 404 `NOT_FOUND`. A path with a trailing slash reaches the same route. The API sends no CORS headers: the browser client calls it from the same origin, so the browser sends no preflight.
 
 Every success body is the data object. Every body that holds CoinGecko data has `"attribution": "Data by CoinGecko"`.
 
@@ -308,19 +308,20 @@ The API has one route table, `server/app.ts`. The API service serves it with `se
    2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret and no `DATABASE_URL`.
    3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
 6. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
-7. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
-8. The API server stops no running request: it has no socket idle timeout. Its `requestTimeout` of 200 seconds limits only the time to receive a request. Its keep-alive timeout (65 seconds) is longer than the idle timeout of the proxy in front, so the proxy never sends a request on a socket that the API is closing.
-9. On SIGTERM or SIGINT, the API server stops taking connections and lets each running request finish for up to 25 seconds. Then it closes the connections that are left and exits. It does not close the PostgreSQL pool: the process exit ends its connections.
+7. The web service waits up to 300 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two model requests of up to 90 seconds each, after its CoinGecko reads and budget checks.
+8. The API server stops no running request: it has no socket idle timeout. Its `requestTimeout` of 200 seconds limits only the time to receive a request. It never closes an idle keep-alive connection (`keepAliveTimeout` is 0). The web proxy keeps idle sockets in a pool with no time limit, so an idle close by the API could meet a request that the proxy sends on that socket. The pool keeps at most 64 idle sockets per web replica.
+9. On SIGTERM or SIGINT, the API server stops taking connections and lets each running request finish for up to 8 seconds, inside Docker's default stop timeout of 10 seconds. Then it closes the connections that are left and exits. It does not close the PostgreSQL pool: the process exit ends its connections. An error that no code catches is logged with its name only, and the process keeps running, as it did under `next start`.
 10. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
 
 Known limits of the two-service deploy:
 
 - Deploy the API service before the web service when a release adds response fields that the client reads, for example `answers`, `order`, `sellOptions`, `kind` and `/api/logo`. Roll back in the other order: the web service first. An old client ignores new fields, but a new client fails on the body of an old API.
 - While the API service is stopped or unreachable, for example during its stop-first deploy, the web service answers each `/api` call with a plain-text 500, not the JSON error body. The browser client reads a non-JSON 5xx as `UPSTREAM_ERROR`. A swap execute that gets such an answer may have reached the API, so the client must treat it as `OUTCOME_UNKNOWN` and retry the same `requestId`.
-- `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on the web service and on a single service. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem. The API service keeps at most 2.2 MB of a body for `/api/detect` and 64 KB for any other route.
-- Docker kills a container 10 seconds after SIGTERM, unless the stop grace period of the service is longer. A request that runs longer than that grace ends with the API process, so the 25 second wait of the API server needs a grace period of 30 seconds or more.
+- `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on the web service and on a single service. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem. The API service keeps no more of a body than the route limit: 2,100,000 bytes for `/api/detect`, 16 KB for the JSON routes and 4 KB for ask.
+- A deploy or restart of the API service ends a request that runs longer than 8 seconds, for example a photo detection or company news call. The client shows the error and the user can try again.
 - Each `/api` answer through the web service carries an `x-middleware-rewrite` header with the internal URL of the API service. It names the service and its port, and it is not reachable from the internet.
 - The per-IP limits trust `x-forwarded-for` from any caller on the internal network. A container of another project on the same Easypanel server can reach the API service and send any address. Keep untrusted apps off that server.
+- A caller on the internal network that sends no `x-forwarded-for` shares one per-IP limit with every other such caller. Each request through the web service has the header.
 - While the PostgreSQL service is stopped or a statement gets no answer in 5 seconds, every call of the API service that must count a daily unit answers `BUSY` (503): sponsored orders, and every call that reaches CoinGecko or Claude. Cached answers still work.
 - `lib/proxy.test.ts` fails when a Next upgrade makes the rewrite proxy add its own address to `x-forwarded-for`, because all clients would then share one limit.
 
@@ -336,4 +337,4 @@ A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empt
 - A web news link comes only from a web search result of the same request, never from model text. A CoinGecko news link comes from the CoinGecko answer and must use https.
 - Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
 - Every answer that an API route builds has `Cache-Control: no-store`, with one exception. A logo of `/api/logo/{slug}` is public and the same for every caller, so it has `Cache-Control: public, max-age=86400` and a browser can keep it for 24 hours. A missing logo (404) has `public, max-age=600`. Any other error answer of that route keeps `no-store`.
-- Each POST route reads its body with a size limit. Before the route runs, the app also refuses a body over 2.2 MB on `/api/detect` and over 64 KB on any other route with 400 `INVALID_INPUT`, the answer of the route limit. Each value is checked where it is used: the search route checks `q`, and the lib functions check ids, addresses, amounts, request ids and transaction size. A bad value gets a 4xx code, not 500.
+- Each POST route runs its per-IP limit, then reads its body chunk by chunk with a size limit. Before the route runs, the app also refuses a declared `Content-Length` over 2.2 MB on `/api/detect` and over 64 KB on any other route with 400 `INVALID_INPUT`, the answer of the route limit. Each value is checked where it is used: the search route checks `q`, and the lib functions check ids, addresses, amounts, request ids and transaction size. A bad value gets a 4xx code, not 500.
