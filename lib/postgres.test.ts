@@ -4,6 +4,7 @@ import pg from "pg";
 import { pgDayCounts } from "./counts.ts";
 import { POOL_OPTIONS, STEP_LOCK_WAIT_MS, applySchemaSteps, poolDb } from "./db.ts";
 import { pgRateWindows } from "./rate-limit.ts";
+import { claimOrder, openPlacing, readOrder, storeOrder } from "./swap-orders.ts";
 
 /**
  * Lock tests against a real PostgreSQL server, which PGlite (one session) cannot show. They run only when
@@ -166,4 +167,32 @@ test("a backend killed in the middle of a transaction gives BUSY, and its client
   assert.equal(pool.totalCount, total - 1);
   assert.ok(log.mock.calls.some((call) => String(call.arguments[0]).startsWith("counts: take failed (57P01)")), log.mock.calls.map((call) => call.arguments.join(" ")).join("; "));
   assert.equal(await counts.take(DAY, [["killed:a", 9], ["killed:b", 9]]), true);
+});
+
+test("two replicas that place orders of one wallet at the same time pass the open-order limit exactly", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const caps = { dailyCap: 100, globalDailyCap: 1000, maxOpenOrders: 2 };
+  const placed = await Promise.all(Array.from({ length: 40 }, (_, i) => openPlacing(replicas[i % 2], "W1", Date.parse(`${DAY}T12:00:00Z`), caps)));
+  assert.equal(placed.filter((outcome) => typeof outcome === "object").length, 2);
+  assert.equal(placed.filter((outcome) => outcome === "open-limit").length, 38);
+  const admin = await session();
+  assert.deepEqual((await admin.query("SELECT key, count FROM daily_counts WHERE day = $1 AND key = 'swap:W1'", [DAY])).rows, [{ key: "swap:W1", count: 2 }]);
+});
+
+test("two replicas that claim one order at the same time give it to one run only", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const now = Date.parse(`${DAY}T12:00:00Z`);
+  const caps = { dailyCap: 100, globalDailyCap: 1000, maxOpenOrders: 2 };
+  for (let round = 0; round < 10; round++) {
+    const placing = await openPlacing(replicas[0], `W2-${round}`, now, caps);
+    assert.equal(typeof placing, "object");
+    const requestId = `order-${round}`;
+    const fields = { requestId, message: "m", payerSignature: `sig-${round}`, blockhash: "b", lastValidBlockHeight: 1000, signedAt: now };
+    assert.equal(await storeOrder(replicas[0], (placing as { id: string }).id, fields), "stored");
+    const order = await readOrder(replicas[0], requestId, now);
+    assert.ok(order);
+    const claims = await Promise.all(Array.from({ length: 10 }, (_, i) => claimOrder(replicas[i % 2], order, now)));
+    assert.equal(claims.filter((claim) => typeof claim === "object").length, 1, `round ${round}`);
+    assert.equal(claims.filter((claim) => claim === "claimed").length, 9, `round ${round}`);
+  }
 });
