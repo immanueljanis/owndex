@@ -24,7 +24,7 @@ export function Nav() {
       <div className="wrap">
         <a className="logo" href="/">
           <span className="logo-mark" aria-hidden="true">
-            <OwndexMark size={34} />
+            <OwndexMark size={21} />
           </span>
           Owndex
         </a>

@@ -9,7 +9,7 @@ export function Footer() {
         <div className="ft2-brand">
           <a className="ft2-logo" href="/">
             <span className="logo-mark" aria-hidden="true">
-              <OwndexMark size={34} />
+              <OwndexMark size={21} />
             </span>
             Owndex
           </a>
