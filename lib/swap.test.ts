@@ -2300,6 +2300,26 @@ test("the open-order limit holds across two replicas that place orders of one wa
   assert.deepEqual(await state(), { caps: 2, pending: 2, results: 0, settling: 0 });
 });
 
+test("the next order of a wallet clears the placing rows that a stopped process left 2 minutes ago and gives their counts back on their day", REPLICA_TEST, async () => {
+  let now = Date.UTC(2026, 11, 11, 23, 59);
+  const limits = { now: () => now, dailyCap: 2, maxOpenOrders: 2 };
+  const { deps } = fake(limits);
+  let asked = 0;
+  const hung = fake({ ...limits, getOrder: () => ((asked += 1), new Promise<Order>(() => {})) });
+  const stopped = await replica("stopped-placing");
+  const counts = async () => (await db.query("SELECT day::text AS day, count FROM daily_counts ORDER BY day, key")).rows;
+  void stopped.createOrder(buy(), hung.deps);
+  void stopped.createOrder(buy(), hung.deps);
+  await until(() => asked === 2);
+  assert.deepEqual(await counts(), [{ day: "2026-12-11", count: 2 }, { day: "2026-12-11", count: 2 }]);
+  now += 119999;
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
+  now += 1;
+  await createOrder(buy(), deps);
+  assert.deepEqual(await counts(), [{ day: "2026-12-12", count: 1 }, { day: "2026-12-12", count: 1 }]);
+  assert.deepEqual((await db.query("SELECT phase FROM swap_orders")).rows, [{ phase: "pending" }]);
+});
+
 test("a restart keeps the open orders and their cap slots, and the settle pass of the new process decides them from the chain", REPLICA_TEST, async () => {
   let now = NOW;
   const landed = new Set<string>();

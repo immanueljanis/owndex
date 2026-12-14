@@ -202,9 +202,9 @@ function swapPending(): AppError {
  * an open order, so parallel calls of one wallet on any replica cannot pass the open-order limit together. A signing
  * failure deletes the placing row and gives the counts back in one transaction before the call rejects. A signed order
  * then takes the place of its placing row. When that fails, the signed transaction never leaves the server, so it can
- * never land: a database failure answers BUSY and leaves the placing row, whose counts a settle pass gives back after
- * `PLACING_TTL_MS`; a request id of Jupiter that is already in the table gives the counts back and answers
- * UPSTREAM_ERROR.
+ * never land: a database failure answers BUSY and leaves the placing row, whose counts the next order of the wallet or
+ * a settle pass gives back after `PLACING_TTL_MS`; a request id of Jupiter that is already in the table gives the
+ * counts back and answers UPSTREAM_ERROR.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isSolanaAddress(input.wallet)) throw invalid("wallet must be a Solana address");

@@ -88,8 +88,9 @@ export const SETTLE_LEASE_MS = 120000;
 export const SETTLE_BUDGET_MS = 90000;
 
 /**
- * The age at which a row of an order that is still being placed counts as left by a stopped process: a settle pass
- * deletes it and gives its cap counts back. A placement (mint check, Jupiter order, two guards) ends well before it.
+ * The age at which a row of an order that is still being placed counts as left by a stopped process: the next order of
+ * its wallet or a settle pass deletes it and gives its cap counts back. A placement (mint check, Jupiter order, two
+ * guards) ends well before it.
  */
 export const PLACING_TTL_MS = 120000;
 
@@ -259,11 +260,15 @@ async function finishIn(tx: Sql, order: SwapOrder, value: SwapResult, now: numbe
 
 /**
  * Starts the placement of an order of `wallet` in one transaction under the transaction-scoped advisory lock of the
- * wallet, so the checks and the new row are one step for every replica: "swap-pending" when another order of the
+ * wallet, so the checks and the new row are one step for every replica. First it deletes the placing rows of the wallet
+ * older than `PLACING_TTL_MS` and gives their cap counts back, so an order that a stopped process left never blocks the
+ * wallet until a settle pass runs. Then the checks: "swap-pending" when another order of the
  * wallet has a started execute and is open, "open-limit" when the wallet's open orders (being placed, pending or in the
  * settle list) number `maxOpenOrders`, "cap-limit" when the all-or-nothing take of the wallet cap and the global cap of
  * the current UTC day fails. Else it takes both cap counts and inserts the placing row that holds them.
- * Lock order: the wallet lock, then the day counts in sorted key order.
+ * Lock order: the wallet lock, the old placing rows of the wallet, the day counts by day and then by sorted key, and
+ * last the new row, whose random id no other call can wait for. The old rows give back by day, because two wallets that
+ * give back for two days in crossed order could wait for each other on the count of all wallets.
  */
 export function openPlacing(
   db: Db,
@@ -274,6 +279,10 @@ export function openPlacing(
   return step(db, "order", () =>
     db.transaction(async (tx) => {
       await tx.query(WALLET_LOCK, [wallet]);
+      const left = (
+        await tx.query("DELETE FROM swap_orders WHERE wallet = $1 AND phase = 'placing' AND created_at <= $2::bigint RETURNING cap_day, cap_keys", [wallet, now - PLACING_TTL_MS])
+      ).rows as Row[];
+      for (const row of left.sort((a, b) => a.cap_day.localeCompare(b.cap_day))) await giveBackIn(tx, row.cap_day, row.cap_keys);
       const [open] = (
         await tx.query("SELECT count(*)::int AS open, coalesce(bool_or(started), false) AS busy FROM swap_orders WHERE wallet = $1 AND phase <> 'closed'", [wallet])
       ).rows as { open: number; busy: boolean }[];
