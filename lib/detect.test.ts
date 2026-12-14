@@ -25,19 +25,19 @@ const KO: Detection = KO_ANSWER;
 const rwaList = readFileSync(new URL("./__fixtures__/rwas-list.json", import.meta.url), "utf8");
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  AI_API_KEY: process.env.AI_API_KEY,
   DETECT_MODEL: process.env.DETECT_MODEL,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
-  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  AI_BASE_URL: process.env.AI_BASE_URL,
   ANTHROPIC_LOG: process.env.ANTHROPIC_LOG,
 };
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   delete process.env.DETECT_MODEL;
   delete process.env.AI_DAILY_CAP;
-  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.AI_BASE_URL;
   delete process.env.ANTHROPIC_LOG;
   clearCache();
   clearRateLimits();
@@ -56,7 +56,7 @@ function message(stopReason: string, content: unknown[]) {
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "deepseek-flash",
     content,
     stop_reason: stopReason,
     stop_details: stopReason === "refusal" ? { type: "refusal", category: null, explanation: null } : null,
@@ -64,19 +64,24 @@ function message(stopReason: string, content: unknown[]) {
   };
 }
 
+function report(input: unknown, name = "report_detection") {
+  return { type: "tool_use", id: "toolu_1", name, input };
+}
+
+/**
+ * A forced tool answer: a text block, then the `report_detection` call with `value` as its input.
+ */
 function answer(value: unknown) {
-  return message("end_turn", [{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text: JSON.stringify(value) }]);
+  return message("tool_use", [{ type: "text", text: "The photo shows a can." }, report(value)]);
 }
 
 function fakeClient(reply: unknown | (() => Promise<unknown>)) {
   const calls: any[] = [];
   const client = {
-    beta: {
-      messages: {
-        create: async (params: unknown) => {
-          calls.push(params);
-          return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
-        },
+    messages: {
+      create: async (params: unknown) => {
+        calls.push(params);
+        return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
       },
     },
   };
@@ -85,44 +90,37 @@ function fakeClient(reply: unknown | (() => Promise<unknown>)) {
 
 const PNG_IMAGE = { base64: PNG, mediaType: "image/png" } as const;
 
-test("detectBrand returns the structured fields", async () => {
+test("detectBrand forces the report_detection tool and returns its input", async () => {
   const { client, calls } = fakeClient(answer(KO_ANSWER));
   assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
   assert.equal(calls.length, 1);
   const params = calls[0];
-  assert.equal(params.model, "claude-opus-5-5");
-  assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(params.fallbacks, "default");
-  assert.equal(params.output_config.effort, "low");
-  assert.equal(params.output_config.format.type, "json_schema");
-  assert.deepEqual(params.output_config.format.schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
-  assert.equal(params.output_config.format.schema.additionalProperties, false);
-  assert.ok(!("thinking" in params));
-  assert.ok(!("tool_choice" in params));
+  assert.equal(params.model, "deepseek-flash");
+  assert.equal(params.max_tokens, 4096);
+  assert.ok(!("betas" in params));
+  assert.ok(!("fallbacks" in params));
+  assert.deepEqual(params.output_config, { effort: "low" });
+  assert.deepEqual(params.thinking, { type: "disabled" });
+  assert.deepEqual(params.tool_choice, { type: "tool", name: "report_detection" });
+  assert.equal(params.tools.length, 1);
+  const [tool] = params.tools;
+  assert.deepEqual(Object.keys(tool).sort(), ["description", "input_schema", "name"]);
+  assert.equal(tool.name, "report_detection");
+  assert.equal(tool.input_schema.type, "object");
+  assert.deepEqual(tool.input_schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
+  assert.deepEqual(Object.keys(tool.input_schema.properties), ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
+  assert.equal(tool.input_schema.additionalProperties, false);
+  assert.match(params.system, /^You identify the brand of a consumer product in a photo/);
   assert.deepEqual(params.messages[0].content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } });
-  assert.equal(params.messages[0].content[1].type, "text");
+  assert.deepEqual(params.messages[0].content[1], { type: "text", text: "Which brand does this photo show?" });
 });
 
 test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async () => {
-  process.env.DETECT_MODEL = "claude-haiku-5-5";
+  process.env.DETECT_MODEL = "test-vision-model";
   const { client, calls } = fakeClient(answer(KO_ANSWER));
   await detectBrand(PNG_IMAGE, { client });
-  await detectBrand(PNG_IMAGE, { client, model: "claude-sonnet-5-5" });
-  assert.deepEqual(calls.map((c) => c.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
-});
-
-test("detectBrand sends server-side fallbacks to an Opus model only", async () => {
-  const { client, calls } = fakeClient(answer(KO_ANSWER));
-  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-haiku-5-5", "claude-sonnet-5-5"]) {
-    await detectBrand(PNG_IMAGE, { client, model });
-  }
-  const sent = calls.map((c) => [c.model, c.betas, c.fallbacks, "betas" in c, "fallbacks" in c]);
-  assert.deepEqual(sent, [
-    ["claude-opus-5-5", ["server-side-fallback-2026-07-01"], "default", true, true],
-    ["claude-opus-5", ["server-side-fallback-2026-07-01"], "default", true, true],
-    ["claude-haiku-5-5", undefined, undefined, false, false],
-    ["claude-sonnet-5-5", undefined, undefined, false, false],
-  ]);
+  await detectBrand(PNG_IMAGE, { client, model: "deepseek-flash" });
+  assert.deepEqual(calls.map((c) => c.model), ["test-vision-model", "deepseek-flash"]);
 });
 
 test("detectBrand returns nulls on a refusal", async (t) => {
@@ -132,41 +130,81 @@ test("detectBrand returns nulls on a refusal", async (t) => {
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: no usable answer, stop_reason refusal"]]);
 });
 
-test("detectBrand reads the last text block after a fallback", async () => {
-  const { client } = fakeClient(
-    message("end_turn", [
-      { type: "text", text: '{"brand":"Pep' },
-      { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-5" } },
-      { type: "text", text: JSON.stringify(KO_ANSWER) },
-    ]),
-  );
-  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
-});
-
 test("detectBrand returns nulls and logs only the stop reason for an answer it cannot use", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
   const replies = [
     message("end_turn", [{ type: "text", text: `not json ${secret}` }]),
     message("end_turn", []),
-    message("max_tokens", [{ type: "text", text: `{"brand":"${secret}` }]),
-    message("refusal", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
-    answer({ ...KO_ANSWER, confidence: "high", brand: secret }),
-    answer({ ...KO_ANSWER, ticker: 5, brand: secret }),
-    answer({ ...KO_ANSWER, itemPriceUsd: "1.50", brand: secret }),
-    answer([secret]),
-    answer(null),
+    message("max_tokens", [report({ ...KO_ANSWER, brand: secret })]),
+    message("refusal", [report({ ...KO_ANSWER, brand: secret })]),
+    message("end_turn", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("tool_use", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("tool_use", []),
+    message("tool_use", [report({ ...KO_ANSWER, brand: secret }, "other_tool")]),
   ];
   for (const reply of replies) {
     const { client } = fakeClient(reply);
     assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(reply));
   }
-  assert.equal(log.mock.callCount(), replies.length);
   assert.equal(log.mock.calls[2].arguments[0], "detect: no usable answer, stop_reason max_tokens");
-  for (const call of log.mock.calls) {
-    assert.match(call.arguments[0], /^detect: /);
-    assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), replies.map((r) => [`detect: no usable answer, stop_reason ${r.stop_reason}`]));
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("detectBrand reads a report_detection block whatever the stop reason, except refusal and max_tokens", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const stop of ["tool_use", "end_turn", "stop_sequence", "pause_turn"]) {
+    const { client } = fakeClient(message(stop, [{ type: "text", text: "A can." }, report(KO_ANSWER)]));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO, stop);
   }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("detectBrand refuses an input that is not an object or has no finite confidence, and logs the reason only", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const secret = "SECRET-PHOTO-TEXT";
+  const cases: Array<[unknown, string]> = [
+    [{ ...KO_ANSWER, confidence: "high", brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: null, brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: " ", brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: Infinity, brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: [0.9], brand: secret }, "confidence is not a finite number"],
+    [[secret], "input is not an object"],
+    [null, "input is not an object"],
+    [secret, "input is not an object"],
+    [JSON.stringify({ ...KO_ANSWER, brand: secret }), "input is not an object"],
+  ];
+  for (const [input] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), cases.map(([, reason]) => [`detect: answer refused, ${reason}`]));
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("detectBrand turns a missing or wrongly typed field into null, field by field, and reads a numeric confidence string", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const drop = (field: keyof typeof KO_ANSWER) => Object.fromEntries(Object.entries(KO_ANSWER).filter(([key]) => key !== field));
+  const cases: Array<[unknown, Partial<Detection>]> = [
+    [drop("brand"), { brand: null }],
+    [drop("parentCompany"), { parentCompany: null }],
+    [drop("ticker"), { ticker: null }],
+    [drop("item"), { item: null }],
+    [drop("itemPriceUsd"), { itemPriceUsd: null }],
+    [{ ...KO_ANSWER, ticker: 5 }, { ticker: null }],
+    [{ ...KO_ANSWER, brand: { name: "Coca-Cola" } }, { brand: null }],
+    [{ ...KO_ANSWER, item: ["can"], parentCompany: true }, { item: null, parentCompany: null }],
+    [{ ...KO_ANSWER, itemPriceUsd: "1.50" }, { itemPriceUsd: null }],
+    [{ ...KO_ANSWER, brand: null, parentCompany: null }, { brand: null, parentCompany: null }],
+    [{ ...KO_ANSWER, confidence: "0.75" }, { confidence: 0.75 }],
+    [{ ...KO_ANSWER, confidence: " 1e-1 " }, { confidence: 0.1 }],
+  ];
+  for (const [input, change] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), { ...KO, ...change }, JSON.stringify(input));
+  }
+  assert.equal(log.mock.callCount(), 0);
 });
 
 test("detectBrand clamps the confidence, cuts long text and drops a bad price", async () => {
@@ -206,42 +244,68 @@ test("detectBrand maps an SDK failure to UPSTREAM_ERROR and never logs the upstr
   assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /SECRET/);
 });
 
-test("detectBrand without ANTHROPIC_API_KEY throws CONFIG_MISSING before any request", async () => {
+test("detectBrand maps a 200 answer with an error body to UPSTREAM_ERROR and logs status 200", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { client } = fakeClient({ type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } });
+  await assert.rejects(detectBrand(PNG_IMAGE, { client }), { code: "UPSTREAM_ERROR", message: "Brand detection request failed" });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: request failed, status 200"]]);
+});
+
+test("detectBrand without AI_API_KEY throws CONFIG_MISSING before any request", async () => {
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "CONFIG_MISSING" });
 });
 
 /**
- * Fakes for handleDetect. It also sets a placeholder ANTHROPIC_API_KEY, because handleDetect checks the key before the
+ * Fakes for handleDetect. It also sets a placeholder AI_API_KEY, because handleDetect checks the key before the
  * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
  */
 /**
- * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL.
+ * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL.
  * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
- * No request leaves the machine, and no Claude call is billed.
+ * `last` gives the path and the JSON body of the last request.
+ * No request leaves the machine, and no model call is billed.
  */
-async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: () => number }> {
+async function fakeApi(t: { after(fn: () => void): void }) {
   let count = 0;
+  let last: { url?: string; body: any } = { body: null };
   const server = createServer((req, res) => {
     count++;
-    req.resume();
-    res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
-    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      last = { url: req.url, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
+      res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
+      res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     server.closeAllConnections();
     server.close();
   });
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
-  return { requests: () => count };
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.AI_API_KEY = "test-ai-key";
+  return { requests: () => count, last: () => last };
 }
 
-test("detectBrand makes one attempt per call, so one ai budget unit pays for one Claude request", async (t) => {
+test("detectBrand makes one attempt per call, so one ai budget unit pays for one model request", async (t) => {
   t.mock.method(console, "error", () => {});
   const api = await fakeApi(t);
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
   assert.equal(api.requests(), 1);
+});
+
+test("detectBrand sends the forced tool without a type field through the real SDK client", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const api = await fakeApi(t);
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  const { url, body } = api.last();
+  assert.match(url ?? "", /^\/v1\/messages/);
+  assert.equal(body.model, "deepseek-flash");
+  assert.deepEqual(body.thinking, { type: "disabled" });
+  assert.deepEqual(body.output_config, { effort: "low" });
+  assert.deepEqual(body.tool_choice, { type: "tool", name: "report_detection" });
+  assert.deepEqual(Object.keys(body.tools[0]).sort(), ["description", "input_schema", "name"]);
 });
 
 test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is debug", async (t) => {
@@ -259,7 +323,7 @@ function handleDeps(
   brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
   list: () => Promise<RwaEntry[]> = () => loadRwaList({ fetch: async () => new Response(rwaList) }),
 ) {
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   const calls = { detect: 0, list: 0, brand: [] as string[] };
   const deps = {
     detect: async () => {
@@ -329,7 +393,7 @@ test("handleDetect rejects a body that is not a base64 image of the declared typ
   }
 });
 
-test("handleDetect spends the ai budget after validation and before the Claude call", async () => {
+test("handleDetect spends the ai budget after validation and before the model call", async () => {
   process.env.AI_DAILY_CAP = "1";
   const { calls, deps } = handleDeps(KO);
   await assert.rejects(handleDetect(body(PNG, "image/gif"), deps), { code: "INVALID_INPUT" });
@@ -338,14 +402,37 @@ test("handleDetect spends the ai budget after validation and before the Claude c
   assert.equal(calls.detect, 1);
 });
 
-test("handleDetect without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+test("detectBrand gives the empty detection and logs nothing for an answer without a brand, parent company or ticker", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const inputs = [EMPTY, { ...KO_ANSWER, brand: null, parentCompany: " \n", ticker: 5, item: "Cup" }, { item: "Cup", itemPriceUsd: 2, confidence: 0.9 }];
+  for (const input of inputs) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("handleDetect with an AI_BASE_URL that is not https throws CONFIG_MISSING and spends no budget", async (t) => {
+  t.after(() => delete process.env.AI_BASE_URL);
   process.env.AI_DAILY_CAP = "1";
   const { calls, deps } = handleDeps(KO);
-  delete process.env.ANTHROPIC_API_KEY;
+  process.env.AI_BASE_URL = "http://api.example.com/anthropic";
   await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
   await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
   assert.equal(calls.detect, 0);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  delete process.env.AI_BASE_URL;
+  assert.equal((await handleDetect(body(PNG), deps)).ticker, "KO");
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
+});
+
+test("handleDetect without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+  process.env.AI_DAILY_CAP = "1";
+  const { calls, deps } = handleDeps(KO);
+  delete process.env.AI_API_KEY;
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  assert.equal(calls.detect, 0);
+  process.env.AI_API_KEY = "test-ai-key";
   assert.equal((await handleDetect(body(PNG), deps)).ticker, "KO");
   await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
 });

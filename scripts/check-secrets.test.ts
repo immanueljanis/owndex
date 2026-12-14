@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
+import { aiClient } from "../lib/ai.ts";
+import { PUBLIC_DEFAULTS, PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
 const SECRET = "SECRETVALUE123";
 const SCRIPT = fileURLToPath(new URL("./check-secrets.ts", import.meta.url));
@@ -93,12 +94,12 @@ test("findSecrets skips a symlink", (t) => {
 test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => {
   const env = {
     NEXT_PUBLIC_PRIVY_APP_ID: "privy-app-id-123",
-    DETECT_MODEL: "claude-sonnet-5-5",
+    DETECT_MODEL: "deepseek-flash",
     APP_ORIGIN: "https://owndex.app",
     FEE_PAYER_MAX_LOSS_LAMPORTS: "5000000",
     BASE_URL: "http://localhost:3000",
-    NEWS_MODEL: "claude-opus-5-5",
-    ASK_MODEL: "claude-opus-5-5",
+    NEWS_MODEL: "deepseek-flash",
+    ASK_MODEL: "deepseek-v4-pro",
     ASK_DAILY_CAP: "500000000",
   };
   assert.deepEqual(secretValues(env), []);
@@ -109,7 +110,27 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_DAILY_CAP"));
 });
 
-const SECRET_KEYS = ["COINGECKO_API_KEY", "ANTHROPIC_API_KEY", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY", "DATABASE_URL"];
+test("secretValues checks an AI_BASE_URL and skips only the exact default URL", () => {
+  assert.ok(!PUBLIC_ENV_KEYS.includes("AI_BASE_URL"));
+  assert.deepEqual(secretValues({ AI_BASE_URL: "https://api.deepseek.com/anthropic" }), []);
+  const gateways = ["https://gateway.example.test/v1/tok-abcdef123/anthropic", "https://api.deepseek.com/anthropic/", "https://api.deepseek.com"];
+  for (const url of gateways) assert.deepEqual(secretValues({ AI_BASE_URL: url }), [url], url);
+});
+
+test("the public default of AI_BASE_URL is the default base URL of aiClient", (t) => {
+  const saved = { AI_API_KEY: process.env.AI_API_KEY, AI_BASE_URL: process.env.AI_BASE_URL };
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.AI_API_KEY = "test-ai-key";
+  delete process.env.AI_BASE_URL;
+  assert.equal(PUBLIC_DEFAULTS.AI_BASE_URL, aiClient().baseURL);
+});
+
+const SECRET_KEYS = ["COINGECKO_API_KEY", "AI_API_KEY", "AI_BASE_URL", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY", "DATABASE_URL"];
 
 test("every variable of .env.example is a secret key, a NEXT_PUBLIC_ key or a listed public key", () => {
   const example = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));
@@ -127,7 +148,7 @@ test("secretValues keeps API keys, the RPC URL and any new key", () => {
     SOLANA_RPC_URL: "https://rpc.example.test/?api-key=abcdef",
     FOO_TOKEN: "foo-token-value",
     NEXT_PUBLIC_PRIVY_APP_ID: "privy-app-id-123",
-    DETECT_MODEL: "claude-sonnet-5-5",
+    DETECT_MODEL: "deepseek-flash",
   };
   assert.deepEqual(secretValues(env), ["cg-key-value-1", "https://rpc.example.test/?api-key=abcdef", "foo-token-value"]);
 });
@@ -206,8 +227,8 @@ test("the script prints secrets: 0 matches when no file holds a value", (t) => {
 
 test("the script does not flag a public key value that a tracked file holds", (t) => {
   const dir = gitRepo(t, {
-    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=claude-sonnet-5-5\nNEXT_PUBLIC_PRIVY_APP_ID=privy-app-id-123\n`,
-    "code.ts": "const model = \"claude-sonnet-5-5\"; const app = \"privy-app-id-123\";\n",
+    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=deepseek-flash\nNEXT_PUBLIC_PRIVY_APP_ID=privy-app-id-123\n`,
+    "code.ts": "const model = \"deepseek-flash\"; const app = \"privy-app-id-123\";\n",
   });
   const run = runScript(dir);
   assert.equal(run.status, 0);
@@ -216,9 +237,9 @@ test("the script does not flag a public key value that a tracked file holds", (t
 
 test("the script still flags a secret key next to public keys", (t) => {
   const dir = gitRepo(t, {
-    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=claude-sonnet-5-5\n`,
+    ".env": `API_KEY=${SECRET}\nDETECT_MODEL=deepseek-flash\n`,
     "leak.txt": `${SECRET}\n`,
-    "code.ts": "const model = \"claude-sonnet-5-5\";\n",
+    "code.ts": "const model = \"deepseek-flash\";\n",
   });
   const run = runScript(dir);
   assert.equal(run.status, 1);

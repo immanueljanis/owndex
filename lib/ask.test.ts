@@ -42,20 +42,20 @@ function promptJson(brand: BrandData): string {
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  AI_API_KEY: process.env.AI_API_KEY,
   ASK_MODEL: process.env.ASK_MODEL,
   ASK_DAILY_CAP: process.env.ASK_DAILY_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
-  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  AI_BASE_URL: process.env.AI_BASE_URL,
 };
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   delete process.env.ASK_MODEL;
   delete process.env.ASK_DAILY_CAP;
   delete process.env.AI_DAILY_CAP;
-  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.AI_BASE_URL;
   clearCache();
   clearRateLimits();
 });
@@ -74,7 +74,7 @@ function message(stopReason: string, content: unknown[]) {
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "deepseek-flash",
     container: null,
     content,
     stop_reason: stopReason,
@@ -93,18 +93,18 @@ function said(text: string) {
  */
 function fakeClient(...replies: unknown[]) {
   const calls: any[] = [];
+  const options: any[] = [];
   const client = {
-    beta: {
-      messages: {
-        create: async (params: unknown) => {
-          calls.push(params);
-          const reply = replies[Math.min(calls.length, replies.length) - 1];
-          return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
-        },
+    messages: {
+      create: async (params: unknown, option: unknown) => {
+        calls.push(params);
+        options.push(option);
+        const reply = replies[Math.min(calls.length, replies.length) - 1];
+        return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
       },
     },
   };
-  return { client: client as never, calls };
+  return { client: client as never, calls, options };
 }
 
 function brandDeps(client: never, brand: () => Promise<BrandData> = async () => BRAND) {
@@ -124,7 +124,7 @@ function brandDeps(client: never, brand: () => Promise<BrandData> = async () => 
 const QUESTION = { id: "coca-cola", question: "Is this company growing?" };
 
 test("ask sends the brand data, the question and the no-advice rule, and answers with the attribution", async () => {
-  const { client, calls } = fakeClient(said("The price is 81.42 dollars. It rose 0.5 percent today."));
+  const { client, calls, options } = fakeClient(said("The price is 81.42 dollars. It rose 0.5 percent today."));
   const { deps, ids } = brandDeps(client);
   assert.deepEqual(await ask(QUESTION, deps), {
     answer: "The price is 81.42 dollars. It rose 0.5 percent today.",
@@ -133,12 +133,12 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   assert.deepEqual(ids, ["coca-cola"]);
   assert.equal(calls.length, 1);
   const params = calls[0];
-  assert.equal(params.model, "claude-opus-5-5");
-  assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(params.fallbacks, "default");
+  assert.equal(params.model, "deepseek-flash");
   assert.deepEqual(params.output_config, { effort: "low" });
-  assert.equal(params.max_tokens, 2048);
-  for (const field of ["tools", "tool_choice", "thinking", "container"]) assert.ok(!(field in params), field);
+  assert.equal(params.max_tokens, 8192);
+  assert.equal(options[0].timeout, 90_000);
+  assert.deepEqual(params.thinking, { type: "enabled", budget_tokens: 4096 });
+  for (const field of ["tools", "tool_choice", "container", "betas", "fallbacks"]) assert.ok(!(field in params), field);
   assert.equal(typeof params.system, "string");
   assert.ok(params.system.includes("Never tell the user to buy or sell."));
   assert.match(params.system, /only from the brand data/);
@@ -196,7 +196,7 @@ test("ask rejects an empty or long question and an input that is not an id with 
   assert.deepEqual(ids, []);
 });
 
-test("ask answers NOT_FOUND for an unknown id, makes no Claude call and spends no budget", async () => {
+test("ask answers NOT_FOUND for an unknown id, makes no model call and spends no budget", async () => {
   process.env.ASK_DAILY_CAP = "1";
   const { client, calls } = fakeClient(said("Ok."));
   const missing = brandDeps(client, async () => {
@@ -209,7 +209,7 @@ test("ask answers NOT_FOUND for an unknown id, makes no Claude call and spends n
   assert.equal(calls.length, 1);
 });
 
-test("ask passes a brand failure on and makes no Claude call", async () => {
+test("ask passes a brand failure on and makes no model call", async () => {
   const { client, calls } = fakeClient(said("Ok."));
   const { deps } = brandDeps(client, async () => {
     throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed");
@@ -218,16 +218,30 @@ test("ask passes a brand failure on and makes no Claude call", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("ask without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+test("ask with an AI_BASE_URL that is not https throws CONFIG_MISSING, reads no brand and spends no budget", async () => {
   process.env.ASK_DAILY_CAP = "1";
-  delete process.env.ANTHROPIC_API_KEY;
+  process.env.AI_BASE_URL = "http://api.example.com/anthropic";
   const { client, calls } = fakeClient(said("Ok."));
   const { deps, ids } = brandDeps(client);
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   assert.equal(calls.length, 0);
   assert.deepEqual(ids, []);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  delete process.env.AI_BASE_URL;
+  assert.equal((await ask(QUESTION, deps)).answer, "Ok.");
+  await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
+});
+
+test("ask without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+  process.env.ASK_DAILY_CAP = "1";
+  delete process.env.AI_API_KEY;
+  const { client, calls } = fakeClient(said("Ok."));
+  const { deps, ids } = brandDeps(client);
+  await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
+  await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(ids, []);
+  process.env.AI_API_KEY = "test-ai-key";
   assert.equal((await ask(QUESTION, deps)).answer, "Ok.");
   await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
   assert.equal(calls.length, 1);
@@ -258,7 +272,7 @@ test("ask stops at a used-up ai budget, and the refused call spends no ask unit"
   await assert.rejects(enforceBudget("ask", 3, DAY_MS), { code: "BUSY" });
 });
 
-test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn", async (t) => {
+test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn or max_tokens", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const replies = [
     message("refusal", [{ type: "text", text: "Buy it now, it will double." }]),
@@ -267,8 +281,6 @@ test("ask answers the fixed sentence on a refusal, an empty answer and any stop 
     said(" \n\t​ "),
     message("end_turn", []),
     message("end_turn", [{ type: "thinking", thinking: "hm", signature: "sig" }]),
-    message("max_tokens", [{ type: "text", text: "Coca-Cola is a drink company that sells" }]),
-    message("max_tokens", []),
     message("pause_turn", [{ type: "text", text: "Searching" }]),
     message("stop_sequence", [{ type: "text", text: "Done" }]),
   ];
@@ -284,11 +296,18 @@ test("ask answers the fixed sentence on a refusal, an empty answer and any stop 
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
-    ["ask: no usable answer, stop_reason max_tokens"],
-    ["ask: no usable answer, stop_reason max_tokens"],
     ["ask: no usable answer, stop_reason pause_turn"],
     ["ask: no usable answer, stop_reason stop_sequence"],
   ]);
+});
+
+test("ask throws UPSTREAM_ERROR for an answer cut at max_tokens and logs it apart from a refusal", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const content of [[{ type: "text", text: "Coca-Cola is a drink company that sells" }], [{ type: "thinking", thinking: "hm", signature: "sig" }], []]) {
+    const { client } = fakeClient(message("max_tokens", content));
+    await assert.rejects(ask(QUESTION, brandDeps(client).deps), { code: "UPSTREAM_ERROR", message: "Ask request failed" });
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), Array(3).fill(["ask: answer cut, stop_reason max_tokens"]));
 });
 
 test("ask cleans the answer: joins the text blocks, removes invisible characters, turns line breaks into spaces and cuts at 1200", async () => {
@@ -306,11 +325,11 @@ test("ask cleans the answer: joins the text blocks, removes invisible characters
   assert.ok(answer.isWellFormed());
 });
 
-test("ask uses ASK_MODEL and sends no betas and no fallbacks to a model that is not Opus", async () => {
-  process.env.ASK_MODEL = "claude-haiku-5-5";
+test("ask uses ASK_MODEL and sends no betas and no fallbacks", async () => {
+  process.env.ASK_MODEL = "deepseek-v4-pro";
   const { client, calls } = fakeClient(said("Ok."));
   await ask(QUESTION, brandDeps(client).deps);
-  assert.equal(calls[0].model, "claude-haiku-5-5");
+  assert.equal(calls[0].model, "deepseek-v4-pro");
   assert.ok(!("betas" in calls[0]));
   assert.ok(!("fallbacks" in calls[0]));
   assert.deepEqual(calls[0].output_config, { effort: "low" });
@@ -323,6 +342,13 @@ test("ask maps a failed call to UPSTREAM_ERROR and logs the status only", async 
   });
   await assert.rejects(ask(QUESTION, brandDeps(client).deps), { code: "UPSTREAM_ERROR", message: "Ask request failed" });
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["ask: request failed, status none"]]);
+});
+
+test("ask maps a 200 answer with an error body to UPSTREAM_ERROR and logs status 200", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { client } = fakeClient({ type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } });
+  await assert.rejects(ask(QUESTION, brandDeps(client).deps), { code: "UPSTREAM_ERROR", message: "Ask request failed" });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["ask: request failed, status 200"]]);
 });
 
 test("ask cannot be made to close its own question block", async () => {
@@ -376,7 +402,7 @@ test("ask keeps the question out of the system prompt and sends no history", asy
 });
 
 /**
- * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL,
+ * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL,
  * so a route test runs the whole path without a network call or a billed request. Every request gets `reply` with status 200.
  */
 async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
@@ -395,7 +421,7 @@ async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
     server.closeAllConnections();
     server.close();
   });
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return requests;
 }
 
@@ -440,8 +466,9 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
-  assert.equal(requests[0].body.model, "claude-opus-5-5");
-  assert.equal(requests[0].body.max_tokens, 2048);
+  assert.equal(requests[0].body.model, "deepseek-flash");
+  assert.equal(requests[0].body.max_tokens, 8192);
+  assert.deepEqual(requests[0].body.thinking, { type: "enabled", budget_tokens: 4096 });
   assert.ok(requests[0].body.system.includes("Never tell the user to buy or sell."));
   assert.ok(requests[0].body.messages[0].content.includes(promptJson(brand)));
   assert.ok(brand.chart1y.length > 2);
@@ -449,7 +476,7 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.ok(requests[0].body.messages[0].content.includes(QUESTION.question));
 });
 
-test("POST /api/ask answers 404 for an unknown id and calls no Claude", async (t) => {
+test("POST /api/ask answers 404 for an unknown id and calls no model", async (t) => {
   await loadRwaList({ fetch: async () => new Response(rwaList) });
   const requests = await fakeApi(t, said("Ok."));
   const res = await POST(askRequest(JSON.stringify({ id: "no-such-brand", question: "Hi?" })));

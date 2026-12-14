@@ -5,7 +5,7 @@ import { enforceRateLimit, enforceUpstreamLimit } from "../../lib/rate-limit.ts"
 
 /**
  * Body: `{ id, question }`, at most 4096 bytes. Each address may call it 20 times per minute and 100 times per day,
- * because each call costs one Claude request. Without the day limit, one address could use the whole default `ask`
+ * because each call costs one model request. Without the day limit, one address could use the whole default `ask`
  * budget of 500 calls per day in about 25 minutes. The day limit is checked last, so a call that an earlier limit
  * refuses does not use one of the 100.
  * Imports use relative paths, not `@/lib`, because lib/ask.test.ts loads this route under `node --test`,

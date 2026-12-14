@@ -7,7 +7,7 @@ import { loadRwaList } from "../../lib/rwa.ts";
 
 /**
  * Body: `{ image: { base64, mediaType } }`, at most 2100000 bytes. Each address may call it 60 times per minute
- * and 200 times per day, because each call costs one Claude request. Without the day limit, one address could use
+ * and 200 times per day, because each call costs one model request. Without the day limit, one address could use
  * the whole default `ai` budget of 2000 calls per day in about 34 minutes.
  * Imports use relative paths, not `@/lib`, because lib/detect.test.ts loads this route under `node --test`,
  * which cannot resolve the alias.

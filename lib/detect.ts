@@ -1,8 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, requireAiConfig, spendAiBudget, type AiClient } from "./ai.ts";
+import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
 import { matchBrand, type RwaEntry } from "./rwa.ts";
@@ -70,19 +70,29 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const TEXT_FIELDS = ["brand", "parentCompany", "ticker", "item"] as const;
 const EMPTY: Detection = { brand: null, parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0 };
 const NULLABLE_TEXT = { anyOf: [{ type: "string" }, { type: "null" }] };
+const REPORT_TOOL = "report_detection";
 
-const SCHEMA = {
-  type: "object",
-  properties: {
-    brand: NULLABLE_TEXT,
-    parentCompany: NULLABLE_TEXT,
-    ticker: NULLABLE_TEXT,
-    item: NULLABLE_TEXT,
-    itemPriceUsd: { anyOf: [{ type: "number" }, { type: "null" }] },
-    confidence: { type: "number" },
+/**
+ * The client tool that carries the answer, with the six fields as its `input_schema`. DeepSeek docs: structured output
+ * (`output_config.format`) is not supported, and a client tool has only `name`, `description` and `input_schema`
+ * (`type: "custom"` gives 422). DeepSeek does not enforce the schema, so `toDetection` checks every field.
+ */
+const TOOL: Anthropic.Tool = {
+  name: REPORT_TOOL,
+  description: "Reports the brand in the photo to the app. Call it once.",
+  input_schema: {
+    type: "object",
+    properties: {
+      brand: NULLABLE_TEXT,
+      parentCompany: NULLABLE_TEXT,
+      ticker: NULLABLE_TEXT,
+      item: NULLABLE_TEXT,
+      itemPriceUsd: { anyOf: [{ type: "number" }, { type: "null" }] },
+      confidence: { type: "number" },
+    },
+    required: ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"],
+    additionalProperties: false,
   },
-  required: ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"],
-  additionalProperties: false,
 };
 
 const PROMPT = [
@@ -99,61 +109,71 @@ function clip(value: unknown): string | null {
 }
 
 /**
- * Parses the JSON answer of the model. Returns null when it is not JSON or does not match the schema.
+ * Reads the `report_detection` input field by field, because DeepSeek does not enforce the tool schema. A missing or
+ * wrongly typed `brand`, `parentCompany`, `ticker`, `item` or `itemPriceUsd` becomes null, and the other fields stay.
+ * `confidence` may be a number or a numeric string. Extra fields are ignored.
+ * The answer is refused (null) only when the input is not an object or when `confidence` is not a finite number. A
+ * refusal logs one line with the reason only, never model text: `detect: answer refused, <reason>`. An answer in which
+ * none of `brand`, `parentCompany` and `ticker` is text after cleaning is the normal answer for a photo without a
+ * brand: it gives `EMPTY` and logs nothing, because the camera sends many such frames.
  * Text fields go through `cleanText`: invisible characters are removed, line breaks and control characters become one
  * space, and the text is trimmed and cut to 100 code points. Empty text becomes null. A negative price becomes null,
  * and the confidence is clamped to [0, 1], because the schema cannot express those limits.
  */
-function toDetection(text: string): Detection | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
+function toDetection(value: unknown): Detection | null {
+  const record = isRecord(value) ? value : {};
+  const { itemPriceUsd: price, confidence: rawConfidence } = record;
+  const confidence = typeof rawConfidence === "number" ? rawConfidence : typeof rawConfidence === "string" && rawConfidence.trim() ? Number(rawConfidence) : NaN;
+  const [brand, parentCompany, ticker, item] = TEXT_FIELDS.map((field) => clip(record[field]));
+  const reason = !isRecord(value) ? "input is not an object" : !Number.isFinite(confidence) ? "confidence is not a finite number" : null;
+  if (reason) {
+    console.error(`detect: answer refused, ${reason}`);
     return null;
   }
-  if (!isRecord(value)) return null;
-  const record = value;
-  const { itemPriceUsd: price, confidence } = record;
-  if (!TEXT_FIELDS.every((field) => record[field] === null || typeof record[field] === "string")) return null;
-  if (price !== null && typeof price !== "number") return null;
-  if (typeof confidence !== "number" || !Number.isFinite(confidence)) return null;
+  if (!brand && !parentCompany && !ticker) return EMPTY;
   return {
-    brand: clip(record.brand),
-    parentCompany: clip(record.parentCompany),
-    ticker: clip(record.ticker),
-    item: clip(record.item),
+    brand,
+    parentCompany,
+    ticker,
+    item,
     itemPriceUsd: typeof price === "number" && Number.isFinite(price) && price >= 0 ? price : null,
     confidence: Math.min(1, Math.max(0, confidence)),
   };
 }
 
 /**
- * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
- * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
- * The answer is constrained by a JSON schema (structured outputs). Only a `claude-opus-*` model gets server-side fallbacks
- * (`fallbackParams` in lib/claude.ts).
- * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
+ * Asks the model which brand a product photo shows, with its parent company, ticker, item and a typical US price.
+ * The model is `deps.model`, else `DETECT_MODEL`, else `deepseek-flash`, the only DeepSeek model that reads images.
+ * Effort is low. The answer is the input of a forced `report_detection` tool call: `tool_choice` names the tool, and
+ * thinking is disabled, because DeepSeek answers 400 to a forced tool choice in thinking mode.
+ * Text in the photo can try to instruct the model (prompt injection). `toDetection` keeps only the six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
- * A refusal, a stop other than `end_turn`, or an answer that is not schema JSON gives the empty detection (all null,
- * confidence 0) and logs the stop reason only. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
+ * A `report_detection` block is read whatever the stop reason, except `refusal` and `max_tokens`, because an
+ * OpenAI-style layer can end a forced tool call with `end_turn`. A refusal, a `max_tokens` stop (its tool input can be
+ * cut) or no `report_detection` block gives the empty detection (all null, confidence 0) and logs the stop reason only.
+ * An input that `toDetection` refuses gives the empty detection and logs the reason of the refusal. Text blocks are
+ * never read. An SDK failure (API error, timeout, connection, a 200 answer that is not a message) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
- * Without `deps.client` the key comes from ANTHROPIC_API_KEY; a missing key throws CONFIG_MISSING before any request.
- * The client comes from `claudeClient` in lib/claude.ts: no retry, because the `ai` budget in `handleDetect` counts one
+ * Without `deps.client` the key comes from AI_API_KEY; a missing key throws CONFIG_MISSING before any request.
+ * The client comes from `aiClient` in lib/ai.ts: no retry, because the `ai` budget in `handleDetect` counts one
  * unit per billed attempt, and log level `warn`, because the SDK logs the request body, which holds the image, at `debug`.
  */
 export async function detectBrand(
   image: DetectImage,
-  deps: { client?: Pick<Anthropic, "beta">; model?: string } = {},
+  deps: { client?: AiClient; model?: string } = {},
 ): Promise<Detection> {
-  const client = deps.client ?? claudeClient(REQUEST_TIMEOUT_MS);
+  const client = deps.client ?? aiClient();
   const model = deps.model ?? optionalEnv("DETECT_MODEL") ?? DEFAULT_MODEL;
-  const response = await client.beta.messages
-    .create({
+  const response = await createMessage(
+    client,
+    {
       model,
       max_tokens: MAX_TOKENS,
-      ...fallbackParams(model),
-      output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
+      thinking: { type: "disabled" },
+      output_config: { effort: "low" },
+      tools: [TOOL],
+      tool_choice: { type: "tool", name: REPORT_TOOL },
       system: PROMPT,
       messages: [
         {
@@ -164,17 +184,17 @@ export async function detectBrand(
           ],
         },
       ],
-    })
-    .catch((err: unknown) => {
-      console.error(`detect: request failed, status ${errorStatus(err)}`);
-      throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
-    });
-  const text =
-    response.stop_reason === "end_turn"
-      ? response.content.filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === "text").at(-1)?.text
-      : undefined;
-  const detection = text === undefined ? null : toDetection(text);
-  if (detection) return detection;
+    },
+    REQUEST_TIMEOUT_MS,
+  ).catch((err: unknown) => {
+    console.error(`detect: request failed, status ${errorStatus(err)}`);
+    throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
+  });
+  const call =
+    response.stop_reason === "refusal" || response.stop_reason === "max_tokens"
+      ? undefined
+      : response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL);
+  if (call) return toDetection(call.input) ?? EMPTY;
   console.error(`detect: no usable answer, stop_reason ${response.stop_reason}`);
   return EMPTY;
 }
@@ -217,7 +237,7 @@ export function ownerOf(brand: string | null, parentCompany: string | null): str
 
 /**
  * Finds the RWA entry of a detection: null under confidence 0.5, else `matchBrand` with the ticker, the parent company
- * and the brand. A failure of the list or the match logs one fixed line and gives null, because the Claude call is
+ * and the brand. A failure of the list or the match logs one fixed line and gives null, because the model call is
  * already paid and its detection must still reach the client.
  */
 async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEntry | null> {
@@ -231,10 +251,11 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
 }
 
 /**
- * Handles one detect request body, in this order: validates the image, checks that ANTHROPIC_API_KEY is set,
- * spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up), asks `deps.detect`,
- * then matches the brand. An invalid body throws INVALID_INPUT and a missing key throws CONFIG_MISSING, both before any
- * budget or Claude call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
+ * Handles one detect request body, in this order: validates the image, checks the model configuration with
+ * `requireAiConfig`, spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up),
+ * asks `deps.detect`, then matches the brand. An invalid body throws INVALID_INPUT, and a missing key or a refused
+ * AI_BASE_URL throws CONFIG_MISSING, both before any budget or model call. The configuration check runs here even when
+ * `deps.detect` is a fake, so the order is the same in tests.
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
  * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
@@ -243,7 +264,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
-  requireEnv("ANTHROPIC_API_KEY");
+  requireAiConfig();
   await spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
