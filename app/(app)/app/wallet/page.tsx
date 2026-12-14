@@ -92,7 +92,17 @@ function Balance({ state, onRetry }: { state: WalletViewState; onRetry(): void }
   );
 }
 
-/** The wallet screen: USDC balance, address, funding, export, sign out and the brands held. */
+/** The last failed sign-out, funding or export, or nothing. */
+function ActionError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p className="wallet-err" role="alert">
+      {message}
+    </p>
+  );
+}
+
+/** The wallet screen: USDC balance, address, funding, export, sign out and the brands held. After a deposit is sent, the balance loads again. */
 export default function WalletPage() {
   const wallet = useWallet();
   const { state, reload } = useWalletView(wallet.address);
@@ -125,6 +135,7 @@ export default function WalletPage() {
         <button type="button" className="link" onClick={wallet.signOut}>
           Sign out
         </button>
+        <ActionError message={wallet.error} />
       </section>
     );
   }
@@ -152,7 +163,7 @@ export default function WalletPage() {
       <div className="card wallet-card">
         <div className="k">USDC to spend</div>
         <Balance state={state} onRetry={reload} />
-        <button className="btn" onClick={wallet.fund}>
+        <button className="btn" onClick={() => void wallet.fund().then((deposited) => deposited && reload())}>
           Add USDC
         </button>
       </div>
@@ -183,6 +194,7 @@ export default function WalletPage() {
           Sign out
         </button>
       </div>
+      <ActionError message={wallet.error} />
     </section>
   );
 }

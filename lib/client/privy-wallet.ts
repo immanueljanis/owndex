@@ -23,6 +23,7 @@ export type SolanaWallet = { address: string; standardWallet: { name: string }; 
  * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed,
  * or when it was not ready after `READY_TIMEOUT_MS`. `accounts` are linked to the user. `wallets` are connected in this browser now.
  * `walletFailed` is true when the app tried to make a Solana wallet for this user and the SDK refused.
+ * `error` is the last failed wallet action as a sentence for the user, or null.
  */
 export type PrivySnapshot<W extends SolanaWallet> = {
   ready: boolean;
@@ -31,13 +32,15 @@ export type PrivySnapshot<W extends SolanaWallet> = {
   accounts: LinkedAccount[];
   wallets: W[];
   walletFailed: boolean;
+  error: string | null;
 };
 
 /**
  * The Privy calls behind the wallet actions. `current` gives the latest snapshot, also to a state that was made from an older one.
  * `login` opens the sign-in once the SDK is ready and the user is signed out, so it also works right after `logout`.
  * `createWallet` asks the SDK for an embedded Solana wallet, and a refusal sets `walletFailed`.
- * `fund` and `exportKey` open Privy modals and reject when the user closes them. `reload` reloads the page.
+ * `fund` and `exportKey` open Privy modals. `fund` resolves with the status of the deposit, and rejects on an error or when the user closes it.
+ * `report` sets the `error` of the next snapshot. `reload` reloads the page.
  */
 export type PrivyActions<W extends SolanaWallet> = {
   current(): PrivySnapshot<W>;
@@ -45,8 +48,9 @@ export type PrivyActions<W extends SolanaWallet> = {
   logout(): Promise<void>;
   createWallet(): void;
   sign(wallet: W, tx: Uint8Array): Promise<Uint8Array>;
-  fund(address: string): Promise<unknown>;
+  fund(address: string): Promise<{ status: string }>;
   exportKey(address: string): Promise<void>;
+  report(message: string | null): void;
   reload(): void;
 };
 
@@ -81,6 +85,16 @@ export const reloadPage = () => window.location.reload();
 
 const nothing = () => {};
 
+/** The errors that the Privy SDK 3.53.1 rejects with when the user closes a funding screen. Only these are not shown. */
+const USER_EXIT = new Set(["User cancelled funding", "User exited flow", "USER_EXITED"]);
+
+/** The statuses of a deposit that was sent or confirmed, so the balance can change. */
+const DEPOSITED = new Set(["submitted", "confirmed", "completed"]);
+
+const userExit = (e: unknown) => e instanceof Error && USER_EXIT.has(e.message);
+
+const failure = (action: string, e: unknown) => `${action} did not work: ${e instanceof Error ? e.message : String(e)}`;
+
 /** Signed out with every action empty. The other states fill in what they can do. */
 const OUT: WalletState = {
   ready: true,
@@ -88,11 +102,12 @@ const OUT: WalletState = {
   address: null,
   via: null,
   issue: null,
+  error: null,
   signIn: nothing,
   signOut: nothing,
   retry: nothing,
   signTransaction: () => Promise.reject(new Error(SIGN_ERROR.signedOut)),
-  fund: nothing,
+  fund: async () => false,
   exportWallet: nothing,
 };
 
@@ -199,27 +214,52 @@ async function signFor<W extends SolanaWallet>(act: PrivyActions<W>, address: st
  * sign-out works, and `retry` asks for the wallet again.
  * A wallet that cannot sign now gives its issue and no address. `retry` reloads the page for `wallet-loading`, and else signs out and opens the sign-in.
  * `signTransaction` signs with the connected wallet of the active address only and never sends the transaction.
- * `fund` and `exportWallet` ignore a closed modal. `exportWallet` does nothing for Phantom, which keeps its own key.
+ * Sign-out ends the Privy session, then disconnects the connected external wallets. Phantom may ignore that, so `signTransaction` checks the wallet itself.
+ * A failed sign-out, funding or export sets `error`. A closed funding screen does not. `fund` resolves true when a deposit was sent or confirmed.
+ * `exportWallet` does nothing for Phantom, which keeps its own key.
  */
 export function toWalletState<W extends SolanaWallet>(snap: PrivySnapshot<W>, act: PrivyActions<W>): WalletState {
   if (snap.failed) return unavailable(act.reload);
   if (!snap.ready) return LOADING;
+  const base = { ...OUT, error: snap.error };
   const picked = pick(snap);
-  if (picked.kind === "out") return { ...OUT, canSignIn: true, signIn: act.login };
-  const signOut = () => void act.logout().catch(nothing);
-  if (picked.kind === "none") return snap.walletFailed ? { ...OUT, issue: "no-wallet", signOut, retry: act.createWallet } : { ...LOADING, signOut };
-  if (picked.kind === "issue") {
-    const signInAgain = () => void act.logout().then(act.login, nothing);
-    return { ...OUT, issue: picked.issue, signOut, retry: picked.issue === "wallet-loading" ? act.reload : signInAgain };
-  }
+  if (picked.kind === "out") return { ...base, canSignIn: true, signIn: act.login };
+  const leave = (then: () => void) => () => {
+    act.report(null);
+    const external = act.current().wallets.filter((w) => clientType(w) !== "privy");
+    act.logout().then(
+      () => {
+        for (const w of external) void w.disconnect().catch(nothing);
+        then();
+      },
+      (e) => act.report(failure("Sign-out", e)),
+    );
+  };
+  const signOut = leave(nothing);
+  if (picked.kind === "none") return snap.walletFailed ? { ...base, issue: "no-wallet", signOut, retry: act.createWallet } : { ...LOADING, signOut };
+  if (picked.kind === "issue") return { ...base, issue: picked.issue, signOut, retry: picked.issue === "wallet-loading" ? act.reload : leave(act.login) };
   const { address, via } = picked;
   return {
-    ...OUT,
+    ...base,
     address,
     via,
     signOut,
     signTransaction: (tx) => signFor(act, address, tx),
-    fund: () => void act.fund(address).catch(nothing),
-    exportWallet: via === "google" ? () => void act.exportKey(address).catch(nothing) : nothing,
+    fund: async () => {
+      act.report(null);
+      try {
+        return DEPOSITED.has((await act.fund(address)).status);
+      } catch (e) {
+        if (!userExit(e)) act.report(failure("Add USDC", e));
+        return false;
+      }
+    },
+    exportWallet:
+      via === "google"
+        ? () => {
+            act.report(null);
+            act.exportKey(address).catch((e) => !userExit(e) && act.report(failure("Export", e)));
+          }
+        : nothing,
   };
 }

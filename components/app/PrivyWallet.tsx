@@ -31,6 +31,7 @@ type Props = { appId: string; onState(state: WalletState): void };
  * `latest` holds the newest snapshot, so a `signTransaction` from an older state checks the wallet of now.
  * A sign-in request waits in `loginWanted` until the SDK is ready and the user is signed out, so "sign in again" works after the sign-out ends.
  * When a signed-in user has no Solana wallet and no Privy screen is open, it asks the SDK for one, once per user. A refusal gives the `no-wallet` issue.
+ * `actionError` holds the last failed sign-out, funding or export for the wallet page.
  */
 function Bridge({ onState }: Pick<Props, "onState">) {
   const { ready, error, authenticated, user, login, logout } = usePrivy();
@@ -44,6 +45,7 @@ function Bridge({ onState }: Pick<Props, "onState">) {
   const [late, setLate] = useState(false);
   const [loginWanted, setLoginWanted] = useState(false);
   const [creation, setCreation] = useState<{ user: string; failed: boolean } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const userId = user?.id ?? null;
   const tried = creation !== null && creation.user === userId;
   const walletFailed = tried && creation.failed;
@@ -74,8 +76,9 @@ function Bridge({ onState }: Pick<Props, "onState">) {
       accounts: user?.linkedAccounts ?? [],
       wallets: solana.wallets,
       walletFailed,
+      error: actionError,
     }),
-    [sdkReady, error, late, authenticated, user, solana.wallets, walletFailed],
+    [sdkReady, error, late, authenticated, user, solana.wallets, walletFailed, actionError],
   );
   const latest = useRef(snapshot);
   useEffect(() => {
@@ -96,6 +99,7 @@ function Bridge({ onState }: Pick<Props, "onState">) {
         sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
         fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
         exportKey: (address) => exportWallet({ address }),
+        report: setActionError,
         reload: reloadPage,
       }),
     [snapshot, logout, makeWallet, signTransaction, exportWallet, depositFunds],

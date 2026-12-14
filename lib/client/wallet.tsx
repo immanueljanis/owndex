@@ -14,8 +14,9 @@ export type WalletIssue = "not-set-up" | "unavailable" | "no-wallet" | "phantom-
  * What every screen needs from the signed-in wallet.
  * `ready` is false while the sign-in service loads. Then `canSignIn` is false and `signIn` does nothing.
  * `canSignIn` is true when `signIn` opens the sign-in. `issue` says why the wallet cannot be used, and `retry` is the way forward from it.
- * `address` is the Solana address, or null when signed out.
+ * `address` is the Solana address, or null when signed out. `error` is the last failed sign-out, funding or export, as a sentence for the user.
  * `signTransaction` takes the serialized transaction from `/api/swap/order` and returns it signed by the user. It never sends it.
+ * `fund` resolves true when a deposit was sent or confirmed, so the balance can change.
  */
 export type WalletState = {
   ready: boolean;
@@ -23,11 +24,12 @@ export type WalletState = {
   address: string | null;
   via: "google" | "phantom" | null;
   issue: WalletIssue | null;
+  error: string | null;
   signIn(): void;
   signOut(): void;
   retry(): void;
   signTransaction(tx: Uint8Array): Promise<Uint8Array>;
-  fund(): void;
+  fund(): Promise<boolean>;
   exportWallet(): void;
 };
 
@@ -40,11 +42,12 @@ export const NO_SIGN_IN: WalletState = {
   address: null,
   via: null,
   issue: "not-set-up",
+  error: null,
   signIn: nothing,
   signOut: nothing,
   retry: nothing,
   signTransaction: () => Promise.reject(new Error("not signed in")),
-  fund: nothing,
+  fund: async () => false,
   exportWallet: nothing,
 };
 

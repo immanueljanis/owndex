@@ -49,15 +49,16 @@ function signedBy(address: string, tx: Uint8Array): Uint8Array {
 }
 
 function snap(over: Partial<PrivySnapshot<FakeWallet>>): PrivySnapshot<FakeWallet> {
-  return { ready: true, failed: false, authenticated: false, accounts: [], wallets: [], walletFailed: false, ...over };
+  return { ready: true, failed: false, authenticated: false, accounts: [], wallets: [], walletFailed: false, error: null, ...over };
 }
 
 /**
- * A fake of the Privy SDK. Each call is written to `calls`. `show` maps a snapshot to a state and makes it the current one.
+ * A fake of the Privy SDK. Each call is written to `calls`, and each `report` to `reports`. `show` maps a snapshot to a state and makes it the current one.
  * `change` makes a newer snapshot current without a new state, as when a caller keeps a state across an await.
  */
 function setup(over: Partial<PrivyActions<FakeWallet>> = {}) {
   const calls: string[] = [];
+  const reports: (string | null)[] = [];
   let current = snap({});
   const wallet = (address: string, name = "Phantom"): FakeWallet => ({ address, standardWallet: { name }, disconnect: async () => void calls.push(`disconnect ${address}`) });
   const actions: PrivyActions<FakeWallet> = {
@@ -69,8 +70,12 @@ function setup(over: Partial<PrivyActions<FakeWallet>> = {}) {
       calls.push(`sign ${w.address}`);
       return signedBy(w.address, tx);
     },
-    fund: async (address) => void calls.push(`fund ${address}`),
+    fund: async (address) => {
+      calls.push(`fund ${address}`);
+      return { status: "submitted" };
+    },
     exportKey: async (address) => void calls.push(`export ${address}`),
+    report: (message) => void reports.push(message),
     reload: () => void calls.push("reload"),
     ...over,
   };
@@ -81,7 +86,7 @@ function setup(over: Partial<PrivyActions<FakeWallet>> = {}) {
   const change = (s: PrivySnapshot<FakeWallet>) => {
     current = s;
   };
-  return { calls, wallet, show, change };
+  return { calls, reports, wallet, show, change };
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -175,7 +180,7 @@ test("Phantom on another account: no address, the issue says so, and retry signs
   assert.equal(state.address, null);
   state.retry();
   await tick();
-  assert.deepEqual(calls, ["logout", "login"]);
+  assert.deepEqual(calls, ["logout", `disconnect ${OTHER}`, "login"]);
 });
 
 test("Phantom not connected: the issue is phantom-off, and nothing can sign", async () => {
@@ -301,14 +306,56 @@ test("no wallet is made while signed out, while Privy loads, or when the sign-in
   assert.equal(needsWallet(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(PHANTOM)] })), false);
 });
 
-test("a closed funding or export modal and a failed sign-out are not unhandled errors", async () => {
-  const fail = () => Promise.reject(new Error("closed"));
-  const { wallet, show } = setup({ fund: fail, exportKey: fail, logout: fail });
-  const state = show(snap({ authenticated: true, accounts: [embedded], wallets: [wallet(EMBEDDED, "Privy")] }));
-  state.fund();
-  state.exportWallet();
+test("sign-out ends the session, then disconnects the connected external wallets, not the embedded one", async () => {
+  const { calls, wallet, show } = setup();
+  const state = show(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(EMBEDDED, "Privy"), wallet(PHANTOM)] }));
   state.signOut();
   await tick();
+  assert.deepEqual(calls, ["logout", `disconnect ${PHANTOM}`]);
+});
+
+test("a failed sign-out is shown and disconnects nothing", async () => {
+  const { calls, reports, wallet, show } = setup({ logout: () => Promise.reject(new Error("network down")) });
+  const state = show(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(PHANTOM)] }));
+  state.signOut();
+  await tick();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(reports, [null, "Sign-out did not work: network down"]);
+});
+
+test("fund is true only for a sent or confirmed deposit, hides a closed screen and shows other errors", async () => {
+  const googleUser = (fund: PrivyActions<FakeWallet>["fund"]) => {
+    const { reports, wallet, show } = setup({ fund });
+    return { reports, state: show(snap({ authenticated: true, accounts: [embedded], wallets: [wallet(EMBEDDED, "Privy")] })) };
+  };
+  for (const status of ["submitted", "confirmed", "completed"]) assert.equal(await googleUser(async () => ({ status })).state.fund(), true);
+  assert.equal(await googleUser(async () => ({ status: "address_shown" })).state.fund(), false);
+  for (const exit of ["User cancelled funding", "User exited flow", "USER_EXITED"]) {
+    const { reports, state } = googleUser(() => Promise.reject(new Error(exit)));
+    assert.equal(await state.fund(), false);
+    assert.deepEqual(reports, [null]);
+  }
+  const { reports, state } = googleUser(() => Promise.reject(new Error("Card declined")));
+  assert.equal(await state.fund(), false);
+  assert.deepEqual(reports, [null, "Add USDC did not work: Card declined"]);
+});
+
+test("an export error is shown and a closed export screen is not", async () => {
+  const exported = async (error: string) => {
+    const { reports, wallet, show } = setup({ exportKey: () => Promise.reject(new Error(error)) });
+    show(snap({ authenticated: true, accounts: [embedded], wallets: [wallet(EMBEDDED, "Privy")] })).exportWallet();
+    await tick();
+    return reports;
+  };
+  assert.deepEqual(await exported("USER_EXITED"), [null]);
+  assert.deepEqual(await exported("Export failed"), [null, "Export did not work: Export failed"]);
+});
+
+test("the last action error is part of every state until the next action clears it", () => {
+  const { wallet, show } = setup();
+  assert.equal(show(snap({ error: "Export did not work: x" })).error, "Export did not work: x");
+  assert.equal(show(snap({ authenticated: true, accounts: [embedded], wallets: [wallet(EMBEDDED, "Privy")], error: "Sign-out did not work: x" })).error, "Sign-out did not work: x");
+  assert.equal(show(snap({ authenticated: true, accounts: [phantom], wallets: [], error: "Sign-out did not work: x" })).error, "Sign-out did not work: x");
 });
 
 test("the embedded wallet follows the SDK rule: client type privy, userCanSign not false, lowest walletIndex", () => {
