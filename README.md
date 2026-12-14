@@ -19,7 +19,7 @@ The web interface is a Next.js app router app in the same repository as the API.
 | `/app/b/{id}` | `app/(app)/app/b/[id]/` | The brand page: the five answers, the 1 year line and the order panel. |
 | `/app/wall`, `/app/wallet` | `app/(app)/app/wall/`, `app/(app)/app/wallet/` | My brands and the wallet. |
 
-The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `components/app/AppWallet.tsx` maps the Privy state to the `WalletState` of `lib/client/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. Buy and sell are not wired yet.
+The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `components/app/AppWallet.tsx` mounts Privy, and `lib/client/privy-wallet.ts` maps the Privy state to the `WalletState` of `lib/client/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. Buy and sell are not wired yet.
 
 The pages load brand logos through `/api/logo/{slug}`, so the browser never calls the Simple Icons CDN. A test in `lib/logo.test.ts` fails when a file under `components`, `app` or `lib/client` names the CDN host.
 
@@ -366,7 +366,7 @@ A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empt
 
 ## Security
 
-- The browser calls only the same origin (`/api/...`), Privy and the wallet of the user. The Privy SDK runs the sign-in, the embedded wallet, the funding screens and its own hosted Solana RPC for the signing screen. Balances come from `/api/wallet/{address}`.
+- The app code in the browser calls only the same origin (`/api/...`). Balances come from `/api/wallet/{address}`. The Privy SDK makes its own calls: the sign-in, the embedded wallet, the funding screens, its hosted Solana RPC for the signing screen, and the WalletConnect wallet list (`explorer-api.walletconnect.com`).
 - Keys stay on the server. Every read of an environment variable in the server code goes through `lib/env.ts`. That file imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys, a short list of public keys and the exact default value of `AI_BASE_URL`. Any other `AI_BASE_URL` is checked, because a gateway URL can hold a token. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every `/api` route has a per-IP limit. `/health` has no limit and calls nothing. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
