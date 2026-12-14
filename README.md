@@ -366,7 +366,12 @@ A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empt
 
 ## Security
 
-- The app code in the browser calls only the same origin (`/api/...`). Balances come from `/api/wallet/{address}`. The Privy SDK makes its own calls: the sign-in, the embedded wallet, the funding screens, its hosted Solana RPC for the signing screen, and the WalletConnect wallet list (`explorer-api.walletconnect.com`).
+- The app code in the browser calls only the same origin (`/api/...`). Balances come from `/api/wallet/{address}`. The Privy SDK makes its own calls. Measured signed out in Chrome on 2026-12-15 with the real app id, also with the sign-in screen open:
+  - `auth.privy.io`: the app settings, usage events and the hidden frame of the embedded wallet.
+  - `explorer-api.walletconnect.com`: the wallet list on each page load, and the Phantom logo on the sign-in screen. The SDK loads this list because `phantom` is in `walletList`, also with WalletConnect off.
+  - `csp-report.browser-intake-datadoghq.com`: a content policy report that the Privy frame sends.
+
+  The hosts after sign-in are not measured yet: Google, the signing and funding screens, and the Solana RPC that Privy hosts.
 - Keys stay on the server. Every read of an environment variable in the server code goes through `lib/env.ts`. That file imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys, a short list of public keys and the exact default value of `AI_BASE_URL`. Any other `AI_BASE_URL` is checked, because a gateway URL can hold a token. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every `/api` route has a per-IP limit. `/health` has no limit and calls nothing. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
