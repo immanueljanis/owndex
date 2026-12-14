@@ -20,9 +20,8 @@ export type SolanaWallet = { address: string; standardWallet: { name: string }; 
 
 /**
  * What the Privy SDK knows at one moment. `ready` is true when the SDK and its Solana wallet list are both loaded.
- * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed,
- * or when it was not ready after `READY_TIMEOUT_MS`. `accounts` are linked to the user. `wallets` are connected in this browser now.
- * `walletFailed` is true when the app tried to make a Solana wallet for this user and the SDK refused.
+ * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed. `accounts` are linked to the user. `wallets` are connected in this browser now.
+ * `walletFailed` is true when the app tried to make a Solana wallet for this user and the SDK refused or gave none in `WALLET_TIMEOUT_MS`.
  * `error` is the last failed wallet action as a sentence for the user, or null.
  */
 export type PrivySnapshot<W extends SolanaWallet> = {
@@ -65,6 +64,9 @@ export const SIGN_ERROR = {
 
 /** How long the app waits for the Privy SDK to be ready before it says that sign-in is unavailable. */
 export const READY_TIMEOUT_MS = 10_000;
+
+/** How long the app waits for the embedded wallet of a signed-in user before it says that the wallet could not be made. */
+export const WALLET_TIMEOUT_MS = 30_000;
 
 /** The length of a Privy app id. `PrivyProvider` throws during render for an id of any other length. */
 const APP_ID_LENGTH = 25;
@@ -126,7 +128,7 @@ const solanaAccounts = (accounts: LinkedAccount[]) => accounts.filter((a): a is 
 const verifiedAt = (a: LinkedAccount) => a.latestVerifiedAt?.getTime() ?? -1;
 
 /** The client type of a connected wallet, made from its name as the SDK does it: `Phantom` gives `phantom`, and the embedded wallet gives `privy`. */
-const clientType =(w: SolanaWallet) => w.standardWallet.name.toLowerCase().split(" ").join("_");
+const clientType = (w: SolanaWallet) => w.standardWallet.name.toLowerCase().split(" ").join("_");
 
 /**
  * The embedded Solana wallet of the user, by the rule of the SDK: client type `privy`, and `userCanSign` not false.

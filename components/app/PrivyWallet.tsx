@@ -3,7 +3,7 @@
 import { PrivyProvider, useDepositFunds, useModalStatus, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { READY_TIMEOUT_MS, needsWallet, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
+import { WALLET_TIMEOUT_MS, needsWallet, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
 import type { WalletState } from "../../lib/client/wallet.tsx";
 
 const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
@@ -28,10 +28,11 @@ function privyConfig(): PrivyClientConfig {
 type Props = { appId: string; onState(state: WalletState): void };
 
 /**
- * Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable.
+ * Reads the Privy hooks and sends the matching `WalletState` to `onState`.
  * `latest` holds the newest snapshot, so a `signTransaction` from an older state checks the wallet of now.
  * A sign-in request waits in `loginWanted` until the SDK is ready and the user is signed out, so "sign in again" works after the sign-out ends.
- * When a signed-in user has no Solana wallet and no Privy screen is open, it asks the SDK for one, once per user. A refusal gives the `no-wallet` issue.
+ * When a signed-in user has no Solana wallet and no Privy screen is open, it asks the SDK for one, once per user.
+ * A refusal, or no wallet after `WALLET_TIMEOUT_MS`, gives the `no-wallet` issue. A wallet that comes later still counts.
  * `actionError` holds the last failed sign-out, funding or export for the wallet page.
  */
 function Bridge({ onState }: Pick<Props, "onState">) {
@@ -43,25 +44,17 @@ function Bridge({ onState }: Pick<Props, "onState">) {
   const { exportWallet } = useExportWallet();
   const { depositFunds } = useDepositFunds();
   const sdkReady = ready && solana.ready;
-  const [late, setLate] = useState(false);
   const [loginWanted, setLoginWanted] = useState(false);
-  const [creation, setCreation] = useState<{ user: string; failed: boolean } | null>(null);
+  const [creation, setCreation] = useState<{ user: string | null; failed: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const userId = user?.id ?? null;
   const tried = creation !== null && creation.user === userId;
   const walletFailed = tried && creation.failed;
 
   const makeWallet = useCallback(() => {
-    if (!userId) return;
     setCreation({ user: userId, failed: false });
     createWallet().catch(() => setCreation({ user: userId, failed: true }));
   }, [userId, createWallet]);
-
-  useEffect(() => {
-    if (sdkReady) return;
-    const timer = setTimeout(() => setLate(true), READY_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-  }, [sdkReady]);
 
   useEffect(() => {
     if (!loginWanted || !sdkReady || authenticated) return;
@@ -72,23 +65,29 @@ function Bridge({ onState }: Pick<Props, "onState">) {
   const snapshot = useMemo(
     () => ({
       ready: sdkReady,
-      failed: error !== null || (late && !sdkReady),
+      failed: error !== null,
       authenticated,
       accounts: user?.linkedAccounts ?? [],
       wallets: solana.wallets,
       walletFailed,
       error: actionError,
     }),
-    [sdkReady, error, late, authenticated, user, solana.wallets, walletFailed, actionError],
+    [sdkReady, error, authenticated, user, solana.wallets, walletFailed, actionError],
   );
   const latest = useRef(snapshot);
   useEffect(() => {
     latest.current = snapshot;
   }, [snapshot]);
 
+  const waiting = needsWallet(snapshot) && !walletFailed && !isOpen;
   useEffect(() => {
-    if (!tried && !isOpen && needsWallet(snapshot)) makeWallet();
-  }, [tried, isOpen, snapshot, makeWallet]);
+    if (waiting && !tried) makeWallet();
+  }, [waiting, tried, makeWallet]);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setCreation({ user: userId, failed: true }), WALLET_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, userId]);
 
   const value = useMemo(
     () =>

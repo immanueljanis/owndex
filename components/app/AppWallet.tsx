@@ -1,8 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Component, useState, type ReactNode } from "react";
-import { LOADING, privyAppId, reloadPage, unavailable } from "../../lib/client/privy-wallet.ts";
+import { Component, useEffect, useState, type ReactNode } from "react";
+import { LOADING, READY_TIMEOUT_MS, privyAppId, reloadPage, unavailable } from "../../lib/client/privy-wallet.ts";
 import { NO_SIGN_IN, WalletProvider, type WalletState } from "../../lib/client/wallet.tsx";
 
 /** The Privy app id from the build. Next puts it into the client bundle at build time. An id that is not 25 characters counts as none. */
@@ -31,10 +31,17 @@ class PrivyBoundary extends Component<{ onError(): void; children: ReactNode }, 
 /**
  * The wallet of the app. Without a valid `NEXT_PUBLIC_PRIVY_APP_ID` it loads no Privy code, and sign-in is not set up.
  * With one, the pages render at once in the loading state, and the Privy branch sends the wallet state when it runs.
- * When the Privy branch throws, sign-in is unavailable and the pages stay up.
+ * When the Privy branch throws, or its code or the SDK is still loading after `READY_TIMEOUT_MS`, sign-in is unavailable and the pages stay up.
+ * A state that the Privy branch sends later replaces it.
  */
 export function AppWallet({ children }: { children: ReactNode }) {
   const [state, setState] = useState<WalletState>(APP_ID ? LOADING : NO_SIGN_IN);
+  const loading = state === LOADING;
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setState(unavailable(reloadPage)), READY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [loading]);
   return (
     <WalletProvider value={state}>
       {children}

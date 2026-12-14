@@ -109,7 +109,7 @@ test("Privy starts on https and on localhost, not on an http address of the loca
   assert.equal(at("https://owndex.example/app"), true);
 });
 
-test("a Privy SDK that failed or timed out is unavailable: no sign-in, and retry reloads the page", async () => {
+test("a Privy SDK that failed is unavailable: no sign-in, and retry reloads the page", async () => {
   const { calls, show } = setup();
   const state = show(snap({ failed: true, ready: false }));
   assert.equal(state.ready, true);
