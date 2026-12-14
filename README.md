@@ -28,7 +28,7 @@ The pages load brand logos through `/api/logo/{slug}`, so the browser never call
 1. Install Node 24.2 or later.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env` and fill in the values. See [Environment](#environment).
-4. Run `npm run dev`. The API listens on `http://localhost:3000`.
+4. Run `npm run dev`. The API listens on `http://localhost:3000`. It needs no database: without `DATABASE_URL`, the daily counts stay in process memory.
 5. Run `npm run check` before a commit. It runs the unit tests, the production build and the secret search.
 
 To test a running server by hand:
@@ -48,6 +48,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `ANTHROPIC_API_KEY` | Required for `/api/detect`, `/api/news/{id}` and `/api/ask` | Key for the Claude calls that read a photo, find news and answer questions. Without it, detect and ask answer `CONFIG_MISSING`. News then gives only CoinGecko items, and answers `CONFIG_MISSING` when it finds none. |
 | `FEE_PAYER_SECRET_KEY` | Required for the swap routes | Secret key of the fee wallet, as base58 text or a JSON array of 64 numbers. The wallet holds SOL only and pays the network fee of every swap. |
 | `SOLANA_RPC_URL` | Required for the swap routes | Solana RPC endpoint. Without it, both swap routes answer `CONFIG_MISSING`. The other routes then use the public mainnet-beta endpoint. Set one provider node that keeps transaction history. The public endpoint is load balanced, and two of its nodes can disagree for a moment. The swap status checks need history. |
+| `DATABASE_URL` | API service only. Required in production | PostgreSQL connection URL, for example `postgres://owndex:<password>@owndex_db:5432/owndex`. The server keeps its daily counts there: the sponsored swap caps (per wallet and for all wallets) and the daily budgets of `CG_DAILY_CAP`, `AI_DAILY_CAP`, `NEWS_DAILY_CAP` and `ASK_DAILY_CAP`. Thus a restart or a deploy does not reset them. The server makes the table `daily_counts` at its first use, so its role needs the CREATE right on the schema at the first start. It deletes rows more than 2 days old, and a row that a give back brings to 0. Without it in production (`NODE_ENV=production`), the swap routes and every call that reaches CoinGecko or Claude answer `CONFIG_MISSING`. Without it outside production (`npm run dev`, the tests), the counts stay in process memory. When the database fails or a statement gets no answer in 5 seconds, a call that must count answers `BUSY` (503) and sends no paid or sponsored request. Each step has its own 5-second limit (the wait for a connection, then each statement), so a two-key cap check can take up to about 20 seconds before `BUSY`. |
 | `JUPITER_API_KEY` | Required in production | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows about 30 calls per minute (0.5 requests per second) for the whole server. A busy server then gets Jupiter 429 answers, and its brands show as not tradable. A production server without the key logs one warning at its first Jupiter call. |
 | `JUPITER_QUOTE_MINUTE_CAP` | Optional | Most Jupiter quote calls the whole server sends per minute. Default 40. The brand probe and the best pick use quotes. Orders and executes have no such cap. A used-up cap answers `BUSY` (503) on `/api/best`, and the brand probe then counts as a failed quote. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
@@ -255,10 +256,12 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 **Known limits.**
 
-- Caps, pending orders and caches live in process memory. A restart resets them. Run one server process.
+- The daily swap caps and the daily budgets live in PostgreSQL (`DATABASE_URL`), so a restart or a deploy keeps them. Pending orders, the settle list, stored results, minute budgets, per-IP limits and caches live in process memory. A restart resets them. Run one server process.
+- A slot count fails closed. When PostgreSQL fails during the cap check, the order answers `BUSY` (503) and the server asks Jupiter nothing. A check whose commit reached the database but whose answer was lost keeps its slot spent until UTC midnight. A failed give back or retake logs one line, and the slot then stays as it was.
 - Deploy rule: stop the old process before the new process starts. Do not use a zero-downtime overlap. All swap state and the 90-second process-start rule of the recovery path assume one process. During an overlap, the old process can call a transaction dead that the new process signed less than 90 seconds before.
 - The server trusts a "not found" only from a node view at or past the slot of the blockhash check that said "expired". A lookup from an earlier slot, or an answer without a slot, is an unknown outcome. A node that lacks part of the transaction history can still miss a landed signature. Thus the swap routes need one provider node in `SOLANA_RPC_URL`.
-- Three cases keep the slots although the swap never landed. The first is an order whose outcome a check still finds unknown 10 minutes or more after the order entered the settle list. The second is an order whose last valid block height stays above the chain height for 10 minutes in the settle list. The third is the oldest order, which the server drops when the settle list holds 1000 orders.
+- A restart or a deploy keeps the slots of every order that was pending or in the settle list. The new process has no record of these orders, so a dead one keeps its slots until UTC midnight. Each deploy can thus spend a few slots of the 10 per wallet and the 200 for all wallets.
+- Three more cases keep the slots although the swap never landed. The first is an order whose outcome a check still finds unknown 10 minutes or more after the order entered the settle list. The second is an order whose last valid block height stays above the chain height for 10 minutes in the settle list. The third is the oldest order, which the server drops when the settle list holds 1000 orders.
 - The full settle list and a chain halt can drop a started swap whose outcome is unknown. The counts stay, but the wallet is then no longer blocked with `SWAP_PENDING`. A full list needs `SPONSOR_GLOBAL_DAILY_CAP` near 1000. A chain halt keeps the block height below the last valid block height of the order for 10 minutes.
 - A wall-clock step forward of 90 s or more can open the 90 s rule early.
 - A wallet holds at most 2 open orders. An open order is signed by the fee wallet and not yet settled. A third order answers `SPONSOR_LIMIT`.
@@ -267,28 +270,35 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 ## Deploy
 
-The repository has one `Dockerfile` for Easypanel. The same image runs as two services in one Easypanel project: the web service and the API service.
+The repository has one `Dockerfile` for Easypanel. The same image runs as two services in one Easypanel project: the web service and the API service. A PostgreSQL service in the same project keeps the daily counts of the API service.
 
 ```
 browser -> Easypanel proxy -> web service (public domain) --/api/*--> API service (no domain, internal network)
+                                                                          |
+                                                                          v
+                                                     PostgreSQL service (no domain, internal network)
 ```
 
-The browser sees one origin. The web service holds no secret. The API service holds every secret and is not on the internet.
+The browser sees one origin. The web service holds no secret and no database variable. The API service holds every secret and is not on the internet.
 
 1. Build both services from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `components`, `proxy.ts`, `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
-2. API service, for example `owndex_api`:
+2. PostgreSQL service, for example `owndex_db`:
+   1. Add a PostgreSQL service to the same Easypanel project. Give it no domain and no public port.
+   2. Copy its internal connection URL, for example `postgres://owndex:<password>@owndex_db:5432/owndex`. The API service reaches it on the internal network of the project.
+   3. The API service makes its one table, `daily_counts`, at its first use. No migration step runs.
+3. API service, for example `owndex_api`:
    1. Give it no domain. The web service reaches it at `http://<project>_<service>:3000` on the internal network of the project.
-   2. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service.
-   3. Run one replica. Caps, pending orders and caches live in process memory.
+   2. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service. Set `DATABASE_URL` to the internal URL of the PostgreSQL service.
+   3. Run one replica. The daily caps and budgets live in PostgreSQL, but pending orders, minute budgets, per-IP limits and caches live in process memory.
    4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
    5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
-3. Web service, for example `owndex_web`:
+4. Web service, for example `owndex_web`:
    1. Give it the public domain, with port 3000.
-   2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret.
+   2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret and no `DATABASE_URL`.
    3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
-4. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
-5. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
-6. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
+5. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
+6. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
+7. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
 
 Known limits of the two-service deploy:
 
@@ -297,9 +307,10 @@ Known limits of the two-service deploy:
 - `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on both services. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem.
 - Each `/api` answer through the web service carries an `x-middleware-rewrite` header with the internal URL of the API service. It names the service and its port, and it is not reachable from the internet.
 - The per-IP limits trust `x-forwarded-for` from any caller on the internal network. A container of another project on the same Easypanel server can reach the API service and send any address. Keep untrusted apps off that server.
+- While the PostgreSQL service is stopped or a statement gets no answer in 5 seconds, every call of the API service that must count a daily unit answers `BUSY` (503): sponsored orders, and every call that reaches CoinGecko or Claude. Cached answers still work.
 - `lib/proxy.test.ts` fails when a Next upgrade makes the rewrite proxy add its own address to `x-forwarded-for`, because all clients would then share one limit.
 
-A single service also works: leave `API_ORIGIN` empty, give that service the domain and every secret, and deploy it stop-first.
+A single service also works: leave `API_ORIGIN` empty, give that service the domain, every secret and `DATABASE_URL`, and deploy it stop-first.
 
 ## Security
 

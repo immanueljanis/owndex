@@ -1,6 +1,7 @@
 import { createPublicKey, verify } from "node:crypto";
 import { PublicKey, VersionedTransaction, type Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
+import { dayCounts, utcDay, type DayCounts } from "./counts.ts";
 import { AppError } from "./http.ts";
 import { intEnv, requireEnv } from "./env.ts";
 import { checkPayerLoss, checkStructure, type GuardResult } from "./guard.ts";
@@ -27,7 +28,8 @@ export type SignedOrder = { requestId: string; transaction: string; outAmount: s
 
 /**
  * `startedAt` is the time this process started (`PROCESS_START` in production). The recovery path uses it in place of
- * the signing time, which it does not have, for the 90 s rule of the dead order check.
+ * the signing time, which it does not have, for the 90 s rule of the dead order check. `counts` holds the daily caps
+ * (`dayCounts()` in production, so the caps survive a restart).
  */
 export type SwapDeps = {
   isStockMint(m: string): Promise<boolean>;
@@ -44,6 +46,7 @@ export type SwapDeps = {
   globalDailyCap: number;
   maxOpenOrders: number;
   startedAt: number;
+  counts: DayCounts;
 };
 
 /**
@@ -58,7 +61,8 @@ type SwapResult = { status: ExecuteResult["status"]; signature: string; code: nu
  * the order, before its first RPC call: from then on the order can land, so it blocks the other orders of its wallet
  * (`swapPending`). `sent` is true once a run called Jupiter's execute for the order, so a later run never sends it
  * again on a lookup that cannot rule out a landing. `jupiterFailed` is true once Jupiter answered Failed for the
- * order, so no later run sends it again at all.
+ * order, so no later run sends it again at all. `capDay` and `capKeys` name the counts that `takeCaps` took: a refund
+ * or a retake changes the counts of that UTC day, also after midnight.
  */
 type Pending = {
   wallet: string;
@@ -67,6 +71,7 @@ type Pending = {
   blockhash: string;
   lastValidBlockHeight: number;
   signedAt: number;
+  capDay: string;
   capKeys: string[];
   counts: "held" | "kept" | "refunded";
   started: boolean;
@@ -108,19 +113,17 @@ const MIN_DEAD_AGE_MS = 90000;
 const PROCESS_START = Date.now();
 
 /**
- * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops cap keys of earlier UTC dates
- * and results past their time, and moves pending orders past their time to `settling`, which holds 1000 orders at most.
- * A wallet cap key exists only while it counts at least one order that the global cap also counts, so the cap keys of
- * one day number at most the global count plus one. The global count passes the global cap only by `retake`, once per
- * refunded order at most. A pending order holds its cap counts until it leaves `pending`. `results` holds final
- * results and the expired markers of dead orders for 10 minutes, and a recovered answer (a landed result or the
- * expired marker) enters it under the key `sig:<signature>`, only while it holds fewer than 1000 entries. A requestId
- * never holds `:`, so keys never clash.
- * In-flight entries exist only for running executes. `placing` counts, per wallet, the orders between the cap check
+ * Process-memory swap state. Every map stays bounded: `prune` runs on each call, drops results past their time, and
+ * moves pending orders past their time to `settling`, which holds 1000 orders at most. The cap counts live in
+ * `SwapDeps.counts` (lib/counts.ts), under the keys `swap:<wallet>` and `swap:all` of a UTC day. The global count passes
+ * the global cap only by `retake`, once per refunded order at most. A pending order holds its cap counts until it
+ * leaves `pending`. `results` holds final results and the expired markers of dead orders for 10 minutes, and a
+ * recovered answer (a landed result or the expired marker) enters it under the key `sig:<signature>`, only while it
+ * holds fewer than 1000 entries. A requestId never holds `:`, so keys never clash.
+ * In-flight entries exist only for running executes. `placing` counts, per wallet, the orders between the wallet check
  * and the signature, and a wallet key exists only while one runs. `settleRun` is the one settle pass that runs, or
  * null, and `lastPassAt` is the time the last pass started.
  */
-const caps = new Map<string, number>();
 const pending = new Map<string, Pending>();
 const results = new Map<string, { value: SwapResult | "expired"; expiresAt: number }>();
 const inFlight = new Map<string, Promise<SwapResult>>();
@@ -137,13 +140,7 @@ function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64");
 }
 
-function utcDay(now: number): string {
-  return new Date(now).toISOString().slice(0, 10);
-}
-
 function prune(now: number): void {
-  const today = `:${utcDay(now)}`;
-  for (const key of caps.keys()) if (!key.endsWith(today)) caps.delete(key);
   for (const [id, entry] of pending) if (entry.signedAt + PENDING_TTL_MS <= now) startSettling(id, entry, now);
   for (const [id, entry] of results) if (entry.expiresAt <= now) results.delete(id);
 }
@@ -159,53 +156,51 @@ function startSettling(id: string, order: Pending, now: number): void {
 }
 
 /**
- * Checks and counts one sponsored order against the wallet cap and the global cap of the current UTC day.
- * It is synchronous and runs before any await, so parallel calls cannot pass a cap together.
- * Returns the two cap keys, for `refund`.
+ * Checks and counts one sponsored order against the wallet cap and the global cap of the current UTC day, in one
+ * all-or-nothing `take` of the day counts. The take is the guard against parallel calls: it counts both keys or
+ * neither, in one PostgreSQL transaction or in one step of the memory store, so parallel calls cannot pass a cap
+ * together. A used-up cap throws SPONSOR_LIMIT. Day counts that fail throw BUSY, so no order goes ahead without its
+ * counts. Returns the day and the two cap keys, for `refund`.
  */
-function takeCaps(wallet: string, deps: SwapDeps): string[] {
+async function takeCaps(wallet: string, deps: SwapDeps): Promise<{ day: string; keys: string[] }> {
   const now = deps.now();
   prune(now);
   const day = utcDay(now);
   const limits: [string, number][] = [
-    [`${wallet}:${day}`, deps.dailyCap],
-    [`all:${day}`, deps.globalDailyCap],
+    [`swap:${wallet}`, deps.dailyCap],
+    ["swap:all", deps.globalDailyCap],
   ];
-  if (limits.some(([key, limit]) => (caps.get(key) ?? 0) >= limit)) {
+  if (!(await deps.counts.take(day, limits))) {
     throw new AppError("SPONSOR_LIMIT", "Daily sponsored swap limit reached");
   }
-  for (const [key] of limits) caps.set(key, (caps.get(key) ?? 0) + 1);
-  return limits.map(([key]) => key);
+  return { day, keys: limits.map(([key]) => key) };
 }
 
 /**
- * Gives back the counts of an order that failed before the fee payer signed, or of a dead order. A key that a new UTC
- * day already pruned stays gone, and a count that reaches 0 deletes its key, so a count never goes below 0.
+ * Gives back the counts of an order that failed before the fee payer signed, or of a dead order, on the UTC day that
+ * took them. The day counts never let a count go below 0, and a failed give back logs one line and never rejects.
  */
-function refund(keys: string[]): void {
-  for (const key of keys) {
-    const count = caps.get(key) ?? 0;
-    if (count > 1) caps.set(key, count - 1);
-    else caps.delete(key);
-  }
+function refund(day: string, keys: string[], deps: SwapDeps): Promise<void> {
+  return deps.counts.giveBack(day, keys);
 }
 
 /**
  * Gives back both counts of a dead order once: only an order that still holds its counts gives them back, and it is
- * then marked refunded, so a second call does nothing.
+ * then marked refunded, so a second call does nothing. The mark changes in the same step as the caller's state, and
+ * the give back runs on without a wait.
  */
-function refundOnce(order: Pending): void {
+function refundOnce(order: Pending, deps: SwapDeps): void {
   if (order.counts !== "held") return;
   order.counts = "refunded";
-  refund(order.capKeys);
+  void refund(order.capDay, order.capKeys, deps);
 }
 
 /**
- * Takes the counts of a refunded order again, without the limit check, because its swap landed after all and its
- * slots are spent. A key of an earlier UTC date comes back too, and the next prune drops it.
+ * Takes the counts of a refunded order again, on the UTC day that took them, without the limit check, because its swap
+ * landed after all and its slots are spent. It runs on without a wait, and a failure logs one line.
  */
-function retake(keys: string[]): void {
-  for (const key of keys) caps.set(key, (caps.get(key) ?? 0) + 1);
+function retake(order: Pending, deps: SwapDeps): void {
+  void deps.counts.add(order.capDay, order.capKeys);
 }
 
 /**
@@ -305,21 +300,24 @@ function placed(wallet: string): void {
 }
 
 /**
- * Signs one order and stores it as pending, with the two cap keys it holds. The wallet check, the cap check and the
- * `placing` count run before the first await, and the `placing` count ends in the same step that stores the
- * order, so parallel calls of one wallet cannot pass the open-order limit together.
+ * Signs one order and stores it as pending, with the cap day and the two cap keys it holds. The wallet check and the
+ * `placing` count run before the first await, and the `placing` count ends in the same step that stores the order, so
+ * parallel calls of one wallet cannot pass the open-order limit together. The caps are taken in the first await
+ * (`takeCaps`). A call that the caps refuse, or whose signing fails, also ends its `placing` count, and a signing
+ * failure gives the counts back before the call rejects.
  */
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isSolanaAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
   checkWallet(input.wallet, deps);
-  const keys = takeCaps(input.wallet, deps);
   placing.set(input.wallet, (placing.get(input.wallet) ?? 0) + 1);
+  let caps: { day: string; keys: string[] } | undefined;
   let signed: { tx: VersionedTransaction; order: Order };
   try {
+    caps = await takeCaps(input.wallet, deps);
     signed = await signOrder(input, deps);
   } catch (err) {
-    refund(keys);
+    if (caps) await refund(caps.day, caps.keys, deps);
     throw err;
   } finally {
     placed(input.wallet);
@@ -333,7 +331,8 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
     blockhash: tx.message.recentBlockhash,
     lastValidBlockHeight: order.lastValidBlockHeight,
     signedAt: deps.now(),
-    capKeys: keys,
+    capDay: caps.day,
+    capKeys: caps.keys,
     counts: "held",
     started: false,
     sent: false,
@@ -353,8 +352,9 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
  * fee payer pays the network fee and the rent of a new token account.
  * Validation order: wallet and side (INVALID_INPUT), then an order of the wallet with a started execute run that is
  * not settled (SWAP_PENDING), then the open orders (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in
- * production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order before
- * the first await, and they are given back when the order fails before the fee payer signs.
+ * production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order in one
+ * all-or-nothing take of the day counts before any upstream call, and they are given back when the order fails before
+ * the fee payer signs. Day counts that fail answer BUSY, and the order then goes no further.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s
  * (`MIN_DEAD_AGE_MS`) or more passed since the fee payer signed, the RPC then answers at finalized commitment that the
  * message's blockhash is not valid, and after that check the fee payer signature is not found in the full history by
@@ -425,7 +425,7 @@ function orderExpired(): AppError {
  * answers ORDER_EXPIRED with no RPC call.
  */
 function expire(requestId: string, order: Pending, deps: SwapDeps): void {
-  refundOnce(order);
+  refundOnce(order, deps);
   results.set(requestId, { value: "expired", expiresAt: deps.now() + RESULT_TTL_MS });
   end(requestId);
 }
@@ -458,7 +458,7 @@ function landedResult(requestId: string, signature: string, err: unknown): SwapR
  * ends the order. The order keeps its cap counts, and a refunded order takes them again, because its slots are spent.
  */
 function finish(requestId: string, order: Pending, value: SwapResult, deps: SwapDeps): SwapResult {
-  if (order.counts === "refunded") retake(order.capKeys);
+  if (order.counts === "refunded") retake(order, deps);
   order.counts = "kept";
   results.set(requestId, { value, expiresAt: deps.now() + RESULT_TTL_MS });
   end(requestId);
@@ -815,14 +815,15 @@ export function settleOrders(deps: SwapDeps): Promise<void> {
 /**
  * Wires `SwapDeps` to the real modules, once per request, for both swap routes: the fee payer from
  * `FEE_PAYER_SECRET_KEY` and the RPC node from `SOLANA_RPC_URL` (CONFIG_MISSING when either is absent, so the swap
- * path never falls back to the public load-balanced endpoint, whose nodes can disagree), 10 orders per wallet per UTC
- * day, `SPONSOR_GLOBAL_DAILY_CAP`
+ * path never falls back to the public load-balanced endpoint, whose nodes can disagree), the daily caps in `dayCounts()`
+ * (CONFIG_MISSING without `DATABASE_URL` in production), 10 orders per wallet per UTC day, `SPONSOR_GLOBAL_DAILY_CAP`
  * (default 200) for all wallets, a loss limit of `FEE_PAYER_MAX_LOSS_LAMPORTS` (default 5000000) per order, and the
  * block height and the blockhash check at finalized commitment, the commitment the expiry rule needs.
  */
 export function realSwapDeps(): SwapDeps {
   const feePayer = loadFeePayer();
   requireEnv("SOLANA_RPC_URL");
+  const counts = dayCounts();
   const maxLossLamports = intEnv("FEE_PAYER_MAX_LOSS_LAMPORTS", 5000000);
   return {
     isStockMint,
@@ -840,15 +841,15 @@ export function realSwapDeps(): SwapDeps {
     globalDailyCap: intEnv("SPONSOR_GLOBAL_DAILY_CAP", 200),
     maxOpenOrders: 2,
     startedAt: PROCESS_START,
+    counts,
   };
 }
 
-export function swapStateSize(): { caps: number; pending: number; results: number; settling: number } {
-  return { caps: caps.size, pending: pending.size, results: results.size, settling: settling.size };
+export function swapStateSize(): { pending: number; results: number; settling: number } {
+  return { pending: pending.size, results: results.size, settling: settling.size };
 }
 
 export function resetSwapState(): void {
-  caps.clear();
   pending.clear();
   results.clear();
   inFlight.clear();

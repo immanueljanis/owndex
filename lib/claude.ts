@@ -1,7 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { intEnv, requireEnv } from "./env.ts";
-import { DAY_MS } from "./parse.ts";
-import { enforceBudget } from "./rate-limit.ts";
+import { enforceDayBudgets } from "./rate-limit.ts";
 
 /**
  * The model every Claude feature uses when its own model variable is not set.
@@ -51,18 +50,18 @@ export function errorStatus(err: unknown): number | "none" {
 }
 
 /**
- * Spends the budget units of one paid Claude call, in this order: one unit of the route budget `name` (the cap comes from
- * the environment variable `capEnvKey`, else `defaultCap`, per UTC day), then one unit of the shared `ai` budget
- * (`AI_DAILY_CAP`, default 2000). The route budget goes first, so once it is used up the route spends no `ai` unit and
- * cannot starve the other Claude routes. Either budget used up throws BUSY. Brand detection has no route budget of its
- * own and calls it with no arguments, which spends the `ai` unit only. Call it after the key check and the input checks,
+ * Spends the budget units of one paid Claude call in one step, all or nothing: one unit of the route budget `name`
+ * (the cap comes from the environment variable `capEnvKey`, else `defaultCap`, per UTC day) and one unit of the shared
+ * `ai` budget (`AI_DAILY_CAP`, default 2000). A used-up route budget spends no `ai` unit, so one route cannot starve
+ * the others, and a used-up `ai` budget spends no route unit. Both live in the day counts (`enforceDayBudgets`).
+ * Either budget used up, or day counts that fail, throws BUSY. Brand detection has no route budget of its own and calls
+ * it with no arguments, which spends the `ai` unit only. Call it after the key check and the input checks,
  * and before the SDK call, so a request that fails early spends nothing.
  */
-export function spendAiBudget(): void;
-export function spendAiBudget(name: string, capEnvKey: string, defaultCap: number): void;
-export function spendAiBudget(name?: string, capEnvKey?: string, defaultCap?: number): void {
-  if (name !== undefined && capEnvKey !== undefined && defaultCap !== undefined) {
-    enforceBudget(name, intEnv(capEnvKey, defaultCap), DAY_MS);
-  }
-  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
+export function spendAiBudget(): Promise<void>;
+export function spendAiBudget(name: string, capEnvKey: string, defaultCap: number): Promise<void>;
+export async function spendAiBudget(name?: string, capEnvKey?: string, defaultCap?: number): Promise<void> {
+  const ai: [string, number] = ["ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP)];
+  const route: [string, number][] = name !== undefined && capEnvKey !== undefined && defaultCap !== undefined ? [[name, intEnv(capEnvKey, defaultCap)]] : [];
+  await enforceDayBudgets([...route, ai]);
 }

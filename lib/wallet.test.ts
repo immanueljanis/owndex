@@ -2,6 +2,7 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cacheSize, clearCache } from "./cache.ts";
+import { memoryDayCounts } from "./counts.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import bs58 from "bs58";
@@ -433,6 +434,7 @@ test("the raw amount of a holding passes the sell amount rule of a swap order, a
     maxOpenOrders: Number.POSITIVE_INFINITY,
     now: () => Date.now(),
     startedAt: 0,
+    counts: memoryDayCounts(),
   } as unknown as SwapDeps;
   resetSwapState();
   for (const holding of view.holdings) {

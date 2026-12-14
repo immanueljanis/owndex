@@ -109,7 +109,7 @@ test("secretValues skips NEXT_PUBLIC_ keys and the explicit public keys", () => 
   assert.ok(PUBLIC_ENV_KEYS.includes("ASK_DAILY_CAP"));
 });
 
-const SECRET_KEYS = ["COINGECKO_API_KEY", "ANTHROPIC_API_KEY", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY"];
+const SECRET_KEYS = ["COINGECKO_API_KEY", "ANTHROPIC_API_KEY", "FEE_PAYER_SECRET_KEY", "SOLANA_RPC_URL", "JUPITER_API_KEY", "DATABASE_URL"];
 
 test("every variable of .env.example is a secret key, a NEXT_PUBLIC_ key or a listed public key", () => {
   const example = parseEnv(readFileSync(new URL("../.env.example", import.meta.url), "utf8"));

@@ -244,7 +244,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
   requireEnv("ANTHROPIC_API_KEY");
-  spendAiBudget();
+  await spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
   const brand = entry
