@@ -4,6 +4,12 @@ export function usd(n: number | null | undefined): string {
   return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** A USDC amount with 2 decimals, the currency after it: `5.00 USDC`. Null shows a dash. */
+export function usdc(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(n)) return "–";
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDC";
+}
+
 /** Large USD in short form: `$104k`, `$2.2M`. Below 1000 it falls back to {@link usd}. */
 export function shortUsd(n: number | null | undefined): string {
   if (n == null || !Number.isFinite(n)) return "–";
