@@ -157,6 +157,16 @@ Every error has the same body:
 | `CONFIG_MISSING` | 500 |
 | `INTERNAL` | 500 |
 
+`/api/swap/order` checks a call in this order, and the first check that fails gives the answer:
+
+1. The origin (`FORBIDDEN`), the per-IP limit (`RATE_LIMITED`) and the body (`INVALID_INPUT`).
+2. `wallet`, then `side` (`INVALID_INPUT`).
+3. `amount` (`INVALID_INPUT` or `AMOUNT_TOO_SMALL`). A bad amount takes no slot.
+4. A started swap of the wallet that is not settled (`SWAP_PENDING`).
+5. The open orders of the wallet, then the daily caps (`SPONSOR_LIMIT`).
+6. `mint` (`UNKNOWN_MINT`).
+7. The Jupiter order, then the check of the fee wallet (`GUARD_REJECTED`).
+
 ## How CoinGecko API is used
 
 The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`). The browser never calls it. The key stays on the server and goes only in the `x-cg-pro-api-key` header, never in a URL.
@@ -302,7 +312,7 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 - The swap orders, the settle list, the stored results, the daily swap caps, the daily budgets, the minute budgets and the per-IP limits live in PostgreSQL (`DATABASE_URL`), so all replicas share them and a restart or a deploy keeps them. Only the caches and the runs in flight of one process live in process memory.
 - Each change of an order and its cap slots runs in one transaction: the open-order check and the new order under a lock per wallet, the give back of a dead order, and the retake of a late landing. A refunded order thus gives its slots back once, on all replicas.
-- A slot count fails closed. When PostgreSQL fails during the cap check, the order answers `BUSY` (503) and the server asks Jupiter nothing. A check whose commit reached the database but whose answer was lost keeps its slot spent until UTC midnight. A failed give back or retake logs one line, and the slot then stays as it was.
+- A slot count fails closed. When PostgreSQL fails during the cap check, the order answers `BUSY` (503) and the server asks Jupiter nothing. A give back or a retake runs in the same transaction as the change of its order. When it fails, the order also stays as it was, the server logs one line, and the next call or settle pass does both again. An execute call then answers `BUSY` (503), or `OUTCOME_UNKNOWN` (409) once the order was sent. When an order fails before the fee wallet signs and the give back also fails, the call answers the first error, and the next order of the wallet or a settle pass gives the slots back after 2 minutes.
 - The API service can run more than one replica. It can deploy with a zero-downtime overlap only between two versions that both keep the swap orders in PostgreSQL (the table `swap_orders`). See the first deploy under [Deploy](#deploy).
 - All replicas must share one clock, or NTP must keep their clocks within a few seconds of each other. The server reads the times of the swap rules from the clock of the replica that runs the step. Replicas on one host share the clock of that host. A clock difference breaks a rule when it is as large as the time of the rule:
   - 90 seconds: a replica can call an order dead too early.
