@@ -15,6 +15,7 @@ const BUILD_DIRS = [".next/static", ".next/server/app"];
  */
 export const PUBLIC_ENV_KEYS = [
   "APP_ORIGIN",
+  "API_ORIGIN",
   "DETECT_MODEL",
   "CG_MINUTE_CAP",
   "CG_DAILY_CAP",

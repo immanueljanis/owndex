@@ -10,14 +10,16 @@ This repository holds the server, a Next.js 16 app with a JSON API under `/api`,
 
 ## Web interface
 
-The web interface is static HTML in `public/`. Two rewrites in `next.config.ts` serve it at clean paths:
+The web interface is a Next.js app router app in the same repository as the API.
 
-| Path | File | What it is |
+| Path | Source | What it is |
 | --- | --- | --- |
-| `/` | `public/landing.html` | The landing page. |
-| `/app` | `public/app.html` | The app: scan, then the chart and the buy panel, then My brands and Wallet. |
+| `/` | `app/(site)/` | The landing page. Its prices come from `/api/landing` on each request. |
+| `/app` | `app/(app)/app/` | Find a brand: camera, photo upload, typed search and sample names. |
+| `/app/b/{id}` | `app/(app)/app/b/[id]/` | The brand page: the five answers, the 1 year line and the order panel. |
+| `/app/wall`, `/app/wallet` | `app/(app)/app/wall/`, `app/(app)/app/wallet/` | My brands and the wallet. |
 
-The app still runs on demo data saved in the browser (`localStorage` key `owndex-demo-v1`). It does not call the API yet.
+The pages call the API on the same origin (`/api/...`). Login, buy and sell are not wired yet: the order panel asks the user to sign in.
 
 ## Setup
 
@@ -47,6 +49,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `JUPITER_API_KEY` | Required in production | Jupiter API key, sent in the `x-api-key` header. Without it, Jupiter allows about 30 calls per minute (0.5 requests per second) for the whole server. A busy server then gets Jupiter 429 answers, and its brands show as not tradable. A production server without the key logs one warning at its first Jupiter call. |
 | `JUPITER_QUOTE_MINUTE_CAP` | Optional | Most Jupiter quote calls the whole server sends per minute. Default 40. The brand probe and the best pick use quotes. Orders and executes have no such cap. A used-up cap answers `BUSY` (503) on `/api/best`, and the brand probe then counts as a failed quote. |
 | `APP_ORIGIN` | Optional | Origin of the web app, for example `https://owndex.app`. When set, a request with another `Origin` header gets 403. |
+| `API_ORIGIN` | Web service only | Internal URL of the API service, for example `http://owndex_api:3000`. When set, `proxy.ts` sends every `/api` call to it and the landing page reads its prices from it, so the web service needs no secret. Leave it empty on the API service and on a single service. |
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
 | `CG_DAILY_CAP` | Optional | Most CoinGecko calls the whole server sends per UTC day. Default 15000. A used-up budget answers `BUSY` (503). |
 | `AI_DAILY_CAP` | Optional | Most Claude calls the whole server sends per UTC day. Detect, news and ask calls all count. Default 2000. A used-up budget answers `BUSY` (503). |
@@ -66,12 +69,13 @@ A cap variable that is empty, zero, negative or not a whole number falls back to
 
 Each limit counts requests per client IP address. An IPv6 client counts as its /64 prefix, because one subscriber can use any address of that prefix. A request over the limit gets 429 `RATE_LIMITED`.
 
-The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each new id or address. They also share two limits per IP address: 30 calls per minute and 1000 calls per 24 hours, counted from the first call of the address. A call counts against them after the minute limit of its own route accepts it. A call that the shared minute limit refuses does not count against the shared day limit. A call that a shared limit refuses does not count against the own day limit of ask or news. One call that misses the cache can send up to 6 CoinGecko calls. Thus one address can use up to about 6000 of the 15000 daily CoinGecko calls, not all of them. Brand and best have no limit of their own, because the shared limit is stricter. Search reads the cached RWA list, so it keeps only its own limit. Detect calls Claude, then loads the brand data of the matched stock (cached for 60 seconds per brand), so it can reach CoinGecko and Jupiter. It does not use the shared limits and keeps only its own: 60 per minute and 200 per day. Thus the camera scan can send one frame per second, but the `detect-day` limit of 200 allows at most 200 frames per day for one address.
+The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each new id or address. They also share two limits per IP address: 30 calls per minute and 1000 calls per 24 hours, counted from the first call of the address. A call counts against them after the minute limit of its own route accepts it. A call that the shared minute limit refuses does not count against the shared day limit. A call that a shared limit refuses does not count against the own day limit of ask or news. One call that misses the cache can send up to 6 CoinGecko calls. Thus one address can use up to about 6000 of the 15000 daily CoinGecko calls, not all of them. Brand and best have no limit of their own, because the shared limit is stricter. Landing reads five fixed brands through the 60-second brand cache, so a caller cannot make it reach CoinGecko more often. It keeps only its own limit and spends no unit of the shared limits. Search reads the cached RWA list, so it keeps only its own limit. Detect calls Claude, then loads the brand data of the matched stock (cached for 60 seconds per brand), so it can reach CoinGecko and Jupiter. It does not use the shared limits and keeps only its own: 60 per minute and 200 per day. Thus the camera scan can send one frame per second, but the `detect-day` limit of 200 allows at most 200 frames per day for one address.
 
 | Method | Path | Returns | Limit per IP |
 | --- | --- | --- | --- |
 | GET | `/api/search?q=` | Up to 8 tokenized stocks and ETFs whose name or symbol matches `q` (1 to 60 characters). | 120 per minute |
 | GET | `/api/brand/{id}` | The data of one brand. It holds the price and changes, the 1 year chart, the "if you bought" figure and every Solana version with its pool size. It also holds the liquidity level, holders, perps volume and a `tradable` flag. Jupiter decides `tradable`. | Shared limits only |
+| GET | `/api/landing` | The five landing cards: `{ cards: { ko, aapl, mcd, nflx, meta }, attribution }`. Each card holds the id, name, symbol, price, 24 hour and 1 year change, a 52-point 1 year line and the liquidity level. A brand that fails is `null`. It reads CoinGecko only, with no Jupiter quote. | 120 per minute |
 | GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd`, the other versions and the saving. `usd` is a plain decimal from 1 to 10000 with at most 6 decimals, the same rule as the buy amount of a swap order. Text such as `1e1`, `0x10` or `.5` gives `INVALID_INPUT`, and the server checks it before any upstream call. | Shared limits only |
 | GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. Each holding has `uiAmount`, `rawAmount`, `decimals` and `shares`. `uiAmount` counts tokens (`rawAmount / 10^decimals`), not shares. `rawAmount` is the whole number of token units as text. It is a snapshot from the CoinGecko indexer, up to 30 seconds old (the cache time of this route) plus the lag of the indexer, so it can differ from the live balance. For an exact "Sell 100%", the client reads the balance of the token account from its own wallet RPC and sends that as `amount`. A sell order that sends a stale `rawAmount` can fail or leave a small rest. `shares` is `rawAmount / 10^decimals` times the scaled UI multiplier of the mint, with the decimals read from the mint on chain, not the float balance of CoinGecko. It is `null` when the mint read fails or the decimals of the mint differ from `decimals`. | 30 per minute |
 | GET | `/api/news/{id}` | Up to 3 news items from the last 30 days about one brand: `{ items: [{ title, url, source, publishedAt, whyItMatters, from }], attribution }`. CoinGecko comes first: the insights and news of up to 3 versions of the stock, for example xStock and Ondo. Insights come before news, with one item per title. A CoinGecko news entry counts only when its `type` is `news` and it relates to at most 3 coins, because a guide or a market-wide note is not about the company. A CoinGecko entry dated more than 1 hour in the future is dropped. The CoinGecko items are newest first. Claude web search fills only the free places, after the CoinGecko items. `from` is `"coingecko"` or `"web"`. A CoinGecko insight has `url` null, `source` "CoinGecko" and its summary as `whyItMatters`. A CoinGecko news item has its link and source name, and `whyItMatters` null. For a CoinGecko item, `publishedAt` is an ISO time. A web item has the exact link of a search result. Its title, source and `publishedAt` come from that result. Its `publishedAt` is the age text of the search, for example "2 days ago", or null. Its `whyItMatters` is one plain sentence from Claude. `attribution` is "Data by CoinGecko" and is present only when the list holds a CoinGecko item. Without `ANTHROPIC_API_KEY`, or when Claude fails or is busy, the route gives the CoinGecko items. With no CoinGecko item, it then answers `CONFIG_MISSING`, `BUSY` or `UPSTREAM_ERROR`. When the CoinGecko budget answers `BUSY`, the route sends no Claude call: it gives the CoinGecko items that it has, or answers `BUSY` when it has none. An empty list is a valid answer. | 30 per minute and 60 per day |
@@ -116,7 +120,7 @@ The server calls the CoinGecko Pro API (`https://pro-api.coingecko.com/api/v3`).
 
 All calls go through one function. The whole server may send 400 CoinGecko calls per minute (`CG_MINUTE_CAP`) and 15000 per UTC day (`CG_DAILY_CAP`). A call that would pass a budget is not sent, and the route answers `BUSY` with status 503. The minute budget is checked first, so a call that it refuses does not use a daily unit. A cached answer costs no call. A CoinGecko 429 or 5xx becomes `UPSTREAM_ERROR` with status 502. A call that has its own cache (the RWA list, the brand reads and the issuer answers of the mint index) also keeps an `UPSTREAM_ERROR` or a `NOT_FOUND` for 10 seconds, so an outage does not send one request and spend one budget unit for each caller. A `BUSY` answer is never kept. Error messages never carry the CoinGecko body.
 
-Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/best/{id}`, `/api/wallet/{address}`, `/api/detect` and `/api/ask`. The body of `/api/news/{id}` carries it when the list holds a CoinGecko item. The web client must show that credit wherever the data appears. A news body with web items only has no attribution field.
+Every response body that holds CoinGecko data carries `"attribution": "Data by CoinGecko"`. These are the bodies of `/api/search`, `/api/brand/{id}`, `/api/landing`, `/api/best/{id}`, `/api/wallet/{address}`, `/api/detect` and `/api/ask`. The body of `/api/news/{id}` carries it when the list holds a CoinGecko item. The web client must show that credit wherever the data appears. A news body with web items only has no attribution field.
 
 | Route | CoinGecko endpoints | Cache time |
 | --- | --- | --- |
@@ -229,14 +233,38 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 ## Deploy
 
-The repository has a `Dockerfile` for Easypanel.
+The repository has one `Dockerfile` for Easypanel. The same image runs as two services in one Easypanel project: the web service and the API service.
 
-1. Build the app from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`.
-2. Set every variable of the [Environment](#environment) table in the environment of the Easypanel app. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `components`, `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
-3. Run one replica. Caps, pending orders and caches live in process memory.
-4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
-5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
-6. Put no CDN or other proxy in front of the proxy of the app. The per-IP limits read the last entry of `x-forwarded-for`. A second proxy puts its own address last, so all clients then share one address and one limit.
+```
+browser -> Easypanel proxy -> web service (public domain) --/api/*--> API service (no domain, internal network)
+```
+
+The browser sees one origin. The web service holds no secret. The API service holds every secret and is not on the internet.
+
+1. Build both services from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `components`, `proxy.ts`, `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
+2. API service, for example `owndex_api`:
+   1. Give it no domain. The web service reaches it at `http://<project>_<service>:3000` on the internal network of the project.
+   2. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service.
+   3. Run one replica. Caps, pending orders and caches live in process memory.
+   4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
+   5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+3. Web service, for example `owndex_web`:
+   1. Give it the public domain, with port 3000.
+   2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret.
+   3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
+4. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
+5. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
+6. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
+
+Known limits of the two-service deploy:
+
+- While the API service is stopped or unreachable, for example during its stop-first deploy, the web service answers each `/api` call with a plain-text 500, not the JSON error body. The browser client reads a non-JSON 5xx as `UPSTREAM_ERROR`. A swap execute that gets such an answer may have reached the API, so the client must treat it as `OUTCOME_UNKNOWN` and retry the same `requestId`.
+- `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on both services. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem.
+- Each `/api` answer through the web service carries an `x-middleware-rewrite` header with the internal URL of the API service. It names the service and its port, and it is not reachable from the internet.
+- The per-IP limits trust `x-forwarded-for` from any caller on the internal network. A container of another project on the same Easypanel server can reach the API service and send any address. Keep untrusted apps off that server.
+- `lib/proxy.test.ts` fails when a Next upgrade makes the rewrite proxy add its own address to `x-forwarded-for`, because all clients would then share one limit.
+
+A single service also works: leave `API_ORIGIN` empty, give that service the domain and every secret, and deploy it stop-first.
 
 ## Security
 

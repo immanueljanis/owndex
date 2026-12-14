@@ -1,19 +1,37 @@
-import { getBrandMarket } from "../../lib/brand.ts";
-import { brandCard, type BrandCard, type Live } from "../../lib/client/landing.ts";
-import { BRAND } from "../../components/site/brands.ts";
+import { headers } from "next/headers.js";
+import { optionalEnv } from "../../lib/env.ts";
+import type { Live } from "../../lib/client/landing.ts";
 
-/** Reads one brand. A failure gives null and is logged, so one brand never stops the page. */
-async function load(id: string): Promise<BrandCard | null> {
+const LOAD_TIMEOUT_MS = 5000;
+const NO_NUMBERS: Live = { ko: null, aapl: null, mcd: null, nflx: null, meta: null };
+
+/** The API service named by `API_ORIGIN`, or this app itself when it serves its own API. */
+function apiBase(): string {
+  return optionalEnv("API_ORIGIN") ?? `http://127.0.0.1:${optionalEnv("PORT") ?? "3000"}`;
+}
+
+/**
+ * Reads the landing cards from `/api/landing` at `base`, in one call.
+ * The visitor's `x-forwarded-for` goes with the call, so the API counts it against the visitor's own landing limit.
+ * Any failure gives a page with no numbers and one log line.
+ */
+export async function fetchLive(base: string, forwardedFor: string | null, doFetch: typeof fetch = fetch): Promise<Live> {
   try {
-    return brandCard(await getBrandMarket(id));
+    const res = await doFetch(new URL("/api/landing", base), {
+      headers: forwardedFor ? { "x-forwarded-for": forwardedFor } : {},
+      cache: "no-store",
+      signal: AbortSignal.timeout(LOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`API answered ${res.status}`);
+    const body: { cards?: Partial<Live> } = await res.json();
+    return { ...NO_NUMBERS, ...body.cards };
   } catch (err) {
-    console.error(`landing: no data for ${id}`, err instanceof Error ? err.message : err);
-    return null;
+    console.error("landing: no live numbers", err instanceof Error ? err.message : err);
+    return NO_NUMBERS;
   }
 }
 
-/** Reads the five brands that show live numbers on the landing page, all at once. */
+/** Reads the five brands that show live numbers on the landing page. */
 export async function loadLive(): Promise<Live> {
-  const [ko, aapl, mcd, nflx, meta] = await Promise.all([BRAND.ko, BRAND.aapl, BRAND.mcd, BRAND.nflx, BRAND.meta].map(load));
-  return { ko, aapl, mcd, nflx, meta };
+  return fetchLive(apiBase(), (await headers()).get("x-forwarded-for"));
 }

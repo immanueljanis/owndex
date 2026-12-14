@@ -10,7 +10,7 @@ import { loadLive } from "./live.ts";
 export const dynamic = "force-dynamic";
 
 /**
- * The landing page. The prices and the 1-year changes are read from CoinGecko on each request (cached for a minute by `getBrand`).
+ * The landing page. Its prices and 1-year changes come from `/api/landing` on each request (each brand is cached for a minute there).
  * A brand that fails keeps its card and loses its numbers.
  */
 export default async function LandingPage() {
