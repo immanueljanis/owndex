@@ -623,6 +623,20 @@ test("getNews drops an item whose url is not in the search results", async (t) =
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 1 of 5 reported items, report calls 1"]]);
 });
 
+test("getNews matches a reported url with or without the citation marker of the search result, and returns the url without it", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const marked = [result(`${URLS[0]}#1`), result(`${URLS[1]}#12`), result(`${URLS[2]}#chapter-3`)];
+  const { client } = fakeClient(answer(marked, [why(URLS[0]), why(`${URLS[1]}#12`), why(`${URLS[2]}#chapter-3`)]));
+  assert.deepEqual((await getNews("coca-cola", deps(client))).items.map((item) => item.url), [URLS[0], URLS[1], `${URLS[2]}#chapter-3`]);
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("getNews keeps one item when two results are the same page with different citation markers", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { client } = fakeClient(answer([result(`${URLS[0]}#1`), result(`${URLS[0]}#2`)], [why(`${URLS[0]}#1`), why(`${URLS[0]}#2`)]));
+  assert.deepEqual((await getNews("coca-cola", deps(client))).items.map((item) => item.url), [URLS[0]]);
+});
+
 test("getNews caches per brand for 6 hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));

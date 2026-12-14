@@ -106,7 +106,16 @@ function httpsHost(url: string): string | null {
 }
 
 /**
- * Adds every usable result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
+ * The url of a web page without the citation marker that DeepSeek adds at the end of each search result url, for example
+ * `https://example.com/page#1`. The model copies the url with or without the marker, and a reader does not need it.
+ * Any other fragment stays.
+ */
+function pageUrl(url: string): string {
+  return url.replace(/#\d+$/, "");
+}
+
+/**
+ * Adds every usable result of every successful `web_search_tool_result` block to `results`, keyed by its `pageUrl`.
  * A result is usable when it is an object, its url is a string of at most 2048 characters and its title is a string.
  */
 function collectResults(content: Block[], results: Map<string, SearchResult>): void {
@@ -114,7 +123,8 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
     if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
     for (const result of block.content) {
       if (!isRecord(result) || typeof result.url !== "string" || result.url.length > MAX_URL_LENGTH || typeof result.title !== "string") continue;
-      if (!results.has(result.url)) results.set(result.url, result);
+      const url = pageUrl(result.url);
+      if (!results.has(url)) results.set(url, { ...result, url });
     }
   }
 }
@@ -122,8 +132,8 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
 /**
  * Builds the news items from the `items` lists of every `report_news` call, in order. Returns null, so the caller marks
  * the answer partial, when no `report_news` call has an `items` list, or when the calls report items and every one is
- * dropped: that answer is as unusable as a missing report. An item is kept only when its url is exactly the url of a search result of
- * this answer, uses https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the
+ * dropped: that answer is as unusable as a missing report. An item is kept only when its `pageUrl` is the `pageUrl` of a search result
+ * of this answer, uses https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the
  * search result and the source from its hostname; only `whyItMatters` comes from the model. At most `wanted` items are
  * kept, across all calls.
  * When it drops a reported item or finds more than one `report_news` call, it logs one line with counts only:
@@ -139,7 +149,7 @@ function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>
   const items: NewsItem[] = [];
   for (const raw of reported) {
     const { url, whyItMatters } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
-    const result = typeof url === "string" ? results.get(url) : undefined;
+    const result = typeof url === "string" ? results.get(pageUrl(url)) : undefined;
     const source = result ? httpsHost(result.url) : null;
     const why = typeof whyItMatters === "string" ? cleanText(whyItMatters, MAX_TEXT_LENGTH) : "";
     if (!result || !source || !why || knownUrls.has(result.url) || items.some((item) => item.url === result.url)) continue;
