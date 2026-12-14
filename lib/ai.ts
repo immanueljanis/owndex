@@ -29,6 +29,8 @@ export type AiClient = Pick<Anthropic, "messages">;
  * the explicit key means the SDK reads no other credential from the environment.
  * The key goes in the `x-api-key` header, the one that DeepSeek documents. This SDK version sends `apiKey` as
  * `Authorization: Bearer`, so the default headers set `x-api-key` and remove `Authorization` (a null header is removed).
+ * A redirect fails the request (`redirect: "error"`). fetch removes only `Authorization`, `Cookie` and
+ * `Proxy-Authorization` on a redirect to another origin, so a followed redirect would send `x-api-key` there.
  * The client does not retry (`maxRetries: 0`), because the `ai` budget counts model calls: one budget unit pays for
  * exactly one billed attempt, and a retry is a new request that spends a new unit.
  * The log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request body,
@@ -40,6 +42,7 @@ export function aiClient(): Anthropic {
     apiKey,
     baseURL: optionalEnv("AI_BASE_URL") ?? DEFAULT_BASE_URL,
     defaultHeaders: { "x-api-key": apiKey, authorization: null },
+    fetchOptions: { redirect: "error" },
     maxRetries: 0,
     logLevel: "warn",
   });

@@ -1,6 +1,6 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import { createServer, type IncomingHttpHeaders, type RequestListener, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import { aiClient, cleanText, createMessage, spendAiBudget } from "./ai.ts";
@@ -39,6 +39,24 @@ after(() => {
   clearRateLimits();
 });
 
+/**
+ * Starts a local HTTP server that answers with `handler`, stops it after the test, and returns its origin.
+ */
+async function serve(t: { after(fn: () => void): void }, handler: RequestListener): Promise<string> {
+  const server = createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+function upstreamError(res: ServerResponse): void {
+  res.writeHead(500, { "content-type": "application/json" });
+  res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+}
+
 test("aiClient sends to the DeepSeek endpoint when AI_BASE_URL is unset or empty, whatever ANTHROPIC_BASE_URL holds", () => {
   process.env.AI_API_KEY = "test-ai-key";
   process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
@@ -58,24 +76,37 @@ test("aiClient sends to AI_BASE_URL when it is set", () => {
 
 test("aiClient sends the key in x-api-key and sends no Authorization header", async (t) => {
   const seen: IncomingHttpHeaders[] = [];
-  const server = createServer((req, res) => {
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = await serve(t, (req, res) => {
     seen.push(req.headers);
     req.resume();
-    res.writeHead(500, { "content-type": "application/json" });
-    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+    upstreamError(res);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  process.env.AI_API_KEY = "test-ai-key";
-  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const request = createMessage(aiClient(), HI, 5000);
   await assert.rejects(request, { status: 500 });
   assert.equal(seen.length, 1);
   assert.equal(seen[0]["x-api-key"], "test-ai-key");
   assert.ok(!("authorization" in seen[0]));
+});
+
+test("aiClient refuses a redirect, so a server of another origin never gets the key", async (t) => {
+  const seen: IncomingHttpHeaders[] = [];
+  const other = await serve(t, (req, res) => {
+    seen.push(req.headers);
+    req.resume();
+    upstreamError(res);
+  });
+  let redirects = 0;
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = await serve(t, (req, res) => {
+    redirects++;
+    req.resume();
+    res.writeHead(307, { location: `${other}/v1/messages` });
+    res.end();
+  });
+  await assert.rejects(createMessage(aiClient(), HI, 5000));
+  assert.equal(redirects, 1);
+  assert.deepEqual(seen, []);
 });
 
 test("createMessage uses the non-beta Messages API with the timeout of the caller, and its parameters have no Anthropic-only fields", async () => {
