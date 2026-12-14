@@ -1,6 +1,6 @@
 # Owndex
 
-**Own the brands you use.**
+**Own what you buy.**
 
 Point your phone camera at something you buy. Owndex finds the company behind it, explains its stock in plain words with CoinGecko data, and lets you own a piece of it as a tokenized stock on Solana, paid in USDC.
 
