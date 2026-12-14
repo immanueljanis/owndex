@@ -30,10 +30,23 @@ type MediaType = keyof typeof MAGIC;
 
 export type DetectImage = { base64: string; mediaType: MediaType };
 
+/**
+ * Which of the four result screens a detection gets.
+ * `buyable`: a stock matched and it can be traded on Solana. `not-buyable`: a stock matched but it cannot, or its lookup failed.
+ * `no-stock`: a brand was seen but no stock matched. `unknown`: no brand was seen.
+ */
+export type ResultKind = "buyable" | "not-buyable" | "no-stock" | "unknown";
+
+/**
+ * The body of `POST /api/detect`. `kind` picks the result screen. `ownedBy` is the parent company when it differs from the brand
+ * (`ownerOf`), so the client can say "Instagram is owned by Meta".
+ */
 export type DetectResponse = Detection & {
   match: { id: string; name: string; symbol: string } | null;
   tradable: boolean | null;
   priceUsd: number | null;
+  kind: ResultKind;
+  ownedBy: string | null;
   attribution: typeof ATTRIBUTION;
 };
 
@@ -187,6 +200,21 @@ function toImage(body: unknown): DetectImage {
   return { base64, mediaType: type };
 }
 
+function fold(s: string): string {
+  return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * The parent company of a brand, or null when the brand or the parent is missing or the parent is the brand itself.
+ * "Apple" and "Apple Inc." count as the same name, because one folded name (lower case, letters and digits only) holds the other.
+ */
+export function ownerOf(brand: string | null, parentCompany: string | null): string | null {
+  if (!brand || !parentCompany) return null;
+  const a = fold(brand);
+  const b = fold(parentCompany);
+  return !a || !b || a.includes(b) || b.includes(a) ? null : parentCompany;
+}
+
 /**
  * Finds the RWA entry of a detection: null under confidence 0.5, else `matchBrand` with the ticker, the parent company
  * and the brand. A failure of the list or the match logs one fixed line and gives null, because the Claude call is
@@ -210,6 +238,8 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
  * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
+ * `kind` is `buyable` for a match whose brand is tradable, `not-buyable` for any other match, `no-stock` for a brand with no match
+ * and `unknown` for no brand. `ownedBy` comes from `ownerOf`.
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
@@ -217,16 +247,20 @@ export async function handleDetect(body: unknown, deps: DetectDeps): Promise<Det
   spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
-  if (!entry) return { ...detection, match: null, tradable: null, priceUsd: null, attribution: ATTRIBUTION };
-  const brand = await deps.getBrand(entry.id).catch(() => {
-    console.error("detect: brand lookup failed");
-    return null;
-  });
+  const brand = entry
+    ? await deps.getBrand(entry.id).catch(() => {
+        console.error("detect: brand lookup failed");
+        return null;
+      })
+    : null;
+  const tradable = brand?.tradable ?? null;
   return {
     ...detection,
-    match: { id: entry.id, name: entry.name, symbol: entry.symbol },
-    tradable: brand?.tradable ?? null,
+    match: entry ? { id: entry.id, name: entry.name, symbol: entry.symbol } : null,
+    tradable,
     priceUsd: brand?.price.usd ?? null,
+    kind: entry ? (tradable === true ? "buyable" : "not-buyable") : detection.brand ? "no-stock" : "unknown",
+    ownedBy: ownerOf(detection.brand, detection.parentCompany),
     attribution: ATTRIBUTION,
   };
 }

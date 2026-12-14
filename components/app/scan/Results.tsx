@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import type { ApiError } from "../../../lib/client/api.ts";
-import { guessLine, parentLine, resultKind, searchFirst } from "../../../lib/client/scan.ts";
+import { guessLine, parentLine, searchFirst } from "../../../lib/client/scan.ts";
 import { usd } from "../../../lib/client/format.ts";
 import type { DetectResponse } from "../../../lib/detect.ts";
 import { BrandLogo } from "../BrandLogo.tsx";
@@ -33,7 +33,6 @@ function Retry({ onAgain, againLabel, onFile, findHref }: Actions) {
 export function DetectResult({ result: d, ...actions }: { result: DetectResponse } & Actions) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
-  const kind = resultKind(d);
 
   if (d.match) {
     const { match } = d;
@@ -61,7 +60,7 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
               </div>
             </div>
           )}
-          {kind === "not-buyable" && (
+          {d.kind === "not-buyable" && (
             <p className="note warn">Not buyable on Solana yet. You can still read the 5 answers about {match.name}.</p>
           )}
           <div className="stack res-go">

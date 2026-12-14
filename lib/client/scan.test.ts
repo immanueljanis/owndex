@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CAMERA_COPY, SAMPLES, cameraFailure, encodeWithin, fitSize, guessLine, parentLine, resultKind, scanOf, searchFirst } from "./scan.ts";
+import { ownerOf } from "../detect.ts";
+import { CAMERA_COPY, SAMPLES, cameraFailure, encodeWithin, fitSize, guessLine, parentLine, scanOf, searchFirst } from "./scan.ts";
 
 const match = { id: "coca-cola", name: "Coca-Cola", symbol: "KO" };
 
@@ -38,22 +39,14 @@ test("encodeWithin returns null for an empty image or an empty render", () => {
   assert.equal(encodeWithin(100, 100, () => ""), null);
 });
 
-test("resultKind picks the four result screens", () => {
-  assert.equal(resultKind({ brand: "Coke", match, tradable: true }), "buyable");
-  assert.equal(resultKind({ brand: "Coke", match, tradable: false }), "not-buyable");
-  assert.equal(resultKind({ brand: "Coke", match, tradable: null }), "not-buyable");
-  assert.equal(resultKind({ brand: null, match, tradable: true }), "buyable");
-  assert.equal(resultKind({ brand: "Local Bakery", match: null, tradable: null }), "no-stock");
-  assert.equal(resultKind({ brand: null, match: null, tradable: null }), "unknown");
-});
-
-test("parentLine names the parent only when it differs", () => {
-  assert.equal(parentLine({ brand: "Instagram", parentCompany: "Meta" }), "Instagram is owned by Meta");
-  assert.equal(parentLine({ brand: "Apple", parentCompany: "Apple Inc." }), null);
-  assert.equal(parentLine({ brand: "Coca-Cola", parentCompany: "The Coca-Cola Company" }), null);
-  assert.equal(parentLine({ brand: "McDonald's", parentCompany: "McDonald’s Corporation" }), null);
-  assert.equal(parentLine({ brand: "Coke", parentCompany: null }), null);
-  assert.equal(parentLine({ brand: null, parentCompany: "Meta" }), null);
+test("parentLine words the owner that /api/detect names, with the same text as before", () => {
+  const line = (brand: string | null, parentCompany: string | null) => parentLine({ brand, ownedBy: ownerOf(brand, parentCompany) });
+  assert.equal(line("Instagram", "Meta"), "Instagram is owned by Meta");
+  assert.equal(line("Apple", "Apple Inc."), null);
+  assert.equal(line("Coca-Cola", "The Coca-Cola Company"), null);
+  assert.equal(line("McDonald's", "McDonald’s Corporation"), null);
+  assert.equal(line("Coke", null), null);
+  assert.equal(line(null, "Meta"), null);
 });
 
 test("guessLine labels the price as a guess and hides when data is missing", () => {

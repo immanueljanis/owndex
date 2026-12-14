@@ -35,33 +35,9 @@ export function encodeWithin(width: number, height: number, render: (width: numb
   return null;
 }
 
-export type ResultKind = "buyable" | "not-buyable" | "no-stock" | "unknown";
-
-/**
- * Chooses which of the four result screens a detection gets.
- * `buyable`: a stock matched and it can be traded on Solana. `not-buyable`: a stock matched but it cannot.
- * `no-stock`: a brand was seen but no stock matched. `unknown`: no brand was seen.
- */
-export function resultKind(d: Pick<DetectResponse, "brand" | "match" | "tradable">): ResultKind {
-  if (d.match) return d.tradable === true ? "buyable" : "not-buyable";
-  return d.brand ? "no-stock" : "unknown";
-}
-
-function fold(s: string): string {
-  return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
-}
-
-/**
- * "Instagram is owned by Meta". It is null when the parent is missing or is the brand itself.
- * "Apple" and "Apple Inc." count as the same name, because one folded name holds the other.
- */
-export function parentLine(d: Pick<DetectResponse, "brand" | "parentCompany">): string | null {
-  const { brand, parentCompany } = d;
-  if (!brand || !parentCompany) return null;
-  const a = fold(brand);
-  const b = fold(parentCompany);
-  if (!a || !b || a.includes(b) || b.includes(a)) return null;
-  return `${brand} is owned by ${parentCompany}`;
+/** "Instagram is owned by Meta", from the `ownedBy` field of `/api/detect`. It is null when the server names no other owner. */
+export function parentLine(d: Pick<DetectResponse, "brand" | "ownedBy">): string | null {
+  return d.brand && d.ownedBy ? `${d.brand} is owned by ${d.ownedBy}` : null;
 }
 
 /** "330 ml can of Coca-Cola: about $0.50, our guess". It is null when the item or the price is missing. */
