@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app } from "./app.ts";
 import { GET as catchAllGet, POST as catchAllPost } from "../app/api/[...path]/route.ts";
+import { GET as healthGet } from "../app/health/route.ts";
 import { clearCache } from "../lib/cache.ts";
 import { clearRateLimits } from "../lib/rate-limit.ts";
 import { loadRwaList } from "../lib/rwa.ts";
@@ -117,6 +118,17 @@ test("an unknown path and a known path with another method answer 404 NOT_FOUND 
     const res = await answer(await app.request(req));
     assert.deepEqual(res, { status: 404, cacheControl: "no-store", body: { error: { code: "NOT_FOUND", message: "No such route" } } });
   }
+});
+
+test("GET /health answers 200 { ok: true } with no-store, with no limit and no network call", async () => {
+  for (let i = 0; i < 150; i++) {
+    const res = await answer(await app.request(new Request("http://localhost/health", { headers: { "x-forwarded-for": "198.51.100.250" } })));
+    assert.deepEqual(res, { status: 200, cacheControl: "no-store", body: { ok: true } });
+  }
+});
+
+test("the Next /health route answers from the Hono app", async () => {
+  assert.deepEqual(await answer(await healthGet(new Request("http://localhost/health"))), { status: 200, cacheControl: "no-store", body: { ok: true } });
 });
 
 test("the Next catch-all passes a GET and a POST through to the Hono app", async () => {
