@@ -17,6 +17,7 @@ import {
   SIGNED_OUT,
   UNFINISHED,
   WALLET_CHANGED,
+  balancesOf,
   buyPlan,
   orderOf,
   planRows,
@@ -698,4 +699,13 @@ test("an order with no confirmed amount stops before the signature and shows its
   assert.deepEqual(h.steps.at(-1), { kind: "moved", out: "51912" });
   assert.equal(h.signed.length, 0);
   assert.equal(h.executes().length, 0);
+});
+
+test("the brand balances change with a trade and not with a price", () => {
+  const before = balancesOf([HOLDING], "coca-cola");
+  assert.equal(before, `${MINT}:200000`);
+  assert.equal(balancesOf([{ ...HOLDING, valueUsd: 25, pnlUsd: 3 }], "coca-cola"), before);
+  assert.notEqual(balancesOf([{ ...HOLDING, rawAmount: "250000" }], "coca-cola"), before);
+  assert.notEqual(balancesOf([], "coca-cola"), before);
+  assert.equal(balancesOf([HOLDING], "apple"), "");
 });

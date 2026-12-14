@@ -343,6 +343,17 @@ export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promi
   };
 }
 
+/**
+ * The raw balances of `holdings` in the brand `rwaId` as one text. A trade changes it, and a price change does not, so a wallet
+ * answer with the same text still shows the balance from before the trade.
+ */
+export function balancesOf(holdings: Holding[], rwaId: string): string {
+  return holdings
+    .filter((h) => h.rwaId === rwaId)
+    .map((h) => `${h.mint}:${h.rawAmount}`)
+    .join(",");
+}
+
 /** `navigator.locks`, or null when the browser has none. */
 export function browserLocks(): Locks | null {
   return typeof navigator !== "undefined" && navigator.locks ? navigator.locks : null;

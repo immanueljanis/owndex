@@ -3,6 +3,7 @@ import type { BestResult } from "../../../lib/best.ts";
 import type { BrandResponse } from "../../../lib/brand.ts";
 import type { WalletView, Holding } from "../../../lib/wallet.ts";
 import { api, type ApiError } from "../../../lib/client/api.ts";
+import { balancesOf } from "../../../lib/client/trade.ts";
 
 export type BrandState = { status: "loading" } | { status: "ok"; brand: BrandResponse } | { status: "error"; error: ApiError };
 
@@ -87,27 +88,37 @@ const WALLET_FRESH_MS = 31000;
 /**
  * The holding of the wallet in this brand, or null when signed out, when it holds none, or while it loads.
  * The server lists only holdings with a balance, most valuable first, so the first one of the brand is the one to sell.
- * `reload` asks for the wallet now and again after `WALLET_FRESH_MS`, as after a trade.
+ * `reload` asks for the wallet now and again after `WALLET_FRESH_MS`, as after a trade. `updating` is true from `reload` until a
+ * wallet answer shows other balances in this brand than before the reload, or until the later answer arrives. Until then the
+ * holding can still show the balance from before the trade.
  */
-export function useHolding(address: string | null, rwaId: string): { holding: Holding | null; reload(): void } {
+export function useHolding(address: string | null, rwaId: string): { holding: Holding | null; reload(): void; updating: boolean } {
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [before, setBefore] = useState<string | null>(null);
   useEffect(() => {
     if (!address) return;
     let live = true;
-    const load = () =>
+    const load = (last: boolean) =>
       api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
-        if (live) setWallet(r.ok ? r.data : null);
+        if (!live) return;
+        setWallet(r.ok ? r.data : null);
+        if (last) setBefore(null);
       });
-    void load();
-    const later = attempt > 0 ? setTimeout(load, WALLET_FRESH_MS) : undefined;
+    void load(false);
+    const later = attempt > 0 ? setTimeout(() => void load(true), WALLET_FRESH_MS) : undefined;
     return () => {
       live = false;
       clearTimeout(later);
     };
   }, [address, attempt]);
+  const mine = wallet?.address === address ? wallet : null;
   return {
-    holding: (wallet?.address === address ? wallet : null)?.holdings.find((h) => h.rwaId === rwaId) ?? null,
-    reload: () => setAttempt((n) => n + 1),
+    holding: mine?.holdings.find((h) => h.rwaId === rwaId) ?? null,
+    updating: before !== null && balancesOf(mine?.holdings ?? [], rwaId) === before,
+    reload: () => {
+      setBefore(balancesOf(mine?.holdings ?? [], rwaId));
+      setAttempt((n) => n + 1);
+    },
   };
 }

@@ -11,9 +11,9 @@ import { useTrade, type Trade } from "./useTrade.ts";
 
 const QUICK_AMOUNTS = [1, 5, 10];
 
-type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; onTraded(): void };
+type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; updating: boolean; onTraded(): void };
 
-function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "onTraded"> & { trade: Trade }) {
+function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "updating" | "onTraded"> & { trade: Trade }) {
   const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
@@ -77,7 +77,8 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
   );
 }
 
-function SellForm({ brand, holding, trade }: { brand: BrandResponse; holding: Holding; trade: Trade }) {
+/** The sell side. While `updating`, the holding can still show the balance from before the last trade, so Sell is off. */
+function SellForm({ brand, holding, updating, trade }: { brand: BrandResponse; holding: Holding; updating: boolean; trade: Trade }) {
   const [fraction, setFraction] = useState<number>(1);
   const plan = holding.sellOptions.find((o) => o.fraction === fraction);
   const percent = `${Math.round(fraction * 100)}%`;
@@ -126,8 +127,8 @@ function SellForm({ brand, holding, trade }: { brand: BrandResponse; holding: Ho
         <Fee />
       </div>
       <div className="bp-msg">{plan.tooSmall && <p className="note warn">{`The smallest sale is $${brand.order.minUsd.toLocaleString("en-US")}, or sell all of it.`}</p>}</div>
-      <button type="button" className="btn tr-go sell" disabled={plan.tooSmall} onClick={() => trade.onSell(fraction, holding)}>
-        {plan.valueUsd !== null ? `Sell ${usd(plan.valueUsd)}` : `Sell ${percent}`}
+      <button type="button" className="btn tr-go sell" disabled={plan.tooSmall || updating} onClick={() => trade.onSell(fraction, holding)}>
+        {updating ? "Updating your balance…" : plan.valueUsd !== null ? `Sell ${usd(plan.valueUsd)}` : `Sell ${percent}`}
       </button>
       <p className="tr-foot">Next, you approve it in your wallet. It takes a few seconds.</p>
     </>
@@ -140,7 +141,7 @@ function SellForm({ brand, holding, trade }: { brand: BrandResponse; holding: Ho
  * The buttons call `useTrade`: a signed-out user is asked to sign in, a signed-in user gets the confirm sheet.
  * The sheet also shows on a brand that no version trades, so a swap that a reload left can finish there. `onTraded` runs when a swap lands.
  */
-export function OrderPanel({ brand, text, onText, best, holding, onTraded }: Props) {
+export function OrderPanel({ brand, text, onText, best, holding, updating, onTraded }: Props) {
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const trade = useTrade(brand, onTraded);
   if (!brand.tradable) {
@@ -165,7 +166,7 @@ export function OrderPanel({ brand, text, onText, best, holding, onTraded }: Pro
           </button>
         </div>
       )}
-      {selling ? <SellForm brand={brand} holding={holding} trade={trade} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} trade={trade} />}
+      {selling ? <SellForm brand={brand} holding={holding} updating={updating} trade={trade} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} trade={trade} />}
       <TradeSheet trade={trade} />
     </aside>
   );
