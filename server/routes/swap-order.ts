@@ -10,7 +10,7 @@ import { createOrder, realSwapDeps, type OrderInput } from "../../lib/swap.ts";
  */
 export async function POST(req: Request): Promise<Response> {
   try {
-    enforceRateLimit(req, "swap-order", 20, 3600000);
+    await enforceRateLimit(req, "swap-order", 20, 3600000);
     const input = await readStringFields(req, ["wallet", "side", "mint", "amount"]);
     return json(await createOrder(input as OrderInput, realSwapDeps()));
   } catch (err) {

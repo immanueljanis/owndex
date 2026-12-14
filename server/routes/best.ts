@@ -11,7 +11,7 @@ import { getMintInfo } from "../../lib/solana.ts";
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
-    enforceUpstreamLimit(req);
+    await enforceUpstreamLimit(req);
     const { id } = await ctx.params;
     const usd = new URL(req.url).searchParams.get("usd") ?? "";
     return json(await getBest(id, usd, { getBrand, quote, getMintInfo }));

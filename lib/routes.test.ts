@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { brandAnswers } from "./brand.ts";
 import { clearCache } from "./cache.ts";
 import { DAY_MS } from "./parse.ts";
-import { clearRateLimits, rateLimit } from "./rate-limit.ts";
+import { clearRateLimits, rateWindows } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
 import { POST as ask } from "../server/routes/ask.ts";
 import { GET as best } from "../server/routes/best.ts";
@@ -185,7 +185,7 @@ test("a call that the shared upstream limit refuses spends no unit of the own da
   for (const name of ["ask", "news"]) {
     const route = UPSTREAM_ROUTES.find((r) => r.name === name)!;
     for (let i = 0; i < 5; i++) assert.equal((await route.call(from("203.0.113.10"))).status, 429, name);
-    assert.equal(rateLimit(`${name}-day:203.0.113.10`, 1, DAY_MS, Date.now()), true, name);
+    assert.equal(await rateWindows().take(`${name}-day:203.0.113.10`, 1, DAY_MS, Date.now()), true, name);
   }
   assert.equal(networkCalls, 0);
 });
@@ -193,18 +193,18 @@ test("a call that the shared upstream limit refuses spends no unit of the own da
 test("a call inside every limit spends one unit of the own day limit and one of the shared day limit", async () => {
   const askRoute = UPSTREAM_ROUTES.find((route) => route.name === "ask")!;
   assert.equal((await askRoute.call(from("203.0.113.11"))).status, 400);
-  assert.equal(rateLimit("ask-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
-  assert.equal(rateLimit("upstream-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
+  assert.equal(await rateWindows().take("ask-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
+  assert.equal(await rateWindows().take("upstream-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
 });
 
 test("brand and best have no limit of their own: the shared limit is their limit", async () => {
   for (const name of ["brand", "best"]) {
     const route = UPSTREAM_ROUTES.find((r) => r.name === name)!;
     assert.equal((await route.call(from("203.0.113.12"))).status, 400);
-    assert.equal(rateLimit(`${name}:203.0.113.12`, 1, 60000, Date.now()), true, name);
+    assert.equal(await rateWindows().take(`${name}:203.0.113.12`, 1, 60000, Date.now()), true, name);
   }
-  assert.equal(rateLimit("upstream:203.0.113.12", 1, 60000, Date.now()), false);
-  assert.equal(rateLimit("upstream-day:203.0.113.12", 1, DAY_MS, Date.now()), false);
+  assert.equal(await rateWindows().take("upstream:203.0.113.12", 1, 60000, Date.now()), false);
+  assert.equal(await rateWindows().take("upstream-day:203.0.113.12", 1, DAY_MS, Date.now()), false);
 });
 
 function fixtureText(name: string): string {

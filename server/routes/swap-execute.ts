@@ -9,7 +9,7 @@ import { executeOrder, realSwapDeps } from "../../lib/swap.ts";
  */
 export async function POST(req: Request): Promise<Response> {
   try {
-    enforceRateLimit(req, "swap-execute");
+    await enforceRateLimit(req, "swap-execute");
     const input = await readStringFields(req, ["requestId", "signedTransaction"]);
     return json(await executeOrder(input, realSwapDeps()));
   } catch (err) {

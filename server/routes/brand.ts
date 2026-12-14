@@ -8,7 +8,7 @@ import { enforceUpstreamLimit } from "../../lib/rate-limit.ts";
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
-    enforceUpstreamLimit(req);
+    await enforceUpstreamLimit(req);
     const { id } = await ctx.params;
     return json(brandResponse(await getBrand(id)));
   } catch (err) {

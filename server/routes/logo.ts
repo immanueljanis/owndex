@@ -22,7 +22,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
     const { slug } = await ctx.params;
     const svg = await getLogo(slug, new URL(req.url).searchParams.get("color"), {
       beforeFetch: async () => {
-        enforceRateLimit(req, "logo", 60);
+        await enforceRateLimit(req, "logo", 60);
         await enforceBudget("logo-cdn", 300, 60000);
       },
     });

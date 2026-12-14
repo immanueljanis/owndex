@@ -1,5 +1,4 @@
-import pg from "pg";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { database, failureCode, schemaOnce, type Db, type Sql } from "./db.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
 
@@ -25,20 +24,6 @@ export type DayCounts = {
  */
 export type MemoryDayCounts = DayCounts & { size(): number; clear(): void };
 
-/**
- * The one query call that the PostgreSQL store needs. A `pg.Pool`, a `pg.PoolClient` and a PGlite transaction all
- * have it.
- */
-export type Sql = { query(text: string, params?: unknown[]): Promise<{ rows: unknown[] }> };
-
-/**
- * A database for the PostgreSQL store: plain queries, and `transaction`, which commits when `run` resolves and rolls
- * back and rethrows when it rejects. `poolDb` wraps a `pg.Pool`. A PGlite instance has this shape as it is.
- */
-export type Db = Sql & { transaction<T>(run: (tx: Sql) => Promise<T>): Promise<T> };
-
-const SCHEMA =
-  "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))";
 const TAKE =
   "INSERT INTO daily_counts (day, key, count) VALUES ($1, $2, 1) ON CONFLICT (day, key) DO UPDATE SET count = daily_counts.count + 1 WHERE daily_counts.count < $3 RETURNING count";
 const GIVE_BACK = "UPDATE daily_counts SET count = count - 1 WHERE day = $1 AND key = $2 AND count > 0 RETURNING count";
@@ -48,39 +33,11 @@ const CLEANUP = "DELETE FROM daily_counts WHERE day < $1";
 const CLEANUP_INTERVAL_MS = 3600000;
 const KEEP_DAYS = 2;
 const FULL = Symbol("limit reached");
-const MISSING_TABLE = "42P01";
 
 /**
  * The largest limit the `integer` column can compare. An "effectively no cap" setting such as 10000000000 counts as this.
  */
 export const MAX_LIMIT = 2147483647;
-
-/**
- * The options of the one pool of the process. `statement_timeout` stops a slow statement on the server, and
- * `query_timeout` stops the wait on the client when the server or the network does not answer, so a stalled database
- * gives BUSY and frees its client. `keepAlive` finds a dropped connection. A session idle inside a transaction for
- * 5 s ends, so a stuck client cannot hold a row lock.
- */
-export const POOL_OPTIONS = {
-  max: 5,
-  connectionTimeoutMillis: 5000,
-  idleTimeoutMillis: 30000,
-  statement_timeout: 5000,
-  query_timeout: 5000,
-  idle_in_transaction_session_timeout: 5000,
-  keepAlive: true,
-} satisfies pg.PoolConfig;
-
-/**
- * Fixed words for the pg and pg-pool errors that carry no code, so a log line tells the capacity failures apart.
- */
-const KNOWN_FAILURES: [text: string, word: string][] = [
-  ["timeout exceeded when trying to connect", "pool-timeout"],
-  ["Connection terminated due to connection timeout", "connect-timeout"],
-  ["Connection terminated", "connection-lost"],
-  ["Client has encountered a connection error", "connection-error"],
-  ["Query read timeout", "query-timeout"],
-];
 
 /**
  * The UTC date of a time in ms, as `YYYY-MM-DD`.
@@ -95,13 +52,6 @@ export function utcDay(now: number): string {
  */
 function logFailure(step: string, err: unknown): void {
   console.error(`counts: ${step} failed (${failureCode(err)})`);
-}
-
-function failureCode(err: unknown): string {
-  if (!(err instanceof Error)) return typeof err;
-  const code = (err as { code?: unknown }).code;
-  if (code !== undefined) return String(code);
-  return KNOWN_FAILURES.find(([text]) => err.message.includes(text))?.[1] ?? err.name;
 }
 
 /**
@@ -146,8 +96,8 @@ export function memoryDayCounts(): MemoryDayCounts {
 }
 
 /**
- * The PostgreSQL store, in the table `daily_counts`, which the first call creates when it does not exist (a failed
- * create runs again on the next call, and so does the create after a take finds the table missing, SQLSTATE 42P01).
+ * The PostgreSQL store, in the table `daily_counts` of the schema steps (`SCHEMA_STEPS` in lib/db.ts), which the first
+ * call applies (`schemaOnce`: failed steps run again on the next call).
  * `take` of one key is that one statement, atomic on its own. `take` of more keys runs one transaction: for each key
  * in sorted order, one `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit RETURNING count`. The row lock of each key holds until the end of the transaction, so parallel takes of one
  * key wait for each other and never pass its limit together. A key that returns no row is full: the transaction rolls
@@ -158,13 +108,8 @@ export function memoryDayCounts(): MemoryDayCounts {
  * clock, without waiting; a failed delete logs one line.
  */
 export function pgDayCounts(db: Db): DayCounts {
-  let schema: Promise<unknown> | undefined;
+  const ready = schemaOnce(db);
   let cleanedAt = Number.NEGATIVE_INFINITY;
-  const ready = () =>
-    (schema ??= db.query(SCHEMA).catch((err: unknown) => {
-      schema = undefined;
-      throw err;
-    }));
   const cleanup = (day: string) => {
     const now = Date.now();
     if (now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS) return;
@@ -195,7 +140,6 @@ export function pgDayCounts(db: Db): DayCounts {
         });
       } catch (err) {
         if (err === FULL) return false;
-        if ((err as { code?: unknown }).code === MISSING_TABLE) schema = undefined;
         logFailure("take", err);
         throw new AppError("BUSY", "Service is busy, try again later");
       }
@@ -209,57 +153,18 @@ export function pgDayCounts(db: Db): DayCounts {
   };
 }
 
-/**
- * Wraps a `pg.Pool` as a `Db`. A transaction takes one client: BEGIN, `run`, COMMIT; on any error ROLLBACK and
- * rethrow. A client whose ROLLBACK fails is destroyed, not put back in the pool. While the client is checked out, an
- * error event of its connection logs one line and marks the client broken, so the release destroys it. The listener is
- * removed before the release.
- */
-export function poolDb(pool: pg.Pool): Db {
-  return {
-    query: (text, params) => pool.query(text, params),
-    async transaction(run) {
-      const client = await pool.connect();
-      let broken: Error | undefined;
-      const onError = (err: Error) => {
-        broken = err;
-        logFailure("connection", err);
-      };
-      client.on("error", onError);
-      try {
-        await client.query("BEGIN");
-        const result = await run(client);
-        await client.query("COMMIT");
-        return result;
-      } catch (err) {
-        await client.query("ROLLBACK").catch((rollbackErr: Error) => {
-          broken = rollbackErr;
-        });
-        throw err;
-      } finally {
-        client.off("error", onError);
-        client.release(broken);
-      }
-    },
-  };
-}
-
 const memory = memoryDayCounts();
 let shared: DayCounts | undefined;
 
 /**
- * The day counts of this process. With `DATABASE_URL` set: the PostgreSQL store on one module-level `pg.Pool` with
- * `POOL_OPTIONS`, made at the first call.
- * Without it in production (`NODE_ENV=production`): CONFIG_MISSING. Without it elsewhere: one store in process memory,
- * so `npm run dev` and the tests need no database.
- * An error of an idle pool connection logs one line and does not stop the process.
+ * The day counts of this process: the PostgreSQL store on the process database (`database()`), made at the first
+ * call, or one store in process memory when there is no database outside production. Without `DATABASE_URL` in
+ * production: CONFIG_MISSING.
  */
 export function dayCounts(): DayCounts {
-  if (!optionalEnv("DATABASE_URL") && optionalEnv("NODE_ENV") !== "production") return memory;
-  if (shared) return shared;
-  const pool = new pg.Pool({ connectionString: requireEnv("DATABASE_URL"), ...POOL_OPTIONS });
-  pool.on("error", (err) => logFailure("idle connection", err));
-  shared = pgDayCounts(poolDb(pool));
+  const db = database();
+  if (!db) return memory;
+  shared ??= pgDayCounts(db);
   return shared;
 }
 

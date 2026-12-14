@@ -7,7 +7,7 @@ import { app } from "./app.ts";
 import { GET as catchAllGet, POST as catchAllPost } from "../app/api/[...path]/route.ts";
 import { GET as healthGet } from "../app/health/route.ts";
 import { clearCache } from "../lib/cache.ts";
-import { clearRateLimits, rateLimit } from "../lib/rate-limit.ts";
+import { clearRateLimits, rateWindows } from "../lib/rate-limit.ts";
 import { loadRwaList } from "../lib/rwa.ts";
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -153,21 +153,21 @@ for (const row of OVERSIZED) {
   test(`${row.path} refuses a declared ${row.size} bytes as INVALID_INPUT before the route runs`, async () => {
     const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.251", true)));
     assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
-    assert.equal(rateLimit(`${row.limitKey}:198.51.100.251`, 1, 60000, Date.now()), true);
+    assert.equal(await rateWindows().take(`${row.limitKey}:198.51.100.251`, 1, 60000, Date.now()), true);
   });
 
   test(`${row.path} passes ${row.size} bytes of unknown length to the route, which refuses them under its own cap`, async () => {
     const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.249", false)));
     assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
-    assert.equal(rateLimit(`${row.limitKey}:198.51.100.249`, 1, 60000, Date.now()), false);
+    assert.equal(await rateWindows().take(`${row.limitKey}:198.51.100.249`, 1, 60000, Date.now()), false);
   });
 }
 
 test("a body of exactly the app limit reaches the route, which spends its own limit unit", async () => {
   await app.request(upload("/api/swap/order", 64 * 1024, "198.51.100.253", true));
-  assert.equal(rateLimit("swap-order:198.51.100.253", 1, 60000, Date.now()), false);
+  assert.equal(await rateWindows().take("swap-order:198.51.100.253", 1, 60000, Date.now()), false);
   await app.request(upload("/api/detect", 2_200_000, "198.51.100.254", true));
-  assert.equal(rateLimit("detect:198.51.100.254", 1, 60000, Date.now()), false);
+  assert.equal(await rateWindows().take("detect:198.51.100.254", 1, 60000, Date.now()), false);
 });
 
 test("a cross-site request with an oversized body answers 403 FORBIDDEN, not the body error", async () => {
@@ -187,7 +187,7 @@ test("a path with a trailing slash reaches the same route", async () => {
 test("/api/detect takes a body over 64 KB into the route, which reads it under its own limit", async () => {
   const res = await answer(await app.request(upload("/api/detect", 64 * 1024 + 1, "198.51.100.252", true)));
   assert.deepEqual(res.body, { error: { code: "INVALID_INPUT", message: "Body must be JSON" } });
-  assert.equal(rateLimit("detect:198.51.100.252", 1, 60000, Date.now()), false);
+  assert.equal(await rateWindows().take("detect:198.51.100.252", 1, 60000, Date.now()), false);
 });
 
 test("the Next /health route answers from the Hono app", async () => {

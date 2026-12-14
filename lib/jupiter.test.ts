@@ -362,6 +362,11 @@ function setNodeEnv(t: TestContext, value: string): void {
   Object.assign(process.env, { NODE_ENV: value });
 }
 
+/**
+ * A Jupiter execute answer, for the calls that spend no budget and so need no database in production.
+ */
+const EXECUTED = { status: "Success", signature: "5Sig", slot: "1", code: 0, totalInputAmount: "1000000" };
+
 test("Jupiter calls log no key warning outside production, or when a key is set", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const { impl } = fakeFetch(() => Response.json(koxQuote));
@@ -369,7 +374,8 @@ test("Jupiter calls log no key warning outside production, or when a key is set"
   await quote(quoteArgs, { fetch: impl });
   Object.assign(process.env, { NODE_ENV: "production" });
   process.env.JUPITER_API_KEY = "test-jupiter-key";
-  await quote({ ...quoteArgs, amount: 2000000n }, { fetch: impl });
+  await getOrder(orderArgs, { fetch: fakeFetch(() => Response.json(orderBody)).impl });
+  await execute({ signedTransaction: "AQID", requestId: "req-1" }, { fetch: fakeFetch(() => Response.json(EXECUTED)).impl });
   assert.equal(warn.mock.callCount(), 0);
 });
 
@@ -379,7 +385,7 @@ test("the first Jupiter call in production without a key logs one warning for th
   setNodeEnv(t, "production");
   await getOrder(orderArgs, { fetch: impl });
   await getOrder(orderArgs, { fetch: impl });
-  await quote(quoteArgs, { fetch: fakeFetch(() => Response.json(koxQuote)).impl });
+  await execute({ signedTransaction: "AQID", requestId: "req-1" }, { fetch: fakeFetch(() => Response.json(EXECUTED)).impl });
   assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [[NO_KEY_WARNING]]);
 });
 

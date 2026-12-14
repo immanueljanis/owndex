@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { EventEmitter } from "node:events";
-import { POOL_OPTIONS, dayCounts, memoryDayCounts, pgDayCounts, poolDb, resetDayCounts, type DayCounts, type Db, type Sql } from "./counts.ts";
+import { dayCounts, memoryDayCounts, pgDayCounts, resetDayCounts, type DayCounts } from "./counts.ts";
+import { poolDb, type Db, type Sql } from "./db.ts";
 
 const DAY = "2026-12-14";
 const NEXT_DAY = "2026-12-15";
@@ -19,7 +19,7 @@ after(async () => {
 });
 
 async function fresh(db: PGlite): Promise<void> {
-  await db.exec("DROP TABLE IF EXISTS daily_counts");
+  await db.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
 }
 
 const stores: { name: string; open(): Promise<DayCounts>; reopen?(): DayCounts }[] = [
@@ -138,19 +138,20 @@ test("the PostgreSQL store deletes a row when its give back reaches 0", async ()
   assert.deepEqual(await rows(), []);
 });
 
-test("a one-key take is one statement with no transaction", async () => {
+test("a one-key take is one statement with no transaction, and only the first take runs the schema steps", async () => {
+  await fresh(direct);
   const statements: string[] = [];
+  let transactions = 0;
   const db: Db = {
-    query: async (text) => {
-      statements.push(text.split(" ")[0]);
-      return { rows: [{ count: 1 }] };
-    },
-    transaction: async () => {
-      throw new Error("no transaction expected");
-    },
+    query: (text, params) => (statements.push(text.split(" ")[0]), direct.query(text, params)),
+    transaction: (run) => (transactions++, direct.transaction(run)),
   };
-  assert.equal(await pgDayCounts(db).take(DAY, [["budget:coingecko-day", 9]]), true);
-  assert.deepEqual(statements, ["CREATE", "DELETE", "INSERT"]);
+  const store = pgDayCounts(db);
+  assert.equal(await store.take(DAY, [["budget:coingecko-day", 9]]), true);
+  assert.deepEqual([statements, transactions], [["DELETE", "INSERT"], 1]);
+  statements.length = 0;
+  assert.equal(await store.take(DAY, [["budget:coingecko-day", 9]]), true);
+  assert.deepEqual([statements, transactions], [["INSERT"], 1]);
 });
 
 test("a failed take logs a fixed word for a pool timeout, a lost connection and a query timeout", async (t) => {
@@ -177,40 +178,16 @@ test("a failed take logs a fixed word for a pool timeout, a lost connection and 
   );
 });
 
-test("the pool has a client-side query timeout, keep-alive and an idle-in-transaction limit", () => {
-  assert.equal(POOL_OPTIONS.query_timeout, 5000);
-  assert.equal(POOL_OPTIONS.statement_timeout, 5000);
-  assert.equal(POOL_OPTIONS.keepAlive, true);
-  assert.equal(POOL_OPTIONS.idle_in_transaction_session_timeout, 5000);
-  assert.equal(POOL_OPTIONS.connectionTimeoutMillis, 5000);
-});
-
-test("poolDb logs an error of a checked-out client, destroys it and removes its listener on release", async (t) => {
-  const log = t.mock.method(console, "error", () => {});
-  const released: unknown[] = [];
-  const lost = new Error("Connection terminated unexpectedly");
-  const client = Object.assign(new EventEmitter(), {
-    query: async () => ({ rows: [] }),
-    release: (err?: unknown) => released.push(err),
-  });
-  const db = poolDb({ connect: async () => client } as unknown as pg.Pool);
-  await db.transaction(async () => {
-    client.emit("error", lost);
-  });
-  assert.equal(client.listenerCount("error"), 0);
-  assert.deepEqual(released, [lost]);
-  assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), ["counts: connection failed (connection-lost)"]);
-});
-
 /**
- * A database that records the key of each statement and answers like an empty table: the take statement returns a row.
+ * A database that records the key of each statement of a day and answers like an empty table: the take statement
+ * returns a row, and the schema steps find every step applied.
  */
 function recording(): { db: Db; keys: string[] } {
   const keys: string[] = [];
   const tx: Sql = {
     query: async (_text, params) => {
-      keys.push(String(params?.[1]));
-      return { rows: [{ count: 1 }] };
+      if (params?.[0] === DAY) keys.push(String(params[1]));
+      return { rows: [{ count: 1, name: "schema_steps", id: Number.POSITIVE_INFINITY }] };
     },
   };
   return { db: { query: async () => ({ rows: [] }), transaction: (run) => run(tx) }, keys };
@@ -246,7 +223,7 @@ test("a PostgreSQL store whose database fails throws BUSY on take, and give back
   );
 });
 
-test("a failed take inside the transaction rolls back and throws BUSY, and a failed table create runs again", async (t) => {
+test("a failed take inside the transaction rolls back and throws BUSY, and failed schema steps run again", async (t) => {
   t.mock.method(console, "error", () => {});
   await fresh(direct);
   let failCreate = true;
@@ -254,9 +231,11 @@ test("a failed take inside the transaction rolls back and throws BUSY, and a fai
   const flaky: Db = {
     query: (text, params) => (failCreate ? Promise.reject(new Error("down")) : direct.query(text, params)),
     transaction: (run) =>
-      direct.transaction((tx) =>
-        run({ query: (text, params) => (failTake && text.startsWith("INSERT") && params?.[1] === "z" ? Promise.reject(new Error("down")) : tx.query(text, params)) }),
-      ),
+      failCreate
+        ? Promise.reject(new Error("down"))
+        : direct.transaction((tx) =>
+            run({ query: (text, params) => (failTake && text.startsWith("INSERT") && params?.[1] === "z" ? Promise.reject(new Error("down")) : tx.query(text, params)) }),
+          ),
   };
   const store = pgDayCounts(flaky);
   await assert.rejects(store.take(DAY, [["a", 1]]), { code: "BUSY" });
@@ -267,17 +246,6 @@ test("a failed take inside the transaction rolls back and throws BUSY, and a fai
   failTake = false;
   assert.equal(await store.take(DAY, [["a", 2]]), true);
   assert.equal(await store.take(DAY, [["a", 2]]), false);
-});
-
-test("a take that finds the table missing creates it again on the next call", async (t) => {
-  t.mock.method(console, "error", () => {});
-  await fresh(direct);
-  const store = pgDayCounts(direct);
-  assert.equal(await store.take(DAY, [["a", 9], ["b", 9]]), true);
-  await direct.exec("DROP TABLE daily_counts");
-  await assert.rejects(store.take(DAY, [["a", 9], ["b", 9]]), { code: "BUSY" });
-  assert.equal(await store.take(DAY, [["a", 9], ["b", 9]]), true);
-  assert.equal(await store.take(DAY, [["a", 1]]), false);
 });
 
 test("the PostgreSQL store deletes rows more than 2 days old, at most once per hour", async (t) => {
@@ -294,28 +262,6 @@ test("the PostgreSQL store deletes rows more than 2 days old, at most once per h
   t.mock.timers.setTime(Date.UTC(2026, 11, 14, 13));
   await store.take(DAY, [["k", 9]]);
   assert.deepEqual(await days(), ["2026-12-12", DAY]);
-});
-
-test("poolDb destroys a client whose ROLLBACK fails and rethrows the first error", async () => {
-  const released: unknown[] = [];
-  const rollbackError = new Error("rollback failed");
-  const client = Object.assign(new EventEmitter(), {
-    query: async (text: string) => {
-      if (text === "ROLLBACK") throw rollbackError;
-      return { rows: [] };
-    },
-    release: (err?: unknown) => released.push(err),
-  });
-  const db = poolDb({ connect: async () => client } as unknown as pg.Pool);
-  const first = new Error("statement failed");
-  await assert.rejects(
-    db.transaction(async () => {
-      throw first;
-    }),
-    first,
-  );
-  assert.equal(await db.transaction(async () => "done"), "done");
-  assert.deepEqual(released, [rollbackError, undefined]);
 });
 
 /**

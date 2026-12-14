@@ -14,8 +14,8 @@ import { loadRwaList } from "../../lib/rwa.ts";
  */
 export async function POST(req: Request): Promise<Response> {
   try {
-    enforceRateLimit(req, "detect", 60);
-    enforceRateLimit(req, "detect-day", 200, DAY_MS);
+    await enforceRateLimit(req, "detect", 60);
+    await enforceRateLimit(req, "detect-day", 200, DAY_MS);
     const body = await readJson(req, DETECT_BODY_BYTES);
     return json(await handleDetect(body, { detect: detectBrand, loadRwaList, getBrand }));
   } catch (err) {

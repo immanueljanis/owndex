@@ -4,7 +4,8 @@ import { createPrivateKey, createPublicKey, randomUUID, sign, verify } from "nod
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { PGlite } from "@electric-sql/pglite";
-import { memoryDayCounts, pgDayCounts, type Db, type MemoryDayCounts } from "./counts.ts";
+import { memoryDayCounts, pgDayCounts, type MemoryDayCounts } from "./counts.ts";
+import type { Db } from "./db.ts";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
@@ -394,12 +395,13 @@ test("createOrder lets exactly 3 of 4 parallel calls from different wallets thro
 });
 
 test("createOrder answers BUSY, asks Jupiter nothing and frees the open slot when the day counts fail", async () => {
+  const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
   const down: Db = {
     query: async () => {
-      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+      throw refused;
     },
     transaction: async () => {
-      throw new Error("not reached");
+      throw refused;
     },
   };
   const { deps, calls } = fake({ maxOpenOrders: 1, counts: pgDayCounts(down) });
