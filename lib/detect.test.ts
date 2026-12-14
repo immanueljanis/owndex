@@ -91,8 +91,8 @@ test("detectBrand returns the structured fields", async () => {
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "claude-opus-5-5");
-  assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(params.fallbacks, "default");
+  assert.ok(!("betas" in params));
+  assert.ok(!("fallbacks" in params));
   assert.equal(params.output_config.effort, "low");
   assert.equal(params.output_config.format.type, "json_schema");
   assert.deepEqual(params.output_config.format.schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
@@ -109,20 +109,6 @@ test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async ()
   await detectBrand(PNG_IMAGE, { client });
   await detectBrand(PNG_IMAGE, { client, model: "claude-sonnet-5-5" });
   assert.deepEqual(calls.map((c) => c.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
-});
-
-test("detectBrand sends server-side fallbacks to an Opus model only", async () => {
-  const { client, calls } = fakeClient(answer(KO_ANSWER));
-  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-haiku-5-5", "claude-sonnet-5-5"]) {
-    await detectBrand(PNG_IMAGE, { client, model });
-  }
-  const sent = calls.map((c) => [c.model, c.betas, c.fallbacks, "betas" in c, "fallbacks" in c]);
-  assert.deepEqual(sent, [
-    ["claude-opus-5-5", ["server-side-fallback-2026-07-01"], "default", true, true],
-    ["claude-opus-5", ["server-side-fallback-2026-07-01"], "default", true, true],
-    ["claude-haiku-5-5", undefined, undefined, false, false],
-    ["claude-sonnet-5-5", undefined, undefined, false, false],
-  ]);
 });
 
 test("detectBrand returns nulls on a refusal", async (t) => {

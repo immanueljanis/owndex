@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getBrand as loadBrand } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
@@ -67,8 +67,7 @@ function toQuestion(input: unknown): { id: string; question: string } {
  * Cost model: each call that passes all checks makes one Claude request with low effort and at most 2048 output tokens
  * (an Opus model counts its thinking tokens toward that limit). It spends one `ask` and one `ai` budget unit, with no
  * cache, so asking the same question twice costs two calls. The brand data comes from `getBrand`, whose 60 second cache
- * keeps a repeated question about one brand from calling CoinGecko again. For an Opus model, a server-side fallback
- * retries a declined request on another model inside the same call, and so inside the same budget unit.
+ * keeps a repeated question about one brand from calling CoinGecko again.
  * Checks run in this order, and each failure stops before the next step: the body (INVALID_INPUT), `ANTHROPIC_API_KEY`
  * (CONFIG_MISSING), the brand (NOT_FOUND for an unknown id, so an unknown id makes no Claude call and spends no
  * budget), then the budgets (BUSY). The key is checked before any budget unit is spent, also with a fake client.
@@ -92,7 +91,6 @@ export async function ask(
     .create({
       model,
       max_tokens: MAX_TOKENS,
-      ...fallbackParams(model),
       output_config: { effort: "low" },
       system: PROMPT,
       messages: [

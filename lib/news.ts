@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet as realCgGet } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
@@ -176,7 +176,6 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: 
       .create({
         model,
         max_tokens: MAX_TOKENS,
-        ...fallbackParams(model),
         ...(container ? { container } : {}),
         output_config: { effort: "low" },
         system: PROMPT,
@@ -328,11 +327,9 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls nothing else.
  * Cost model: a cache miss makes up to 6 CoinGecko calls (2 per version coin id). With 3 CoinGecko items it makes no
  * Claude call, needs no ANTHROPIC_API_KEY and spends no `news` or `ai` unit. Otherwise it makes one Claude call with up to
- * 3 paid web searches. A `pause_turn` adds at most one continuation call, and `max_uses` counts per call, so without
- * fallbacks the worst case is 2 calls and 6 searches. Each call spends one `news` and one `ai` budget unit. For an Opus
- * model, a server-side fallback retries a declined call on another model inside the same call, and so inside the same
- * budget unit, and that model can search again. When the continuation finds a budget used up, it throws BUSY and the paid
- * first call is lost.
+ * 3 paid web searches. A `pause_turn` adds at most one continuation call, and `max_uses` counts per call, so the worst
+ * case is 2 calls and 6 searches. Each call spends one `news` and one `ai` budget unit. When the continuation finds a
+ * budget used up, it throws BUSY and the paid first call is lost.
  * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a Claude
  * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
  * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.

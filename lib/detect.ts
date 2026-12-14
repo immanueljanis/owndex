@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, spendAiBudget } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
@@ -130,8 +130,7 @@ function toDetection(text: string): Detection | null {
 /**
  * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
  * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
- * The answer is constrained by a JSON schema (structured outputs). Only a `claude-opus-*` model gets server-side fallbacks
- * (`fallbackParams` in lib/ai.ts).
+ * The answer is constrained by a JSON schema (structured outputs).
  * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
@@ -152,7 +151,6 @@ export async function detectBrand(
     .create({
       model,
       max_tokens: MAX_TOKENS,
-      ...fallbackParams(model),
       output_config: { effort: "low", format: { type: "json_schema", schema: SCHEMA } },
       system: PROMPT,
       messages: [

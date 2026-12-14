@@ -134,11 +134,9 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "claude-opus-5-5");
-  assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(params.fallbacks, "default");
   assert.deepEqual(params.output_config, { effort: "low" });
   assert.equal(params.max_tokens, 2048);
-  for (const field of ["tools", "tool_choice", "thinking", "container"]) assert.ok(!(field in params), field);
+  for (const field of ["tools", "tool_choice", "thinking", "container", "betas", "fallbacks"]) assert.ok(!(field in params), field);
   assert.equal(typeof params.system, "string");
   assert.ok(params.system.includes("Never tell the user to buy or sell."));
   assert.match(params.system, /only from the brand data/);
@@ -306,7 +304,7 @@ test("ask cleans the answer: joins the text blocks, removes invisible characters
   assert.ok(answer.isWellFormed());
 });
 
-test("ask uses ASK_MODEL and sends no betas and no fallbacks to a model that is not Opus", async () => {
+test("ask uses ASK_MODEL and sends no betas and no fallbacks", async () => {
   process.env.ASK_MODEL = "claude-haiku-5-5";
   const { client, calls } = fakeClient(said("Ok."));
   await ask(QUESTION, brandDeps(client).deps);

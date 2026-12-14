@@ -184,8 +184,8 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "claude-opus-5-5");
-  assert.deepEqual(params.betas, ["server-side-fallback-2026-07-01"]);
-  assert.equal(params.fallbacks, "default");
+  assert.ok(!("betas" in params));
+  assert.ok(!("fallbacks" in params));
   assert.deepEqual(params.output_config, { effort: "low" });
   assert.ok(!("tool_choice" in params));
   assert.ok(!("container" in params));
@@ -885,7 +885,7 @@ test("getNews stops at a used-up ai budget", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("getNews uses NEWS_MODEL and sends no fallbacks to a model that is not Opus", async () => {
+test("getNews uses NEWS_MODEL and sends no betas and no fallbacks", async () => {
   process.env.NEWS_MODEL = "claude-haiku-5-5";
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   await getNews("coca-cola", deps(client));

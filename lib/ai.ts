@@ -21,15 +21,6 @@ export function aiClient(timeoutMs: number): Anthropic {
 }
 
 /**
- * The request fields for server-side fallbacks. For a `claude-opus-*` model, `fallbacks: "default"` retries a declined
- * request on the model Anthropic picks for the refusal category. Other models get no `betas` and no `fallbacks` field:
- * Claude Haiku 5.5 has no server-side fallback, and its docs say not to send the parameter.
- */
-export function fallbackParams(model: string) {
-  return model.startsWith("claude-opus-") ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {};
-}
-
-/**
  * Cleans text that a model, a web page or a user wrote before it goes into a response or a prompt. It removes format
  * characters (bidi overrides, zero-width characters) and the whole Unicode tag block U+E0000 to U+E007F, which a model
  * can read although a person sees nothing. It turns each run of whitespace, control characters and line and paragraph
