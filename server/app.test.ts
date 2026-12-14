@@ -7,7 +7,7 @@ import { app } from "./app.ts";
 import { GET as catchAllGet, POST as catchAllPost } from "../app/api/[...path]/route.ts";
 import { GET as healthGet } from "../app/health/route.ts";
 import { clearCache } from "../lib/cache.ts";
-import { clearRateLimits } from "../lib/rate-limit.ts";
+import { clearRateLimits, rateLimit } from "../lib/rate-limit.ts";
 import { loadRwaList } from "../lib/rwa.ts";
 
 type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -125,6 +125,39 @@ test("GET /health answers 200 { ok: true } with no-store, with no limit and no n
     const res = await answer(await app.request(new Request("http://localhost/health", { headers: { "x-forwarded-for": "198.51.100.250" } })));
     assert.deepEqual(res, { status: 200, cacheControl: "no-store", body: { ok: true } });
   }
+});
+
+/**
+ * A POST of `size` bytes from `ip`. With `withLength` it carries a Content-Length header, which the body limit trusts;
+ * without it the body is a stream of unknown length, which the body limit counts chunk by chunk.
+ */
+function upload(path: string, size: number, ip: string, withLength: boolean): Request {
+  const body = "x".repeat(size);
+  const headers: Record<string, string> = { "x-forwarded-for": ip };
+  if (withLength) return new Request(`http://localhost${path}`, { method: "POST", body, headers: { ...headers, "content-length": String(size) } });
+  return new Request(`http://localhost${path}`, { method: "POST", body: new Blob([body]).stream(), headers, duplex: "half" } as RequestInit);
+}
+
+const OVERSIZED = [
+  { path: "/api/detect", limitKey: "detect", size: 2_200_001 },
+  { path: "/api/ask", limitKey: "ask", size: 64 * 1024 + 1 },
+  { path: "/api/swap/order", limitKey: "swap-order", size: 64 * 1024 + 1 },
+];
+
+for (const row of OVERSIZED) {
+  for (const withLength of [true, false]) {
+    test(`${row.path} refuses ${row.size} bytes ${withLength ? "with" : "without"} Content-Length as INVALID_INPUT before the route runs`, async () => {
+      const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.251", withLength)));
+      assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
+      assert.equal(rateLimit(`${row.limitKey}:198.51.100.251`, 1, 60000, Date.now()), true);
+    });
+  }
+}
+
+test("/api/detect takes a body over 64 KB into the route, which reads it under its own limit", async () => {
+  const res = await answer(await app.request(upload("/api/detect", 64 * 1024 + 1, "198.51.100.252", true)));
+  assert.deepEqual(res.body, { error: { code: "INVALID_INPUT", message: "Body must be JSON" } });
+  assert.equal(rateLimit("detect:198.51.100.252", 1, 60000, Date.now()), false);
 });
 
 test("the Next /health route answers from the Hono app", async () => {
