@@ -1,0 +1,97 @@
+import { useEffect, useState } from "react";
+import type { BestResult } from "../../../lib/best.ts";
+import type { BrandData } from "../../../lib/brand.ts";
+import type { WalletView, Holding } from "../../../lib/wallet.ts";
+import { api, type ApiError } from "../../../lib/client/api.ts";
+import { holdingFor } from "../../../lib/client/order-view.ts";
+
+export type BrandState = { status: "loading" } | { status: "ok"; brand: BrandData } | { status: "error"; error: ApiError };
+
+const LOADING: BrandState = { status: "loading" };
+
+/** Loads one brand. `retry` loads it again after an error and shows the loading state while it waits. */
+export function useBrand(id: string): { state: BrandState; retry(): void } {
+  const [state, setState] = useState<BrandState>(LOADING);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api<BrandData>(`/api/brand/${encodeURIComponent(id)}`).then((r) => {
+      if (live) setState(r.ok ? { status: "ok", brand: r.data } : { status: "error", error: r.error });
+    });
+    return () => {
+      live = false;
+    };
+  }, [id, attempt]);
+  return {
+    state,
+    retry: () => {
+      setState(LOADING);
+      setAttempt((n) => n + 1);
+    },
+  };
+}
+
+/** Follows `value` after it stays the same for `ms`. The first value passes at once. */
+export function useDebounced<T>(value: T, ms: number): T {
+  const [held, setHeld] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setHeld(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return held;
+}
+
+/**
+ * `best` is the last good answer, kept while a new amount loads, so the page never flashes empty.
+ * `loading` is true until the answer for the current amount arrives or fails. `error` is the plain message of the last failure.
+ */
+export type BestState = { best: BestResult | null; loading: boolean; error: string | null; retry(): void };
+
+type BestSlot = { best: BestResult | null; error: string | null; settled: number | null };
+
+/**
+ * Asks `/api/best` for the amount, 400 ms after the user stops typing. It asks only when `enabled` and the amount is valid.
+ * A late answer for an old amount is dropped. `retry` asks again for the current amount after a failure.
+ */
+export function useBest(id: string, enabled: boolean, usd: number | null): BestState {
+  const wanted = enabled ? usd : null;
+  const debounced = useDebounced(wanted, 400);
+  const [slot, setSlot] = useState<BestSlot>({ best: null, error: null, settled: null });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (debounced === null) return;
+    let live = true;
+    api<BestResult>(`/api/best/${encodeURIComponent(id)}?usd=${debounced}`).then((r) => {
+      if (!live) return;
+      setSlot((s) => (r.ok ? { best: r.data, error: null, settled: debounced } : { best: s.best, error: r.error.message, settled: debounced }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [id, debounced, attempt]);
+  return {
+    best: slot.best,
+    loading: wanted !== null && slot.settled !== wanted,
+    error: slot.error,
+    retry: () => {
+      setSlot((s) => ({ ...s, error: null, settled: null }));
+      setAttempt((n) => n + 1);
+    },
+  };
+}
+
+/** The holding of the wallet in this brand, or null when signed out, when it holds none, or while it loads. */
+export function useHolding(address: string | null, rwaId: string): Holding | null {
+  const [wallet, setWallet] = useState<WalletView | null>(null);
+  useEffect(() => {
+    if (!address) return;
+    let live = true;
+    api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
+      if (live) setWallet(r.ok ? r.data : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [address]);
+  return holdingFor(wallet?.address === address ? wallet : null, rwaId);
+}
