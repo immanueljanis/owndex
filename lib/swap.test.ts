@@ -2317,6 +2317,23 @@ test("the claim of a process that stopped ends with its lease after 3 minutes, a
   assert.equal(calls.execute.length, 1);
 });
 
+test("a settle start deletes the rows of swap orders 7 days after they were made, at most once an hour", async () => {
+  let now = NOW;
+  const { deps } = fake({ now: () => now });
+  await createOrder(buy(), deps);
+  const rows = async () => ((await db.query("SELECT count(*)::int AS n FROM swap_orders")).rows[0] as { n: number }).n;
+  assert.equal(await rows(), 1);
+  now = NOW + 7 * DAY_MS - 1;
+  await settleOrders(deps);
+  assert.equal(await rows(), 1);
+  now = NOW + 7 * DAY_MS;
+  await settleOrders(deps);
+  assert.equal(await rows(), 1);
+  now = NOW + 7 * DAY_MS - 1 + 3600000;
+  await settleOrders(deps);
+  assert.equal(await rows(), 0);
+});
+
 const RPC_URL = "https://rpc.example.test/";
 
 async function withEnv(values: Record<string, string | undefined>, run: () => Promise<void>): Promise<void> {
