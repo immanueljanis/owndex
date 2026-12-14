@@ -245,4 +245,5 @@ test("brand sends the answers computed from the brand data of the same body", as
   assert.deepEqual(answers, brandAnswers(data));
   assert.equal(answers.easy.level, 3);
   assert.equal(answers.ifBought?.stakeUsd, 10);
+  assert.deepEqual(data.order, { minUsd: 1, maxUsd: 10000 });
 });
