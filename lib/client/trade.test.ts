@@ -131,7 +131,7 @@ const KEY = PENDING_KEY + WALLET;
 
 /**
  * A lock manager like `navigator.locks` for one lock name: a request with `ifAvailable` gets null while the lock is held, any
- * other request waits for it until its `signal` aborts.
+ * other request waits for it until its `signal` aborts. As in a browser, a granted callback runs after the call returns.
  */
 function lockManager(): Locks {
   let held: Promise<void> | null = null;
@@ -148,6 +148,7 @@ function lockManager(): Locks {
       let release!: () => void;
       held = new Promise<void>((resolve) => (release = resolve));
       try {
+        await Promise.resolve();
         return await callback({});
       } finally {
         held = null;
@@ -326,6 +327,18 @@ test("an entry of another wallet under this wallet's key reads as none", () => {
   const store = memoryStore();
   store.setItem(KEY, JSON.stringify({ ...keptSwap, wallet: OTHER }));
   assert.equal(readPending(store, WALLET), null);
+});
+
+test("a run stopped before it gets the lock sends nothing, and the next run settles the kept swap", async () => {
+  const h = harness({ execute: [json(200, { ...LANDED, requestId: "req-kept" })] }, { locks: lockManager() });
+  h.store.setItem(KEY, JSON.stringify(keptSwap));
+  const trader = createTrader(h.deps);
+  const first = trader.resume();
+  trader.stop();
+  const second = trader.resume();
+  await Promise.all([first, second]);
+  assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-kept"]);
+  assert.equal(h.steps.at(-1)?.kind, "done");
 });
 
 test("a resume waits for a run that is stopping, then settles the kept swap", async () => {

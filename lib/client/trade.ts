@@ -301,8 +301,8 @@ async function exclusive(locks: Locks | null, wait: boolean, signal: AbortSignal
  * nothing, so a double tap sends one order, and a `start` while another tab holds the lock shows `BUSY_ELSEWHERE` and orders nothing.
  * Both act only on the kept swap of the signed-in wallet. `start` settles that kept swap first and never orders while one is kept.
  * `resume` waits for the lock and settles that kept swap, as after a reload. Each returns false when it did not run. `stop` ends
- * the run now: its request is aborted, it says nothing more, and a kept swap stays kept for a later resume. A stopped run does not
- * block the next one.
+ * the run now: its request is aborted, it says nothing more, and a kept swap stays kept for a later resume. A run stopped before it
+ * gets the lock sends nothing. A stopped run does not block the next one.
  */
 export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promise<boolean>; resume(): Promise<boolean>; stop(): void } {
   let current: { controller: AbortController; kind: "start" | "resume" } | null = null;
@@ -316,7 +316,9 @@ export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promi
     const { signal } = controller;
     const run: Run = { ...deps, signal, onStep: (step) => signal.aborted || deps.onStep(step) };
     try {
-      const ran = await exclusive(deps.locks, kind === "resume", signal, () => body(run));
+      const ran = await exclusive(deps.locks, kind === "resume", signal, async () => {
+        if (!signal.aborted) await body(run);
+      });
       if (!ran) run.onStep({ kind: "error", message: BUSY_ELSEWHERE });
       return ran;
     } catch {
