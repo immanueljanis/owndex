@@ -206,7 +206,7 @@ The server calls DeepSeek for three features: brand detection (`/api/detect`), w
 - An SDK failure answers `UPSTREAM_ERROR` (502). The server log gets the HTTP status only, never the upstream body, the key or the photo.
 - DeepSeek allows 2500 concurrent `deepseek-flash` requests per account. A request over that limit gets 429, which the route answers as `UPSTREAM_ERROR`.
 
-The default model of all three features is `deepseek-flash` (DeepSeek-V4.1-Flash, 1M context). It is the only DeepSeek model that reads images. `deepseek-v4-pro` replaces an image with the text `[Unsupported Image]`, so never set it as `DETECT_MODEL`.
+The default model of all three features is `deepseek-flash` (DeepSeek-V4.1-Flash, 1M context). It is the only DeepSeek model that reads images. `deepseek-v4-pro` replaces an image with the text `[Unsupported Image]`, so never set it as `DETECT_MODEL`. Each feature keeps its own model variable (`DETECT_MODEL`, `NEWS_MODEL`, `ASK_MODEL`), but brand detection needs a model that reads images. `scripts/measure-detect.ts` measures the model of `DETECT_MODEL`, else `deepseek-flash`.
 
 | Feature | Request |
 | --- | --- |

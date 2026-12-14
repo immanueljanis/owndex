@@ -116,11 +116,11 @@ test("detectBrand forces the report_detection tool and returns its input", async
 });
 
 test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async () => {
-  process.env.DETECT_MODEL = "deepseek-v4-pro";
+  process.env.DETECT_MODEL = "test-vision-model";
   const { client, calls } = fakeClient(answer(KO_ANSWER));
   await detectBrand(PNG_IMAGE, { client });
   await detectBrand(PNG_IMAGE, { client, model: "deepseek-flash" });
-  assert.deepEqual(calls.map((c) => c.model), ["deepseek-v4-pro", "deepseek-flash"]);
+  assert.deepEqual(calls.map((c) => c.model), ["test-vision-model", "deepseek-flash"]);
 });
 
 test("detectBrand returns nulls on a refusal", async (t) => {
