@@ -78,6 +78,13 @@ export function storyStep(p: number): number {
   return p < 0.82 ? 3 : 4;
 }
 
+const STORY_AT = [0.25, 0.4, 0.56, 0.73, 0.91];
+
+/** The scroll progress, 0 to 1, in the middle of story step `k`. Step 0 starts after the caption fades in at 0.18. A step out of range gives the nearest step. */
+export function storyAt(k: number): number {
+  return STORY_AT[Math.min(STORY_AT.length - 1, Math.max(0, Math.round(k)))];
+}
+
 /** The brand wall step, 0 to 2, for a scroll progress `p` of 0 to 1. */
 export function wallStep(p: number): number {
   return Math.min(2, Math.floor(clamp01(p) * 3));

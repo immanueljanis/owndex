@@ -229,9 +229,11 @@ export function Hero({ live }: { live: Live }) {
               <DonePane ko={live.ko} own={own} />
             </div>
           </div>
-          <div className="st-prog" aria-hidden="true">
-            {STEPS.map(([n]) => (
-              <i key={n} />
+          <div className="st-prog" role="group" aria-label="Story steps">
+            {STEPS.map(([n, title], k) => (
+              <button type="button" key={n} aria-label={`Step ${k + 1}: ${title}`}>
+                <i />
+              </button>
             ))}
           </div>
         </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { clamp01, storyStep, wallStep } from "../../lib/client/landing.ts";
+import { clamp01, storyAt, storyStep, wallStep } from "../../lib/client/landing.ts";
 
 type Feature = { update: () => void; teardown: () => void };
 
@@ -115,9 +115,16 @@ function setupWall(): Feature {
   return { update, teardown: () => clicks.forEach((off) => off()) };
 }
 
+/** The scroll position where the hero story shows step `k`. */
+function storyTop(story: HTMLElement, k: number): number {
+  const box = story.getBoundingClientRect();
+  return scrollY + box.top + Math.max(1, box.height - innerHeight) * storyAt(k);
+}
+
 /**
  * Drives the hero story from the scroll: the words fade out, the phone comes up, and five steps follow.
  * The sheet on the phone changes its height to fit the pane of the current step.
+ * A click on a step bar scrolls to that step. The bars are hidden, so they take no click or focus, until the caption shows.
  */
 function setupStory(reduce: boolean): Feature {
   const story = document.querySelector<HTMLElement>(".hero-pin");
@@ -132,7 +139,7 @@ function setupStory(reduce: boolean): Feature {
   const grab = story.querySelector<HTMLElement>(".st-grab");
   const panes = [".pane-r", ".pane-b", ".pane-d"].map((selector) => story.querySelector<HTMLElement>(selector));
   const steps = all(story, ".st-step");
-  const dots = all(progress, "i");
+  const dots = all(progress, "button");
   let current = -1;
 
   const fit = () => {
@@ -148,7 +155,11 @@ function setupStory(reduce: boolean): Feature {
     current = step;
     story.setAttribute("data-s", String(step));
     steps.forEach((el, i) => el.classList.toggle("on", i === step));
-    dots.forEach((el, i) => el.classList.toggle("on", i <= step));
+    dots.forEach((el, i) => {
+      el.classList.toggle("on", i <= step);
+      if (i === step) el.setAttribute("aria-current", "step");
+      else el.removeAttribute("aria-current");
+    });
     fit();
   };
 
@@ -172,12 +183,18 @@ function setupStory(reduce: boolean): Feature {
     }
     phone.style.transform = reduce ? "" : `translateY(${((1 - eased) * 80).toFixed(2)}vh) scale(${(0.9 + 0.1 * eased).toFixed(3)})`;
     phone.style.opacity = reduce ? (rise > 0 ? "1" : "0") : "1";
-    const shown = clamp01((p - 0.1) / 0.08).toFixed(3);
-    caption.style.opacity = shown;
-    progress.style.opacity = shown;
+    const shown = clamp01((p - 0.1) / 0.08);
+    caption.style.opacity = shown.toFixed(3);
+    progress.style.opacity = shown.toFixed(3);
+    progress.style.visibility = shown > 0 ? "" : "hidden";
     choose(storyStep(p));
   };
 
+  const clicks = dots.map((el, k) => {
+    const onClick = () => scrollTo({ top: storyTop(story, k), behavior: reduce ? "auto" : "smooth" });
+    el.addEventListener("click", onClick);
+    return () => el.removeEventListener("click", onClick);
+  });
   addEventListener("load", fit);
   addEventListener("resize", fit);
   return {
@@ -185,6 +202,7 @@ function setupStory(reduce: boolean): Feature {
     teardown: () => {
       removeEventListener("load", fit);
       removeEventListener("resize", fit);
+      clicks.forEach((off) => off());
     },
   };
 }
@@ -199,7 +217,7 @@ function startClicks(): () => void {
     const story = document.querySelector<HTMLElement>(".hero-pin");
     if (!story) return;
     event.preventDefault();
-    scrollTo({ top: story.getBoundingClientRect().top + scrollY + (story.offsetHeight - innerHeight) * 0.25, behavior: "smooth" });
+    scrollTo({ top: storyTop(story, 0), behavior: "smooth" });
   };
   document.addEventListener("click", onClick);
   return () => document.removeEventListener("click", onClick);

@@ -326,9 +326,11 @@ body.home .nav{top:12px;left:12px;right:12px}
 .st-n{font:500 12px var(--mono);color:#2F54EB;background:#EAF0FF;padding:4px 9px;border-radius:999px}
 .st-step h3{font:500 clamp(28px,2.6vw,38px)/1.1 var(--font-sans),sans-serif;letter-spacing:-.025em;color:#0B1230;margin:16px 0 12px}
 .st-step p{font-size:15px;line-height:1.6;color:#6A7491;margin:0}
-.st-prog{justify-self:start;display:flex;flex-direction:column;gap:10px}
+.st-prog{justify-self:start;display:flex;flex-direction:column;gap:4px}
+.st-prog button{display:flex;align-items:center;justify-content:center;width:24px;height:44px;padding:0;border:0;background:none;cursor:pointer}
+.st-prog button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:6px}
 .st-prog i{width:6px;height:28px;border-radius:3px;background:#E3E8F3;transition:background .4s,height .4s}
-.st-prog i.on{background:#2F54EB;height:44px}
+.st-prog .on i{background:#2F54EB;height:40px}
 .st-hint{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);font:500 12px var(--font-sans),sans-serif;color:#fff;background:#0A0A0C99;backdrop-filter:blur(8px);padding:7px 12px;border-radius:999px;transition:opacity .4s;white-space:nowrap}
 .st-scan{opacity:0;transition:opacity .5s}
 .st-scan .scx-tag{opacity:0;transform:translate(-50%,8px) scale(.9);transition:opacity .4s .5s,transform .5s .5s cubic-bezier(.2,.8,.2,1);animation:none}
@@ -367,7 +369,7 @@ body.home .nav{top:12px;left:12px;right:12px}
 .hero-pin{position:relative;height:560vh;background:transparent}
 .hero-pin>.sky{position:sticky;top:12px}
 .st-stage{position:absolute;inset:0;height:auto;z-index:3;pointer-events:none;padding:72px 5vw 24px;background:none}
-.st-stage .st-cap,.st-stage .st-phone{pointer-events:auto}
+.st-stage .st-cap,.st-stage .st-phone,.st-stage .st-prog{pointer-events:auto}
 .st-stage .st-cap,.st-stage .st-prog{opacity:0}
 .st-stage .st-phone{width:min(40vh,370px);will-change:transform}
 .st-stage .st-phone>img{filter:drop-shadow(0 30px 40px #04185A59)}
@@ -376,7 +378,8 @@ body.home .nav{top:12px;left:12px;right:12px}
 .st-stage .st-step h3{color:#fff}
 .st-stage .st-step p{color:#E3EEFF}
 .st-stage .st-prog i{background:#FFFFFF40}
-.st-stage .st-prog i.on{background:#fff}
+.st-stage .st-prog .on i{background:#fff}
+.st-stage .st-prog button:not(.on):hover i{background:#FFFFFF99}
 .sky-copy{transition:none;will-change:transform,opacity}
 @media (max-width:900px){.st-stage{padding:64px 20px 20px}}
 .st-sheet{transform:translateY(30%);opacity:0;transition:transform .7s cubic-bezier(.2,.8,.2,1),opacity .4s}
