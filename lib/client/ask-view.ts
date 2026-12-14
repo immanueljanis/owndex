@@ -26,7 +26,7 @@ export type AskView = { kind: "answer"; text: string; credit: boolean } | { kind
 
 /** The plain message of the error codes that the ask route documents. */
 export const ASK_PROBLEMS = {
-  BUSY: "Owndex answered all the questions it can for today. Try again tomorrow.",
+  BUSY: "Owndex cannot take more questions right now. Try again later, or tomorrow if the limit for today is used up.",
   UPSTREAM_ERROR: "We could not get an answer just now. Try again in a moment.",
   INVALID_INPUT: `We could not read that question. Ask it in plain words, in 1 to ${MAX_QUESTION} characters.`,
   CONFIG_MISSING: "Questions are not set up here yet.",
