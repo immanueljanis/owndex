@@ -25,8 +25,11 @@ const TAKE =
   "INSERT INTO rate_windows AS w (key, ends_at, count) VALUES ($1, $3, 1) ON CONFLICT (key) DO UPDATE SET " +
   "count = CASE WHEN w.ends_at <= $2 THEN 1 ELSE w.count + 1 END, ends_at = CASE WHEN w.ends_at <= $2 THEN EXCLUDED.ends_at ELSE w.ends_at END " +
   "WHERE w.ends_at <= $2 OR w.count < $4 RETURNING count";
-const CLEANUP = "DELETE FROM rate_windows WHERE ends_at <= $1";
+const CLEANUP =
+  "WITH ended AS (DELETE FROM rate_windows WHERE key IN (SELECT key FROM rate_windows WHERE ends_at <= $1 LIMIT $2 FOR UPDATE SKIP LOCKED) RETURNING 1) " +
+  "SELECT count(*)::int AS deleted FROM ended";
 const CLEANUP_INTERVAL_MS = 60000;
+const CLEANUP_BATCH = 1000;
 
 function busy(): AppError {
   return new AppError("BUSY", "Service is busy, try again later");
@@ -62,7 +65,8 @@ export function memoryRateWindows(): MemoryRateWindows {
  * one statement, so parallel checks of one key, from one replica or many, wait for each other and never pass the limit
  * together. `now` comes from the clock of the replica that checks, so replicas share a window only as well as their
  * clocks agree. Windows that ended are deleted from the check path at most once per minute (by `now`), without
- * waiting; a failed delete logs one line. A failed check logs one line with the error code and throws BUSY.
+ * waiting, in batches of 1000 rows (`deleteEnded`); a failed delete logs one line. A failed check logs one line with
+ * the error code and throws BUSY.
  */
 export function pgRateWindows(db: Db): RateWindows {
   const ready = schemaOnce(db);
@@ -70,7 +74,7 @@ export function pgRateWindows(db: Db): RateWindows {
   const cleanup = (now: number) => {
     if (now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS) return;
     cleanedAt = now;
-    db.query(CLEANUP, [now]).catch((err: unknown) => console.error(`rate: cleanup failed (${failureCode(err)})`));
+    deleteEnded(db, now).catch((err: unknown) => console.error(`rate: cleanup failed (${failureCode(err)})`));
   };
   return {
     async take(key, limit, windowMs, now) {
@@ -84,6 +88,16 @@ export function pgRateWindows(db: Db): RateWindows {
       }
     },
   };
+}
+
+/**
+ * Deletes the windows that ended at `now` in batches of `CLEANUP_BATCH` rows, one short statement each, until a
+ * batch deletes fewer rows. A batch reads the index on `ends_at` and skips a row that a check holds, so it never waits
+ * for a check and never holds many row locks.
+ */
+async function deleteEnded(db: Db, now: number): Promise<void> {
+  let deleted = CLEANUP_BATCH;
+  while (deleted === CLEANUP_BATCH) [{ deleted }] = (await db.query(CLEANUP, [now, CLEANUP_BATCH])).rows as { deleted: number }[];
 }
 
 const memory = memoryRateWindows();

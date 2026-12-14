@@ -286,7 +286,7 @@ test("the PostgreSQL table is UNLOGGED, and a check after the first is one state
   };
   const store = pgRateWindows(db);
   assert.equal(await store.take("k", 9, 60000, 0), true);
-  assert.deepEqual([statements, transactions], [["DELETE", "INSERT"], 1]);
+  assert.deepEqual([statements, transactions], [["WITH", "INSERT"], 1]);
   statements.length = 0;
   assert.equal(await store.take("k", 9, 60000, 1), true);
   assert.deepEqual([statements, transactions], [["INSERT"], 1]);
@@ -304,6 +304,24 @@ test("the PostgreSQL store deletes ended windows from the check path at most onc
   assert.deepEqual(await keys(), ["a", "b", "c"]);
   await store.take("d", 9, 1000, 60000);
   assert.deepEqual(await keys(), ["b", "c", "d"]);
+});
+
+test("the PostgreSQL store deletes ended windows in batches of 1000 rows through the index on ends_at", async () => {
+  await fresh(direct);
+  const batches: string[] = [];
+  const db: Db = {
+    query: (text, params) => (text.startsWith("WITH ended") && batches.push(text), direct.query(text, params)),
+    transaction: (run) => direct.transaction(run),
+  };
+  const store = pgRateWindows(db);
+  assert.equal(await store.take("open", 9, 600000, 0), true);
+  await direct.query("INSERT INTO rate_windows (key, ends_at, count) SELECT 'ended:' || n, 1000, 1 FROM generate_series(1, 2500) AS n");
+  assert.equal(await store.take("open", 9, 600000, 60000), true);
+  for (let i = 0; i < 100 && batches.length < 4; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(batches.length, 4);
+  assert.deepEqual((await direct.query("SELECT key FROM rate_windows")).rows, [{ key: "open" }]);
+  const [index] = (await direct.query<{ indexdef: string }>("SELECT indexdef FROM pg_indexes WHERE indexname = 'rate_windows_ends'")).rows;
+  assert.match(index.indexdef, /ON public\.rate_windows USING btree \(ends_at\)/);
 });
 
 test("while PostgreSQL fails, a per-address limit counts in process memory with one log line per check, and a budget fails closed", async (t) => {
