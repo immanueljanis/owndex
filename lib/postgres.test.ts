@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -80,9 +80,9 @@ before(async () => {
   await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
 });
 
-after(async () => {
-  await Promise.all(sessions.map((client) => client.end().catch(() => {})));
-  await Promise.all(pools.map((pool) => pool.end()));
+afterEach(async () => {
+  await Promise.all(sessions.splice(0).map((client) => client.end().catch(() => {})));
+  await Promise.all(pools.splice(0).map((pool) => pool.end()));
 });
 
 test("two replicas that start together apply each schema step once", options, async () => {
