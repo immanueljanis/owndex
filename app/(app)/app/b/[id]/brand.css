@@ -51,6 +51,10 @@
 .ts-res{text-align:center;padding:2px 0}
 .ts-res .sub{margin-bottom:10px}
 .ts-res .tr-rows{text-align:left;margin-bottom:4px}
+.ts-dlg{width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;color:inherit}
+.ts-dlg:not([open]){display:none}
+.ts-dlg::backdrop{background:none}
+.ts-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .ts button:focus-visible,.ts a:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
 
 .bp-sk-head{height:68px}

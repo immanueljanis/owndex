@@ -1,11 +1,13 @@
 "use client";
 
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { MOVED, planRows, type SwapLabel, type TradeStep } from "../../../lib/client/trade.ts";
 import type { Trade } from "./useTrade.ts";
 
 const TITLE_ID = "trade-sheet-title";
+const FAILED_TITLE = "The swap did not go through";
+const FAILED_LINE = "It reached Solana but failed there. Your money did not move.";
 
 const CHECK = (
   <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -64,7 +66,7 @@ function Rows({ rows }: { rows: Array<[string, string]> }) {
 
 function Result({ dot, title, line, children }: { dot: "ok" | "no"; title: string; line: string; children: ReactNode }) {
   return (
-    <div className="ts-res" role="status">
+    <div className="ts-res">
       <div className={dot === "ok" ? "okdot" : "okdot no"}>{dot === "ok" ? CHECK : MARK}</div>
       <h2 id={TITLE_ID}>{title}</h2>
       <p className="sub">{line}</p>
@@ -78,7 +80,7 @@ function Body({ trade }: { trade: Trade }) {
   if (step && (step.kind === "ordering" || step.kind === "signing" || step.kind === "sending")) {
     const [title, line] = waitWords(step, step.kind === "sending" && step.out === null);
     return (
-      <div className="ts-res" role="status" aria-live="polite">
+      <div className="ts-res">
         <div className="spin" aria-hidden="true" />
         <h2 id={TITLE_ID}>{title}</h2>
         <p className="sub">{line}</p>
@@ -103,8 +105,8 @@ function Body({ trade }: { trade: Trade }) {
     return (
       <Result
         dot={step.ok ? "ok" : "no"}
-        title={step.ok ? doneTitle(step.swap) : "The swap did not go through"}
-        line={step.ok ? "It can take a minute to show in My brands." : "It reached Solana but failed there. Your money did not move."}
+        title={step.ok ? doneTitle(step.swap) : FAILED_TITLE}
+        line={step.ok ? "It can take a minute to show in My brands." : FAILED_LINE}
       >
         {plan && step.ok && step.out !== null && <Rows rows={planRows(plan, step.out)} />}
         <a className="link" href={solscan(step.signature)} target="_blank" rel="noopener noreferrer">
@@ -147,7 +149,7 @@ function Body({ trade }: { trade: Trade }) {
       <p className="prov">Check your order</p>
       <h2 id={TITLE_ID}>{buy ? `Own a piece of ${plan.brand}` : `Sell your ${plan.brand} part`}</h2>
       <Rows rows={planRows(plan)} />
-      <div aria-live="polite">{note && <p className={failed ? "note err" : "note warn"}>{note}</p>}</div>
+      {note && <p className={failed ? "note err" : "note warn"}>{note}</p>}
       <button type="button" className={buy ? "btn" : "btn sell"} autoFocus disabled={trade.running} onClick={trade.confirm}>
         {failed ? "Try again" : buy ? "Confirm" : "Confirm sale"}
       </button>
@@ -159,6 +161,79 @@ function Body({ trade }: { trade: Trade }) {
   );
 }
 
+/** The words that the live region says for `step`. The confirm form says nothing here: its title names the dialog. */
+function spoken(step: TradeStep | null): string {
+  if (!step) return "";
+  if (step.kind === "ordering" || step.kind === "signing" || step.kind === "sending") return waitWords(step, step.kind === "sending" && step.out === null).join(". ");
+  if (step.kind === "done") return step.ok ? `${doneTitle(step.swap)}.` : `${FAILED_TITLE}. ${FAILED_LINE}`;
+  if (step.kind === "unknown") return `We are still checking your ${step.swap.brand} order.`;
+  if (step.kind === "moved") return MOVED;
+  return step.message;
+}
+
+/**
+ * The one live region of the sheet. It stays mounted for the whole life of the sheet and starts empty, then takes the words of
+ * each step, so a screen reader says each change, the first one included.
+ */
+function Status({ text }: { text: string }) {
+  const [said, setSaid] = useState("");
+  useEffect(() => setSaid(text), [text]);
+  return (
+    <p className="ts-sr" role="status">
+      {said}
+    </p>
+  );
+}
+
+/**
+ * The native dialog of the sheet. It opens with `showModal`, so focus stays inside and the page behind is inert, and on close it
+ * gives focus back to the control that opened it. While the wallet signs it is not modal, because a wallet window inside the page
+ * must stay usable. Escape, a tap outside the sheet, and a close by the browser go through `trade.close`, which refuses while the
+ * order is made or the wallet signs; the dialog then opens again.
+ */
+function Sheet({ trade }: { trade: Trade }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const signing = trade.step?.kind === "signing";
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    const trigger = document.activeElement;
+    return () => {
+      dialog?.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (dialog.open) dialog.close();
+    if (signing) dialog.show();
+    else dialog.showModal();
+  }, [signing]);
+  const onCancel = (e: SyntheticEvent<HTMLDialogElement>) => {
+    e.preventDefault();
+    trade.close();
+  };
+  const onClose = () => {
+    const dialog = ref.current;
+    if (!dialog || dialog.open || !dialog.isConnected) return;
+    trade.close();
+    if (signing) dialog.show();
+    else dialog.showModal();
+  };
+  const onClick = (e: MouseEvent<HTMLDialogElement>) => {
+    if (e.target === e.currentTarget) trade.close();
+  };
+  return (
+    <dialog ref={ref} className="scrim ts-dlg" aria-labelledby={TITLE_ID} onCancel={onCancel} onClose={onClose} onClick={onClick}>
+      <div className="sheet ts">
+        <div className="grab" aria-hidden="true" />
+        <Body trade={trade} />
+        <Status text={spoken(trade.step)} />
+      </div>
+    </dialog>
+  );
+}
+
 /**
  * The confirm sheet and the result of a buy or sell, over the page. It shows the order with the USDC line first, the wait while the
  * order, the wallet and the execute calls run, then the result with its Solscan link, or a plain message.
@@ -166,19 +241,5 @@ function Body({ trade }: { trade: Trade }) {
  */
 export function TradeSheet({ trade }: { trade: Trade }) {
   if (!trade.plan && !trade.step) return null;
-  const onScrim = (e: MouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) trade.close();
-  };
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") trade.close();
-  };
-  return createPortal(
-    <div className="scrim" onClick={onScrim} onKeyDown={onKey}>
-      <div className="sheet ts" role="dialog" aria-modal="true" aria-labelledby={TITLE_ID}>
-        <div className="grab" aria-hidden="true" />
-        <Body trade={trade} />
-      </div>
-    </div>,
-    document.body,
-  );
+  return createPortal(<Sheet trade={trade} />, document.body);
 }
