@@ -169,7 +169,7 @@ test("getNews keeps at most 3 items", async (t) => {
   const { client, calls } = fakeClient(answer(URLS.map((url) => result(url)), URLS.map(why)));
   const cg = fakeCg();
   const answered = await getNews("coca-cola", deps(client, cg.cgGet));
-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items"]]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items, report calls 1"]]);
   assert.deepEqual(answered, {
     items: [
       { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
@@ -250,7 +250,7 @@ test("getNews asks the model only for the missing items and skips a link that Co
   assert.equal(answered.attribution, ATTRIBUTION);
   assert.equal(calls.length, 1);
   assert.match(JSON.stringify(calls[0].messages[0].content), /up to 2 news items/);
-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 4 reported items"]]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 4 reported items, report calls 1"]]);
 });
 
 test("getNews returns the CoinGecko items without AI_API_KEY and caches them 10 minutes only", async (t) => {
@@ -620,7 +620,7 @@ test("getNews drops an item whose url is not in the search results", async (t) =
   const { client } = fakeClient(answer([result(real)], [...invented.map(why), why(real)]));
   const { items } = await getNews("coca-cola", deps(client));
   assert.deepEqual(items.map((item) => item.url), [real]);
-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 1 of 5 reported items"]]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 1 of 5 reported items, report calls 1"]]);
 });
 
 test("getNews caches per brand for 6 hours", async (t) => {
@@ -760,9 +760,9 @@ test("getNews ignores a report that is not a list of url and reason pairs, anoth
   assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), [
     "news: no usable answer, stop_reason tool_use",
     "news: no usable answer, stop_reason tool_use",
-    "news: kept 0 of 5 reported items",
+    "news: kept 0 of 5 reported items, report calls 1",
     "news: no usable answer, stop_reason tool_use",
-    "news: kept 0 of 1 reported items",
+    "news: kept 0 of 1 reported items, report calls 1",
   ]);
 });
 
@@ -819,6 +819,23 @@ test("getNews gives no items on a refusal or another stop without the report, an
     ["news: no usable answer, stop_reason tool_use"],
   ]);
   for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("getNews merges the items of every report_news call, still at most 3, and logs the count of report calls", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const results = searched("srvtoolu_1", [result(URLS[0]), result(URLS[1]), result(URLS[2]), result(URLS[3])]);
+  const call = (items: unknown) => ({ type: "tool_use", id: "toolu_1", name: "report_news", input: { items } });
+  const replies = [
+    message("tool_use", [...results, call([why(URLS[0])]), call([why(URLS[1]), why(URLS[0]), why(URLS[2]), why(URLS[3])])]),
+    message("tool_use", [...results, call("none"), { type: "tool_use", id: "toolu_2", name: "report_news", input: null }, call([why(URLS[3])])]),
+  ];
+  const urls = [];
+  for (const reply of replies) {
+    clearCache();
+    urls.push((await getNews("coca-cola", deps(fakeClient(reply).client))).items.map((item) => item.url));
+  }
+  assert.deepEqual(urls, [[URLS[0], URLS[1], URLS[2]], [URLS[3]]]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items, report calls 2"], ["news: kept 1 of 1 reported items, report calls 3"]]);
 });
 
 test("getNews caches a real report_news call with an empty list for 6 hours", async (t) => {

@@ -120,17 +120,19 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
 }
 
 /**
- * Builds the news items from the first `report_news` call, or returns null when the answer has no `report_news` call
- * with an `items` list. An item is kept only when its url is exactly the url of a search result of this answer, uses
- * https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the search result and
- * the source from its hostname; only `whyItMatters` comes from the model. At most `wanted` items are kept.
- * When it drops a reported item, it logs one line with counts only: `news: kept K of N reported items`.
+ * Builds the news items from the `items` lists of every `report_news` call, in order, or returns null when no
+ * `report_news` call has an `items` list. An item is kept only when its url is exactly the url of a search result of
+ * this answer, uses https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the
+ * search result and the source from its hostname; only `whyItMatters` comes from the model. At most `wanted` items are
+ * kept, across all calls.
+ * When it drops a reported item or finds more than one `report_news` call, it logs one line with counts only:
+ * `news: kept K of N reported items, report calls C`.
  */
 function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>): NewsItem[] | null {
-  const call = content.find((block) => block.type === "tool_use" && block.name === REPORT_TOOL);
-  const input = call?.type === "tool_use" ? (call.input as { items?: unknown }) : undefined;
-  if (!Array.isArray(input?.items)) return null;
-  const reported: unknown[] = input.items;
+  const calls = content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL);
+  const lists = calls.map((call) => (isRecord(call.input) ? call.input.items : null)).filter((items): items is unknown[] => Array.isArray(items));
+  if (lists.length === 0) return null;
+  const reported = lists.flat();
   const results = new Map<string, SearchResult>();
   collectResults(content, results);
   const items: NewsItem[] = [];
@@ -150,7 +152,9 @@ function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>
     });
     if (items.length === wanted) break;
   }
-  if (items.length < reported.length) console.error(`news: kept ${items.length} of ${reported.length} reported items`);
+  if (items.length < reported.length || calls.length > 1) {
+    console.error(`news: kept ${items.length} of ${reported.length} reported items, report calls ${calls.length}`);
+  }
   return items;
 }
 
