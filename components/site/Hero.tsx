@@ -88,7 +88,6 @@ function BuyPane({ own }: { own: string | null }) {
         <span>$1</span>
         <span className="on">$5</span>
         <span>$10</span>
-        <span>$20</span>
       </div>
       {own ? (
         <div className="rc-row">
