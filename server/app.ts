@@ -1,6 +1,6 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { AppError, json, toResponse } from "../lib/http.ts";
+import { enforceSameSite } from "../lib/rate-limit.ts";
 import { POST as ask } from "./routes/ask.ts";
 import { GET as best } from "./routes/best.ts";
 import { GET as brand } from "./routes/brand.ts";
@@ -13,33 +13,42 @@ import { POST as swapExecute } from "./routes/swap-execute.ts";
 import { POST as swapOrder } from "./routes/swap-order.ts";
 import { GET as wallet } from "./routes/wallet.ts";
 
-/**
- * The answer to a body over a limit of the app: 400 `INVALID_INPUT` "Body is too large", the same answer that a route
- * gives for a body over its own limit, so a client sees one rule whichever limit cuts the body.
- */
-function tooLarge(): Response {
-  return toResponse(new AppError("INVALID_INPUT", "Body is too large"));
-}
-
 /** 2.2 MB for `/api/detect`, just above the 2,100,000 bytes that the route accepts, so the route keeps its own check. */
-const detectBody = bodyLimit({ maxSize: 2_200_000, onError: tooLarge });
+const DETECT_LIMIT_BYTES = 2_200_000;
 
 /** 64 KB for every other path under `/api`, above the 16 KB of the JSON routes and the 4 KB of ask. */
-const apiBody = bodyLimit({ maxSize: 64 * 1024, onError: tooLarge });
+const API_LIMIT_BYTES = 64 * 1024;
+
+/**
+ * The checks that run before any `/api` route, without reading the body.
+ * A cross-site browser request gets 403 `FORBIDDEN` first, as each route would answer.
+ * A declared `Content-Length` over the limit of the path gives 400 `INVALID_INPUT` "Body is too large", the answer of the
+ * route limit, before the route spends a unit of its per-IP limit. Node refuses a body longer than it declares.
+ * A body with no declared size goes to the route, which runs its per-IP limit first and then reads the body chunk by chunk
+ * under its own cap (`readText` in `lib/http.ts`), so the app keeps no body in memory.
+ */
+function checkRequest(req: Request, path: string): void {
+  enforceSameSite(req);
+  const length = Number(req.headers.get("content-length"));
+  if (length > (path === "/api/detect" ? DETECT_LIMIT_BYTES : API_LIMIT_BYTES)) throw new AppError("INVALID_INPUT", "Body is too large");
+}
 
 /**
  * The one route table of the API. The API service serves it with `server/main.ts`, and Next serves it through
  * `app/api/[...path]/route.ts`, so both runtimes answer the same paths in the same way.
  * Each route gets the raw `Request`, and a route with a path parameter also gets `{ params }` in the shape that the
  * Next route files had, so the handlers in `server/routes` keep their signatures.
- * Every `/api` request body passes `detectBody` or `apiBody` before its route runs, so an oversized body never reaches a route.
+ * Every `/api` request passes `checkRequest` before its route runs. A path with or without a trailing slash is the same route.
  * `GET /health` is a liveness check: it answers 200 `{ ok: true }` with no limit, no database call and no upstream call.
  * An unknown path answers 404 `NOT_FOUND` and an error that a route does not catch answers 500 `INTERNAL`,
  * both in the error body of `lib/http.ts` with `Cache-Control: no-store`.
  */
-export const app = new Hono();
+export const app = new Hono({ strict: false });
 
-app.use("/api/*", (c, next) => (c.req.path === "/api/detect" ? detectBody : apiBody)(c, next));
+app.use("/api/*", (c, next) => {
+  checkRequest(c.req.raw, c.req.path);
+  return next();
+});
 app.get("/health", () => json({ ok: true }));
 app.get("/api/search", (c) => search(c.req.raw));
 app.get("/api/landing", (c) => landing(c.req.raw));

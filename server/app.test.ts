@@ -54,13 +54,18 @@ after(() => {
   clearRateLimits();
 });
 
-/** A request from a new client address each time, so no call spends the limit of another. A POST sends `{}` unless `body` is given. */
+/**
+ * A request from a new client address each time, so no call spends the limit of another. A POST sends `{}` unless `body`
+ * is given, with the Content-Length header that a real HTTP client sends.
+ */
 function call(method: string, path: string, body?: string, headers: Record<string, string> = {}): Request {
   lastIp++;
+  const sent = method === "POST" ? (body ?? "{}") : undefined;
+  const length: Record<string, string> = sent === undefined ? {} : { "content-length": String(Buffer.byteLength(sent)) };
   return new Request(`http://localhost${path}`, {
     method,
-    body: method === "POST" ? (body ?? "{}") : undefined,
-    headers: { "x-forwarded-for": `198.51.100.${lastIp}`, ...headers },
+    body: sent,
+    headers: { "x-forwarded-for": `198.51.100.${lastIp}`, ...length, ...headers },
   });
 }
 
@@ -128,8 +133,8 @@ test("GET /health answers 200 { ok: true } with no-store, with no limit and no n
 });
 
 /**
- * A POST of `size` bytes from `ip`. With `withLength` it carries a Content-Length header, which the body limit trusts;
- * without it the body is a stream of unknown length, which the body limit counts chunk by chunk.
+ * A POST of `size` bytes from `ip`. With `withLength` it carries a Content-Length header, which the app checks before the
+ * route runs; without it the body is a stream of unknown length, which the route reads under its own cap.
  */
 function upload(path: string, size: number, ip: string, withLength: boolean): Request {
   const body = "x".repeat(size);
@@ -145,14 +150,39 @@ const OVERSIZED = [
 ];
 
 for (const row of OVERSIZED) {
-  for (const withLength of [true, false]) {
-    test(`${row.path} refuses ${row.size} bytes ${withLength ? "with" : "without"} Content-Length as INVALID_INPUT before the route runs`, async () => {
-      const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.251", withLength)));
-      assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
-      assert.equal(rateLimit(`${row.limitKey}:198.51.100.251`, 1, 60000, Date.now()), true);
-    });
-  }
+  test(`${row.path} refuses a declared ${row.size} bytes as INVALID_INPUT before the route runs`, async () => {
+    const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.251", true)));
+    assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
+    assert.equal(rateLimit(`${row.limitKey}:198.51.100.251`, 1, 60000, Date.now()), true);
+  });
+
+  test(`${row.path} passes ${row.size} bytes of unknown length to the route, which refuses them under its own cap`, async () => {
+    const res = await answer(await app.request(upload(row.path, row.size, "198.51.100.249", false)));
+    assert.deepEqual(res, { status: 400, cacheControl: "no-store", body: { error: { code: "INVALID_INPUT", message: "Body is too large" } } });
+    assert.equal(rateLimit(`${row.limitKey}:198.51.100.249`, 1, 60000, Date.now()), false);
+  });
 }
+
+test("a body of exactly the app limit reaches the route, which spends its own limit unit", async () => {
+  await app.request(upload("/api/swap/order", 64 * 1024, "198.51.100.253", true));
+  assert.equal(rateLimit("swap-order:198.51.100.253", 1, 60000, Date.now()), false);
+  await app.request(upload("/api/detect", 2_200_000, "198.51.100.254", true));
+  assert.equal(rateLimit("detect:198.51.100.254", 1, 60000, Date.now()), false);
+});
+
+test("a cross-site request with an oversized body answers 403 FORBIDDEN, not the body error", async () => {
+  const req = upload("/api/ask", 64 * 1024 + 1, "198.51.100.250", true);
+  req.headers.set("sec-fetch-site", "cross-site");
+  const res = await answer(await app.request(req));
+  assert.equal(res.status, 403);
+  assert.deepEqual(res.body, { error: { code: "FORBIDDEN", message: "Cross-site request refused" } });
+});
+
+test("a path with a trailing slash reaches the same route", async () => {
+  const res = await answer(await app.request(call("GET", "/api/search/?q=")));
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { error: { code: "INVALID_INPUT", message: "q must be 1 to 60 characters" } });
+});
 
 test("/api/detect takes a body over 64 KB into the route, which reads it under its own limit", async () => {
   const res = await answer(await app.request(upload("/api/detect", 64 * 1024 + 1, "198.51.100.252", true)));
