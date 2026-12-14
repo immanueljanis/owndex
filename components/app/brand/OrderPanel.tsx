@@ -5,7 +5,6 @@ import type { BrandResponse } from "../../../lib/brand.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
 import { checkAmount } from "../../../lib/client/order-view.ts";
-import { NO_SIGN_IN_LABEL } from "../SignInButton.tsx";
 import type { BestState } from "./hooks.ts";
 import { Fee, TradeSheet } from "./TradeSheet.tsx";
 import { useTrade, type Trade } from "./useTrade.ts";
@@ -22,9 +21,9 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
   const estimate = shown ? `${amount(shown.shares)} ${brand.symbol}` : best.loading ? "…" : "–";
   const waiting = check.usd !== null && !fresh && best.loading;
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;
-  const noSignIn = !trade.signedIn && !trade.canSignIn;
+  const signInOff = pick !== null && trade.signIn?.run === null;
   const label =
-    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : noSignIn ? NO_SIGN_IN_LABEL : "Sign in to own";
+    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
   return (
     <>
       <label className="tr-lbl" htmlFor="bp-amt">
@@ -71,10 +70,16 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           </p>
         )}
       </div>
-      <button type="button" className={noSignIn && pick ? "btn tr-go signin-off" : "btn tr-go"} disabled={check.usd === null || !fresh || !pick || noSignIn} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}>
+      <button
+        type="button"
+        className={signInOff ? "btn tr-go signin-off" : "btn tr-go"}
+        aria-disabled={signInOff ? "true" : undefined}
+        disabled={check.usd === null || !fresh || !pick}
+        onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}
+      >
         {label}
       </button>
-      <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : noSignIn ? "You can read every answer. Buying needs sign-in." : "Sign in with Google or Phantom. No crypto app needed with Google."}</p>
+      <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : (trade.signIn?.note ?? "Sign in with Google or Phantom. No crypto app needed with Google.")}</p>
     </>
   );
 }

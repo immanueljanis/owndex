@@ -1,17 +1,41 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useWallet } from "../../lib/client/wallet.tsx";
+import { useWallet, type WalletIssue, type WalletState } from "../../lib/client/wallet.tsx";
 
-/** The label of a sign-in control when the app has no sign-in service. */
-export const NO_SIGN_IN_LABEL = "Sign-in is not set up";
+/** What the user reads about each wallet issue, and the label of the action that `retry` runs, or null when there is none. */
+export const ISSUE_TEXT: Record<WalletIssue, { message: string; action: string | null }> = {
+  "not-set-up": { message: "Sign-in is not set up", action: null },
+  unavailable: { message: "Sign-in is unavailable right now.", action: "Retry sign-in" },
+};
 
-/** A button that opens the sign-in. When the app has no sign-in service, it is disabled and says so. */
+/**
+ * What a sign-in control shows and does for a signed-out user. `label` null keeps the label of the caller.
+ * `note` explains the state. `run` is null when the control does nothing now.
+ */
+export type SignInControl = { label: string | null; note: string | null; run: (() => void) | null };
+
+/**
+ * The sign-in control for the wallet state. While sign-in loads, it waits.
+ * With an issue it shows the issue and its action, or says that the app reads without sign-in when there is no action.
+ */
+export function signInControl(wallet: WalletState): SignInControl {
+  if (!wallet.ready) return { label: "Loading sign-in…", note: null, run: null };
+  if (!wallet.issue) return { label: null, note: null, run: wallet.canSignIn ? wallet.signIn : null };
+  const { message, action } = ISSUE_TEXT[wallet.issue];
+  return action ? { label: action, note: message, run: wallet.retry } : { label: message, note: "You can read every answer. Buying needs sign-in.", run: null };
+}
+
+/**
+ * A button that opens the sign-in. When it can do nothing now, it keeps focus with `aria-disabled` and its label says why,
+ * so keyboard users reach the reason.
+ */
 export function SignInButton({ className, children }: { className?: string; children: ReactNode }) {
-  const { canSignIn, signIn } = useWallet();
+  const control = signInControl(useWallet());
+  const off = control.run === null;
   return (
-    <button type="button" className={canSignIn ? className : `${className ?? ""} signin-off`} disabled={!canSignIn} onClick={signIn}>
-      {canSignIn ? children : NO_SIGN_IN_LABEL}
+    <button type="button" className={off ? `${className ?? ""} signin-off`.trim() : className} aria-disabled={off ? "true" : undefined} onClick={control.run ?? undefined}>
+      {control.label ?? children}
     </button>
   );
 }

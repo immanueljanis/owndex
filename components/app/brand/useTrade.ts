@@ -4,9 +4,10 @@ import type { Holding } from "../../../lib/wallet.ts";
 import { post } from "../../../lib/client/api.ts";
 import { browserLocks, browserStore, buyPlan, createTrader, orderOf, readPending, repriced, sellPlan, type TradePlan, type TradeStep } from "../../../lib/client/trade.ts";
 import { useWallet } from "../../../lib/client/wallet.tsx";
+import { signInControl, type SignInControl } from "../SignInButton.tsx";
 
 /**
- * What the order panel and the trade sheet use. `canSignIn` is false when the app has no sign-in service. `usd` is the checked decimal text of an amount inside the buy limits that
+ * What the order panel and the trade sheet use. `signIn` is the sign-in control of a signed-out user, or null when signed in. `usd` is the checked decimal text of an amount inside the buy limits that
  * `/api/brand/{id}` sends, and `best` is the answer for that same amount, with a best pick, which arrived at `quotedAt`. `fraction`
  * is the `fraction` of one of the `sellOptions` of `holding`. `plan` is the order on the confirm sheet and `step` is where its flow is; the sheet shows while
  * either one is set. `running` is true while a request or the wallet runs: Confirm does nothing. `closable` is false while the
@@ -14,7 +15,7 @@ import { useWallet } from "../../../lib/client/wallet.tsx";
  */
 export type Trade = {
   signedIn: boolean;
-  canSignIn: boolean;
+  signIn: SignInControl | null;
   onBuy(usd: string, best: BestResult, quotedAt: number): void;
   onSell(fraction: number, holding: Holding): void;
   plan: TradePlan | null;
@@ -45,7 +46,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * The buy and sell flow of a brand page. A signed-out user is asked to sign in. A signed-in user gets the confirm sheet, then the
+ * The buy and sell flow of a brand page. A signed-out user gets the sign-in control, which does nothing while sign-in cannot open. A signed-in user gets the confirm sheet, then the
  * order, the wallet signature and the execute calls of `createTrader`. Once the wallet is ready, it resumes the swap that a reload
  * left for the signed-in wallet, and while one is kept a new buy or sell shows that swap instead of a new order. A swap of another
  * wallet is left alone and not shown. A sign-out, a wallet change or an unmount stops the run and hides the sheet; the kept swap
@@ -88,11 +89,12 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   }, [trader, wallet.ready, wallet.address]);
 
   const signedIn = wallet.address !== null;
+  const signIn = signedIn ? null : signInControl(wallet);
   const running = step?.kind === "ordering" || step?.kind === "signing" || step?.kind === "sending";
   const closable = step?.kind !== "ordering" && step?.kind !== "signing";
   const open = (next: TradePlan | null, fallback: string) => {
     if (!signedIn) {
-      wallet.signIn();
+      signIn?.run?.();
       return;
     }
     if (running) return;
@@ -102,7 +104,7 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   };
   return {
     signedIn,
-    canSignIn: wallet.canSignIn,
+    signIn,
     onBuy: (usd, best, quotedAt) => open(buyPlan(usd, best, brand, quotedAt), NO_PRICE),
     onSell: (fraction, holding) => open(sellPlan(fraction, holding, brand, Date.now()), SELL_TOO_SMALL),
     plan,

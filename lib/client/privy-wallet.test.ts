@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NO_SIGN_IN, NOT_CONNECTED, activeWallet, toWalletState, type LinkedAccount, type PrivyActions, type PrivySnapshot } from "./privy-wallet.ts";
+import { NOT_CONNECTED, activeWallet, privyAppId, privyOriginAllowed, toWalletState, type LinkedAccount, type PrivyActions, type PrivySnapshot } from "./privy-wallet.ts";
 
 type FakeWallet = { address: string; name: string };
 
+const APP_ID = "cm0000000000000000000fake";
 const EMBEDDED = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const PHANTOM = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
@@ -24,6 +25,7 @@ function fakeActions(over: Partial<PrivyActions<FakeWallet>> = {}) {
     },
     fund: async (address) => void calls.push(`fund ${address}`),
     exportKey: async (address) => void calls.push(`export ${address}`),
+    reload: () => void calls.push("reload"),
     ...over,
   };
   return { calls, actions };
@@ -35,28 +37,47 @@ function snap(over: Partial<PrivySnapshot<FakeWallet>>): PrivySnapshot<FakeWalle
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-test("without a Privy app id the app is signed out and cannot sign in", async () => {
-  assert.equal(NO_SIGN_IN.ready, true);
-  assert.equal(NO_SIGN_IN.canSignIn, false);
-  assert.equal(NO_SIGN_IN.address, null);
-  assert.equal(NO_SIGN_IN.via, null);
-  NO_SIGN_IN.signIn();
-  await assert.rejects(NO_SIGN_IN.signTransaction(new Uint8Array([1])), /not signed in/);
+test("an app id counts only when it has the 25 characters that PrivyProvider accepts", () => {
+  assert.equal(privyAppId(APP_ID), APP_ID);
+  assert.equal(privyAppId(`  ${APP_ID}\n`), APP_ID);
+  assert.equal(privyAppId(APP_ID.slice(1)), null);
+  assert.equal(privyAppId(`${APP_ID}x`), null);
+  assert.equal(privyAppId(""), null);
+  assert.equal(privyAppId(undefined), null);
 });
 
-test("a Privy SDK that failed to start gives the state without sign-in", () => {
+test("Privy starts on https and on localhost, not on an http address of the local network", () => {
+  const at = (href: string) => privyOriginAllowed(new URL(href));
+  assert.equal(at("http://192.168.1.20:3000/app"), false);
+  assert.equal(at("http://owndex.example/app"), false);
+  assert.equal(at("http://localhost:3000/app"), true);
+  assert.equal(at("http://127.0.0.1:3000/app"), true);
+  assert.equal(at("https://owndex.example/app"), true);
+});
+
+test("a Privy SDK that failed or timed out is unavailable: no sign-in, and retry reloads the page", async () => {
   const { calls, actions } = fakeActions();
   const state = toWalletState(snap({ failed: true, ready: false }), actions);
-  assert.equal(state, NO_SIGN_IN);
+  assert.equal(state.ready, true);
+  assert.equal(state.issue, "unavailable");
+  assert.equal(state.canSignIn, false);
+  assert.equal(state.address, null);
   state.signIn();
   assert.deepEqual(calls, []);
+  state.retry();
+  assert.deepEqual(calls, ["reload"]);
+  await assert.rejects(state.signTransaction(new Uint8Array([1])), /not signed in/);
 });
 
-test("while Privy loads the wallet is not ready", () => {
-  const state = toWalletState(snap({ ready: false }), fakeActions().actions);
+test("while Privy loads the wallet is not ready, and sign-in waits", () => {
+  const { calls, actions } = fakeActions();
+  const state = toWalletState(snap({ ready: false }), actions);
   assert.equal(state.ready, false);
-  assert.equal(state.canSignIn, true);
+  assert.equal(state.canSignIn, false);
+  assert.equal(state.issue, null);
   assert.equal(state.address, null);
+  state.signIn();
+  assert.deepEqual(calls, []);
 });
 
 test("signed out: ready, no address, and signIn opens the Privy login", async () => {

@@ -1,61 +1,48 @@
 "use client";
 
-import { PrivyProvider, usePrivy, useDepositFunds, type PrivyClientConfig } from "@privy-io/react-auth";
-import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
-import { useMemo, type ReactNode } from "react";
-import { toWalletState } from "../../lib/client/privy-wallet.ts";
-import { WalletProvider } from "../../lib/client/wallet.tsx";
+import dynamic from "next/dynamic";
+import { Component, useState, type ReactNode } from "react";
+import { LOADING, privyAppId, reloadPage, unavailable } from "../../lib/client/privy-wallet.ts";
+import { NO_SIGN_IN, WalletProvider, type WalletState } from "../../lib/client/wallet.tsx";
 
-/** The public Privy app id. Next puts it into the client bundle at build time. */
-const APP_ID = process.env.NEXT_PUBLIC_PRIVY_APP_ID?.trim() || null;
+/** The Privy app id from the build. Next puts it into the client bundle at build time. An id that is not 25 characters counts as none. */
+const APP_ID = privyAppId(process.env.NEXT_PUBLIC_PRIVY_APP_ID);
 
-const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** The Privy branch. It loads in the browser only, and only when the build has an app id. */
+const PrivyWallet = dynamic(() => import("./PrivyWallet.tsx"), { ssr: false });
 
-/**
- * Sign-in with Google (Privy makes an embedded Solana wallet for users without a wallet) or with Phantom.
- * No Ethereum wallet is made. The Privy-hosted Solana RPC serves the signing screen of the embedded wallet,
- * so the app sends no RPC URL to the browser.
- */
-const CONFIG: PrivyClientConfig = {
-  loginMethods: ["google", "wallet"],
-  appearance: { theme: "light", accentColor: "#0A5FE0", walletChainType: "solana-only", walletList: ["phantom"], landingHeader: "Sign in to Owndex" },
-  embeddedWallets: { ethereum: { createOnLogin: "off" }, solana: { createOnLogin: "users-without-wallets" } },
-  externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },
-  plugins: [defaultSolanaRpcsPlugin()],
-};
+/** Renders nothing and calls `onError` when the Privy branch throws, for example when the SDK refuses its config, so the pages stay up. */
+class PrivyBoundary extends Component<{ onError(): void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
 
-/** Reads the Privy hooks and gives the app the matching `WalletState`. */
-function PrivyBridge({ children }: { children: ReactNode }) {
-  const { ready, error, authenticated, user, login, logout } = usePrivy();
-  const solana = useWallets();
-  const { signTransaction } = useSignTransaction();
-  const { exportWallet } = useExportWallet();
-  const { depositFunds } = useDepositFunds();
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
 
-  const value = useMemo(
-    () =>
-      toWalletState(
-        { ready: ready && solana.ready, failed: error !== null, authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets },
-        {
-          login: () => login(),
-          logout,
-          sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
-          fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
-          exportKey: (address) => exportWallet({ address }),
-        },
-      ),
-    [ready, error, authenticated, user, login, logout, solana.ready, solana.wallets, signTransaction, exportWallet, depositFunds],
-  );
-  return <WalletProvider value={value}>{children}</WalletProvider>;
+  componentDidCatch() {
+    this.props.onError();
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
-/** The wallet of the app. Without `NEXT_PUBLIC_PRIVY_APP_ID` it mounts no Privy provider, and the app stays signed out and says that sign-in is not set up. */
+/**
+ * The wallet of the app. Without a valid `NEXT_PUBLIC_PRIVY_APP_ID` it loads no Privy code, and sign-in is not set up.
+ * With one, the pages render at once in the loading state, and the Privy branch sends the wallet state when it runs.
+ * When the Privy branch throws, sign-in is unavailable and the pages stay up.
+ */
 export function AppWallet({ children }: { children: ReactNode }) {
-  if (!APP_ID) return <WalletProvider>{children}</WalletProvider>;
+  const [state, setState] = useState<WalletState>(APP_ID ? LOADING : NO_SIGN_IN);
   return (
-    <PrivyProvider appId={APP_ID} config={CONFIG}>
-      <PrivyBridge>{children}</PrivyBridge>
-    </PrivyProvider>
+    <WalletProvider value={state}>
+      {children}
+      {APP_ID && (
+        <PrivyBoundary onError={() => setState(unavailable(reloadPage))}>
+          <PrivyWallet appId={APP_ID} onState={setState} />
+        </PrivyBoundary>
+      )}
+    </WalletProvider>
   );
 }

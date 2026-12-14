@@ -1,0 +1,88 @@
+"use client";
+
+import { PrivyProvider, usePrivy, useDepositFunds, type PrivyClientConfig } from "@privy-io/react-auth";
+import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { memo, useEffect, useMemo, useState } from "react";
+import { READY_TIMEOUT_MS, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
+import type { WalletState } from "../../lib/client/wallet.tsx";
+
+const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+/**
+ * Sign-in with Google (Privy makes an embedded Solana wallet for users without a wallet) or with Phantom.
+ * No Ethereum wallet is made. The Privy-hosted Solana RPC serves the signing screen of the embedded wallet,
+ * so the app sends no RPC URL to the browser. It is a function, so the Solana wallet connectors start only when the Privy branch mounts.
+ */
+function privyConfig(): PrivyClientConfig {
+  return {
+    loginMethods: ["google", "wallet"],
+    appearance: { theme: "light", accentColor: "#0A5FE0", walletChainType: "solana-only", walletList: ["phantom"], landingHeader: "Sign in to Owndex" },
+    embeddedWallets: { ethereum: { createOnLogin: "off" }, solana: { createOnLogin: "users-without-wallets" } },
+    externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },
+    plugins: [defaultSolanaRpcsPlugin()],
+  };
+}
+
+type Props = { appId: string; onState(state: WalletState): void };
+
+/** Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable. */
+function Bridge({ onState }: Pick<Props, "onState">) {
+  const { ready, error, authenticated, user, login, logout } = usePrivy();
+  const solana = useWallets();
+  const { signTransaction } = useSignTransaction();
+  const { exportWallet } = useExportWallet();
+  const { depositFunds } = useDepositFunds();
+  const sdkReady = ready && solana.ready;
+  const [late, setLate] = useState(false);
+
+  useEffect(() => {
+    if (sdkReady) return;
+    const timer = setTimeout(() => setLate(true), READY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [sdkReady]);
+
+  const value = useMemo(
+    () =>
+      toWalletState(
+        { ready: sdkReady, failed: error !== null || (late && !sdkReady), authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets },
+        {
+          login: () => login(),
+          logout,
+          sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
+          fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
+          exportKey: (address) => exportWallet({ address }),
+          reload: reloadPage,
+        },
+      ),
+    [sdkReady, error, late, authenticated, user, login, logout, solana.wallets, signTransaction, exportWallet, depositFunds],
+  );
+
+  useEffect(() => onState(value), [value, onState]);
+  return null;
+}
+
+/** Mounts the Privy provider with its config, made once per mount. */
+function PrivyRoot({ appId, onState }: Props) {
+  const [config] = useState(privyConfig);
+  return (
+    <PrivyProvider appId={appId} config={config}>
+      <Bridge onState={onState} />
+    </PrivyProvider>
+  );
+}
+
+/**
+ * The Privy branch of the app wallet. It renders no page content: it sends the wallet state up through `onState`.
+ * On a page where the SDK cannot start, for example `http://192.168.x.x`, it mounts nothing and sends the unavailable state.
+ * It is memoized, so a new wallet state in the parent does not render the Privy tree again.
+ */
+function PrivyWallet({ appId, onState }: Props) {
+  const allowed = privyOriginAllowed(window.location);
+  useEffect(() => {
+    if (!allowed) onState(unavailable(reloadPage));
+  }, [allowed, onState]);
+  return allowed ? <PrivyRoot appId={appId} onState={onState} /> : null;
+}
+
+export default memo(PrivyWallet);
