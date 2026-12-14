@@ -79,21 +79,33 @@ export function useBest(id: string, enabled: boolean, usd: number | null): BestS
   };
 }
 
+/** The server keeps a wallet answer for 30 seconds. A reload asks once more just after that time, so a new trade shows. */
+const WALLET_FRESH_MS = 31000;
+
 /**
  * The holding of the wallet in this brand, or null when signed out, when it holds none, or while it loads.
  * The server lists only holdings with a balance, most valuable first, so the first one of the brand is the one to sell.
+ * `reload` asks for the wallet now and again after `WALLET_FRESH_MS`, as after a trade.
  */
-export function useHolding(address: string | null, rwaId: string): Holding | null {
+export function useHolding(address: string | null, rwaId: string): { holding: Holding | null; reload(): void } {
   const [wallet, setWallet] = useState<WalletView | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!address) return;
     let live = true;
-    api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
-      if (live) setWallet(r.ok ? r.data : null);
-    });
+    const load = () =>
+      api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
+        if (live) setWallet(r.ok ? r.data : null);
+      });
+    void load();
+    const later = attempt > 0 ? setTimeout(load, WALLET_FRESH_MS) : undefined;
     return () => {
       live = false;
+      clearTimeout(later);
     };
-  }, [address]);
-  return (wallet?.address === address ? wallet : null)?.holdings.find((h) => h.rwaId === rwaId) ?? null;
+  }, [address, attempt]);
+  return {
+    holding: (wallet?.address === address ? wallet : null)?.holdings.find((h) => h.rwaId === rwaId) ?? null,
+    reload: () => setAttempt((n) => n + 1),
+  };
 }

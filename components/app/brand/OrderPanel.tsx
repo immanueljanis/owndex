@@ -6,25 +6,14 @@ import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
 import { checkAmount, cleanAmount } from "../../../lib/client/order-view.ts";
 import type { BestState } from "./hooks.ts";
-import { useTrade } from "./useTrade.ts";
+import { Fee, TradeSheet } from "./TradeSheet.tsx";
+import { useTrade, type Trade } from "./useTrade.ts";
 
 const QUICK_AMOUNTS = [1, 5, 10];
 
-type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
+type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; onTraded(): void };
 
-function Fee() {
-  return (
-    <div>
-      <span>Network fee</span>
-      <b>
-        $0 <em>we pay it</em>
-      </b>
-    </div>
-  );
-}
-
-function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
-  const trade = useTrade();
+function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "onTraded"> & { trade: Trade }) {
   const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
@@ -88,8 +77,7 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   );
 }
 
-function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }) {
-  const trade = useTrade();
+function SellForm({ brand, holding, trade }: { brand: BrandResponse; holding: Holding; trade: Trade }) {
   const [fraction, setFraction] = useState<number>(1);
   const plan = holding.sellOptions.find((o) => o.fraction === fraction);
   const percent = `${Math.round(fraction * 100)}%`;
@@ -149,14 +137,17 @@ function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }
 /**
  * The order panel. A brand that no version trades gets one plain line and no control.
  * Otherwise it shows the buy form, and a Buy and Sell switch when the wallet holds this brand.
- * The buttons call `useTrade`, which signs a signed-out user in and has no order flow yet.
+ * The buttons call `useTrade`: a signed-out user is asked to sign in, a signed-in user gets the confirm sheet.
+ * The sheet also shows on a brand that no version trades, so a swap that a reload left can finish there. `onTraded` runs when a swap lands.
  */
-export function OrderPanel({ brand, text, onText, best, holding }: Props) {
+export function OrderPanel({ brand, text, onText, best, holding, onTraded }: Props) {
   const [side, setSide] = useState<"buy" | "sell">("buy");
+  const trade = useTrade(brand, onTraded);
   if (!brand.tradable) {
     return (
       <aside className="tr-card bp-order" aria-label="Buy">
         <p className="bp-na">Not buyable on Solana yet. You can still follow it.</p>
+        <TradeSheet trade={trade} />
       </aside>
     );
   }
@@ -174,7 +165,8 @@ export function OrderPanel({ brand, text, onText, best, holding }: Props) {
           </button>
         </div>
       )}
-      {selling ? <SellForm brand={brand} holding={holding} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} />}
+      {selling ? <SellForm brand={brand} holding={holding} trade={trade} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} trade={trade} />}
+      <TradeSheet trade={trade} />
     </aside>
   );
 }
