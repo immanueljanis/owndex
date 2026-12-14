@@ -1995,6 +1995,31 @@ test("a settle pass starts again after the clock steps back", async () => {
   assert.equal(heightReads, 3);
 });
 
+test("a settle start up to 60 seconds before the last pass start runs no pass and keeps that start, and one further back runs it", async () => {
+  let now = NOW;
+  let heightReads = 0;
+  const { deps } = fake({
+    now: () => now,
+    getBlockHeight: async () => {
+      heightReads += 1;
+      return LAST_VALID;
+    },
+  });
+  await createOrder(buy(), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(heightReads, 1);
+  const lastPass = async () => Number(((await db.query("SELECT last_pass_at FROM swap_settle")).rows[0] as { last_pass_at: unknown }).last_pass_at);
+  for (const back of [1, 30000, 60000]) {
+    await settleOrders({ ...deps, now: () => now - back });
+    assert.equal(heightReads, 1, `${back} ms back`);
+    assert.equal(await lastPass(), now);
+  }
+  await settleOrders({ ...deps, now: () => now - 60001 });
+  assert.equal(heightReads, 2);
+  assert.equal(await lastPass(), now - 60001);
+});
+
 test("after one send to Jupiter, a failed or processed lookup never sends the order again, and not found does", async () => {
   let lookup: Lookup = async () => null;
   let sent = 0;
@@ -2189,7 +2214,7 @@ test("a settle pass keeps an order younger than 90 seconds in the list on a fals
   let height = LAST_VALID;
   const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: async () => height });
   await createOrder(buy(), deps);
-  now += 120000;
+  now += 150000;
   await settleOrders(deps);
   assert.deepEqual(await state(), { caps: 2, pending: 0, results: 0, settling: 1 });
   height = LAST_VALID + 1;

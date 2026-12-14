@@ -55,6 +55,13 @@ export const SETTLING_MAX = 1000;
 export const SETTLE_BATCH = 20;
 export const SETTLE_GIVE_UP_MS = 600000;
 export const SETTLE_INTERVAL_MS = 5000;
+
+/**
+ * How far a settle start may lie before the start of the last pass and still count as jitter, not as a clock that
+ * stepped back: the skew of two replica clocks, or two calls that read the clock before their start statements ran in
+ * the other order. A start inside it runs no pass and leaves the shared start time as it is.
+ */
+export const CLOCK_JITTER_MS = 60000;
 export const RECOVERED_MAX = 1000;
 
 /**
@@ -82,7 +89,7 @@ const WALLET_LOCK = "SELECT pg_advisory_xact_lock(1, hashtext($1))";
 
 const START =
   "UPDATE swap_settle SET last_pass_at = $1::bigint WHERE id = 1 " +
-  "AND NOT (last_pass_at IS NOT NULL AND $1::bigint >= last_pass_at AND $1::bigint - last_pass_at < $2::bigint) " +
+  "AND (last_pass_at IS NULL OR $1::bigint >= last_pass_at + $2::bigint OR $1::bigint < last_pass_at - $6::bigint) " +
   "AND (EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'settling') " +
   "OR EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'pending' AND signed_at <= $1::bigint - $3::bigint) " +
   "OR EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'placing' AND created_at <= $1::bigint - $4::bigint) " +
@@ -440,14 +447,15 @@ export async function giveUp(db: Db, requestId: string): Promise<void> {
 /**
  * The start of a settle pass, which every swap call runs: one UPDATE of the one row of `swap_settle`, the shared start
  * time of the last pass of all replicas. It moves that time to `now` and allows the pass only when the last pass
- * started 5 seconds or more before `now` or after it (a clock that stepped back), and when the pass has work: an order
- * on the settle list, a pending order past its 2 minutes, a placing row older than `PLACING_TTL_MS`, an ended result or
- * recovered answer, or a row older than 7 days. Each probe of that work reads one index of steps 10 to 13 and stops at
- * its first row, so the statement costs the same at any table size. The work itself runs in the pass (`tidySettle`).
+ * started 5 seconds or more before `now`, or more than `CLOCK_JITTER_MS` (60 seconds) after it (a clock that stepped
+ * back), and when the pass has work: an order on the settle list, a pending order past its 2 minutes, a placing row
+ * older than `PLACING_TTL_MS`, an ended result or recovered answer, or a row older than 7 days. Each probe of that work
+ * reads one index of steps 10 to 13 and stops at its first row, so the statement costs the same at any table size. The
+ * work itself runs in the pass (`tidySettle`).
  */
 export function startSettle(db: Db, now: number): Promise<boolean> {
   return step(db, "settle start", async () => {
-    const { rows } = await db.query(START, [now, SETTLE_INTERVAL_MS, PENDING_TTL_MS, PLACING_TTL_MS, KEEP_MS]);
+    const { rows } = await db.query(START, [now, SETTLE_INTERVAL_MS, PENDING_TTL_MS, PLACING_TTL_MS, KEEP_MS, CLOCK_JITTER_MS]);
     return rows.length > 0;
   });
 }
