@@ -79,36 +79,40 @@ function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string })
 
 /**
  * The floating brand bubbles of the hero. A mouse shows a card on hover. A click, a tap, Enter or Space opens it and keeps it open.
- * Escape, a second click or a tap outside the bubbles closes it. Only one card stays open at a time.
+ * A second click or a tap outside the bubbles closes it. Only one card stays open at a time.
+ * Escape closes the open card and also hides a hover card until the pointer leaves that bubble, and focus inside a card goes back to its bubble.
  */
 export function Bubbles({ live }: { live: Live }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [hush, setHush] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setHush(true);
+      setOpen(null);
+      document.activeElement?.closest(".fl")?.querySelector<HTMLElement>(".fl-b")?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setOpen(null);
-      document.getElementById(`fb-${open}`)?.focus();
-    };
     const onDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element && event.target.closest(".fl"))) setOpen(null);
     };
-    document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onDown);
-    };
+    return () => document.removeEventListener("pointerdown", onDown);
   }, [open]);
 
   return (
-    <div className="floats">
+    <div className="floats" data-hush={hush || undefined}>
       {FLOATS.map((f) => {
         const isOpen = open === f.slug;
         const style: CssVars = { "--x": `${f.x}%`, "--y": `${f.y}%`, "--s": `${f.size}px`, "--d": `${f.delay.toFixed(2)}s`, "--t": `${f.seconds}s` };
         return (
-          <div key={f.slug} className={place(f, isOpen)} style={style}>
+          <div key={f.slug} className={place(f, isOpen)} style={style} onPointerLeave={() => setHush(false)}>
             <button
               type="button"
               className="fl-b"
@@ -116,7 +120,10 @@ export function Bubbles({ live }: { live: Live }) {
               aria-label={`${f.short} price`}
               aria-expanded={isOpen}
               aria-controls={`fc-${f.slug}`}
-              onClick={() => setOpen(isOpen ? null : f.slug)}
+              onClick={() => {
+                setHush(false);
+                setOpen(isOpen ? null : f.slug);
+              }}
             >
               <img src={logoSrc(f.slug)} alt="" width={f.size} height={f.size} />
             </button>

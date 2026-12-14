@@ -430,13 +430,14 @@ body.intro .fl{opacity:1;transform:none}
 .fl-b:focus-visible{outline:2px solid #fff;outline-offset:4px}
 .fl-b img{transition:scale .3s}
 .fl:hover .fl-b img,.fl.open .fl-b img{scale:1.1}
-.fc{position:absolute;top:50%;left:calc(100% + 14px);width:232px;box-sizing:border-box;translate:0 -50%;transform:translateX(-6px);opacity:0;visibility:hidden;pointer-events:none;background:#fff;border-radius:14px;padding:14px;box-shadow:0 1px 2px #0B12300F,0 18px 40px -16px #04185A73;transition:opacity .25s,transform .35s cubic-bezier(.2,.8,.2,1),visibility 0s linear .35s;text-align:left;z-index:3}
+.fc{position:absolute;top:50%;left:calc(100% + 14px);width:232px;box-sizing:border-box;transform:translate(var(--fx,-6px),var(--fy,-50%));opacity:0;visibility:hidden;pointer-events:none;background:#fff;border-radius:14px;padding:14px;box-shadow:0 1px 2px #0B12300F,0 18px 40px -16px #04185A73;transition:opacity .25s,transform .35s cubic-bezier(.2,.8,.2,1),visibility 0s linear .35s;text-align:left;z-index:3}
 .fc::before{content:"";position:absolute;inset:-16px;z-index:-1}
-.fl.r .fc{left:auto;right:calc(100% + 14px);transform:translateX(6px)}
-.fl.t .fc{top:-10px;translate:none}
-.fl.b .fc{top:auto;bottom:-10px;translate:none}
-.fl.open .fc{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition-delay:0s}
-@media (hover:hover){.fl:hover .fc{opacity:1;visibility:visible;transform:none;pointer-events:auto;transition-delay:0s}}
+.fl.r .fc{left:auto;right:calc(100% + 14px);--fx:6px}
+.fl.t .fc{top:-10px;--fy:0px}
+.fl.b .fc{top:auto;bottom:-10px;--fy:0px}
+.fl.open .fc{opacity:1;visibility:visible;--fx:0px;pointer-events:auto;transition-delay:0s}
+@media (hover:hover){.floats:not([data-hush]) .fl:hover .fc{opacity:1;visibility:visible;--fx:0px;pointer-events:auto;transition-delay:0s}}
+@media (prefers-reduced-motion:reduce){.floats .fl .fc{--fx:0px!important}}
 .fc-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fc-n{font:500 13px/1.25 var(--font-sans),sans-serif;color:#0B1230;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fc-t{font:500 10.5px var(--mono);color:#2F54EB;background:#EAF0FF;border-radius:6px;padding:3px 6px;flex:none}
