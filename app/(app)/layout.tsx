@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AppWallet } from "../../components/app/AppWallet.tsx";
 import { Shell } from "../../components/app/Shell.tsx";
-import { WalletProvider } from "../../lib/client/wallet.tsx";
 import { mono, sans } from "../fonts.ts";
 import "./app.css";
 
@@ -22,9 +22,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>
-        <WalletProvider>
+        <AppWallet>
           <Shell>{children}</Shell>
-        </WalletProvider>
+        </AppWallet>
       </body>
     </html>
   );

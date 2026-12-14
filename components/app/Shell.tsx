@@ -49,8 +49,8 @@ const TABS: Array<{ t: Tab; href: string; label: string; icon: ReactNode }> = [
 
 /** The tab of a path. A brand page counts as Scan. */
 function tabOf(path: string): Tab {
-  if (path.startsWith("/app/wall")) return "wall";
   if (path.startsWith("/app/wallet")) return "wallet";
+  if (path.startsWith("/app/wall")) return "wall";
   return "scan";
 }
 

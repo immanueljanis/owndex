@@ -21,8 +21,9 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
   const estimate = shown ? `${amount(shown.shares)} ${brand.symbol}` : best.loading ? "…" : "–";
   const waiting = check.usd !== null && !fresh && best.loading;
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;
+  const signInOff = pick !== null && trade.signIn?.run === null;
   const label =
-    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : "Sign in to own";
+    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
   return (
     <>
       <label className="tr-lbl" htmlFor="bp-amt">
@@ -69,10 +70,16 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           </p>
         )}
       </div>
-      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}>
+      <button
+        type="button"
+        className={signInOff ? "btn tr-go signin-off" : "btn tr-go"}
+        aria-disabled={signInOff ? "true" : undefined}
+        disabled={check.usd === null || !fresh || !pick}
+        onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}
+      >
         {label}
       </button>
-      <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : "Sign in with Google or Phantom. No crypto app needed with Google."}</p>
+      <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : (trade.signIn?.note ?? "Sign in with Google or Phantom. No crypto app needed with Google.")}</p>
     </>
   );
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
+import { SignInButton, signInControl } from "../../../../components/app/SignInButton.tsx";
 import { ShareWall } from "../../../../components/app/wall/ShareWall.tsx";
 import { amount, usd } from "../../../../lib/client/format.ts";
 import { useScans } from "../../../../lib/client/scans.ts";
@@ -81,7 +82,8 @@ function Failed({ message, onRetry }: { message: string; onRetry(): void }) {
   );
 }
 
-function Empty({ signedIn, onSignIn }: { signedIn: boolean; onSignIn(): void }) {
+/** The wall without a tile. `note` explains why the sign-in cannot open now, or is null when it can. */
+function Empty({ signedIn, note }: { signedIn: boolean; note: string | null }) {
   return (
     <section className="fade wall-empty">
       <span className="lg xl" aria-hidden="true">
@@ -91,33 +93,32 @@ function Empty({ signedIn, onSignIn }: { signedIn: boolean; onSignIn(): void }) 
       <p className="sub">
         {signedIn
           ? "You do not own a brand yet. Scan something you buy. Every brand starts from $1."
-          : "Scan something you buy and it shows up here. Sign in to see the brands you own."}
+          : `Scan something you buy and it shows up here. ${note ?? "Sign in to see the brands you own."}`}
       </p>
       <Link className="btn" href="/app">
         Scan a brand
       </Link>
-      {!signedIn && (
-        <button className="btn line" onClick={onSignIn}>
-          Sign in
-        </button>
-      )}
+      {!signedIn && <SignInButton className="btn line">Sign in</SignInButton>}
     </section>
   );
 }
 
-/** The brand wall: every scanned brand and every brand held in the wallet, one tile each. */
+/**
+ * The brand wall: every scanned brand and every brand held in the wallet, one tile each.
+ * It does not wait for the sign-in service: until it is ready, the scanned brands show as for a signed-out visitor.
+ */
 export default function WallPage() {
   const wallet = useWallet();
   const scans = useScans();
   const { state, reload } = useWalletView(wallet.address);
 
-  if (!wallet.ready || state.status === "loading") return <Loading />;
+  if (state.status === "loading") return <Loading />;
   if (state.status === "error") return <Failed message={state.message} onRetry={reload} />;
 
   const signedIn = wallet.address !== null;
   const wall = buildWall(scans, state.status === "ready" ? state.wallet : null);
   const kind = wallKind(signedIn, wall);
-  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} onSignIn={wallet.signIn} />;
+  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} note={signInControl(wallet).note} />;
 
   return (
     <section className="fade">
@@ -131,10 +132,10 @@ export default function WallPage() {
           Scan a brand
         </Link>
       </div>
-      {kind === "signed-out" && (
+      {kind === "signed-out" && wallet.ready && (
         <div className="wh-sign wall-sign">
-          <span>You are not signed in, so we cannot tell which of these you own.</span>
-          <button onClick={wallet.signIn}>Sign in to see what you own</button>
+          <span>{signInControl(wallet).note ?? "You are not signed in, so we cannot tell which of these you own."}</span>
+          <SignInButton>Sign in to see what you own</SignInButton>
         </div>
       )}
       {signedIn && (

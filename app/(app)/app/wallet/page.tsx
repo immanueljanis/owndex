@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
+import { ISSUE_TEXT, SignInButton, signInControl } from "../../../../components/app/SignInButton.tsx";
 import { amount, shortAddress, usd } from "../../../../lib/client/format.ts";
 import { useWallet } from "../../../../lib/client/wallet.tsx";
 import { useWalletView, type WalletViewState } from "../../../../lib/client/wallet-view.ts";
@@ -91,7 +92,17 @@ function Balance({ state, onRetry }: { state: WalletViewState; onRetry(): void }
   );
 }
 
-/** The wallet screen: USDC balance, address, funding, export, sign out and the brands held. */
+/** The last failed sign-out, funding or export, or nothing. */
+function ActionError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <p className="wallet-err" role="alert">
+      {message}
+    </p>
+  );
+}
+
+/** The wallet screen: USDC balance, address, funding, export, sign out and the brands held. After a deposit is sent, the balance loads again. */
 export default function WalletPage() {
   const wallet = useWallet();
   const { state, reload } = useWalletView(wallet.address);
@@ -105,6 +116,30 @@ export default function WalletPage() {
     );
   }
 
+  const issue = wallet.issue ? ISSUE_TEXT[wallet.issue] : null;
+  if (issue?.signedIn) {
+    return (
+      <section className="fade empty narrow">
+        <span className="lg xl" aria-hidden="true">
+          {WALLET_ICON}
+        </span>
+        <h1>Your wallet</h1>
+        <p className="sub" role="status">
+          {issue.message}
+        </p>
+        {issue.action && (
+          <button type="button" className="btn" onClick={wallet.retry}>
+            {issue.action}
+          </button>
+        )}
+        <button type="button" className="link" onClick={wallet.signOut}>
+          Sign out
+        </button>
+        <ActionError message={wallet.error} />
+      </section>
+    );
+  }
+
   if (!wallet.address) {
     return (
       <section className="fade empty narrow">
@@ -112,10 +147,8 @@ export default function WalletPage() {
           {WALLET_ICON}
         </span>
         <h1>Your wallet</h1>
-        <p className="sub">Sign in only to buy, sell and see what you own. You can scan and read answers without it.</p>
-        <button className="btn" onClick={wallet.signIn}>
-          Sign in
-        </button>
+        <p className="sub">{signInControl(wallet).note ?? "Sign in only to buy, sell and see what you own. You can scan and read answers without it."}</p>
+        <SignInButton className="btn">Sign in</SignInButton>
       </section>
     );
   }
@@ -130,7 +163,7 @@ export default function WalletPage() {
       <div className="card wallet-card">
         <div className="k">USDC to spend</div>
         <Balance state={state} onRetry={reload} />
-        <button className="btn" onClick={wallet.fund}>
+        <button className="btn" onClick={() => void wallet.fund().then((deposited) => deposited && reload())}>
           Add USDC
         </button>
       </div>
@@ -161,6 +194,7 @@ export default function WalletPage() {
           Sign out
         </button>
       </div>
+      <ActionError message={wallet.error} />
     </section>
   );
 }
