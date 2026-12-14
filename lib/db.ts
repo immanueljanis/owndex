@@ -18,9 +18,14 @@ export type Db = Sql & { transaction<T>(run: (tx: Sql) => Promise<T>): Promise<T
  * `query_timeout` stops the wait on the client when the server or the network does not answer, so a stalled database
  * gives BUSY and frees its client. `keepAlive` finds a dropped connection. A session idle inside a transaction for
  * 5 s ends, so a stuck client cannot hold a row lock.
+ * `max` is 10 clients. Every `/api` request now runs its limit checks in the database, one statement each (one to four
+ * per request), and a statement holds its client for about 1 ms on the internal network, so 10 clients serve several
+ * thousand checks per second per replica before a request waits for a client. The upper bound is the connection budget:
+ * PostgreSQL allows 100 connections by default, and a zero-downtime deploy runs the old and the new replicas together,
+ * so 3 replicas use at most 2 x 3 x 10 = 60 connections during a deploy.
  */
 export const POOL_OPTIONS = {
-  max: 5,
+  max: 10,
   connectionTimeoutMillis: 5000,
   idleTimeoutMillis: 30000,
   statement_timeout: 5000,

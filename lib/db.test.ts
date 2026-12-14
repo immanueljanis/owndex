@@ -77,7 +77,8 @@ test("a start with every step applied takes the lock and reads the steps, with n
   assert.equal(statements.filter((text) => /CREATE|INSERT/.test(text)).length, 0, statements.join("; "));
 });
 
-test("the pool has a client-side query timeout, keep-alive and an idle-in-transaction limit", () => {
+test("the pool has 10 clients, a client-side query timeout, keep-alive and an idle-in-transaction limit", () => {
+  assert.equal(POOL_OPTIONS.max, 10);
   assert.equal(POOL_OPTIONS.query_timeout, 5000);
   assert.equal(POOL_OPTIONS.statement_timeout, 5000);
   assert.equal(POOL_OPTIONS.keepAlive, true);
