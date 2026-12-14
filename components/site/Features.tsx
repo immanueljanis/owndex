@@ -1,4 +1,5 @@
 import { amount, pct, usd } from "../../lib/client/format.ts";
+import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import type { Live } from "../../lib/client/landing.ts";
 import { BRAND, brandHref, logoSrc } from "./brands.ts";
 import type { CssVars } from "./css.ts";
@@ -91,7 +92,9 @@ function AnswersCard({ ko }: { ko: Live["ko"] }) {
             <span>1 year ago</span>
             <span>Today</span>
           </div>
-          {ko ? <div className="mc-foot">Data by CoinGecko API</div> : null}
+          {ko ? <div className="mc-foot">
+              <CoinGeckoCredit />
+            </div> : null}
         </div>
         {ko?.level === "easy" ? <div className="mc mc-chip">Easy to sell</div> : null}
       </div>
