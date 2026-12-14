@@ -66,6 +66,7 @@ type SwapResult = { status: "Success" | "Failed"; signature: string };
 export const PENDING_KEY = "owndex-swap-v1:";
 /** The name of the browser-wide lock: one swap flow at a time in all tabs of this site. */
 export const LOCK_NAME = "owndex-swap";
+const PROBE_KEY = "owndex-swap-probe";
 export const RETRY_MS = 3000;
 export const MAX_TRIES = 40;
 /** The longest wait for `/api/swap/order`. */
@@ -77,6 +78,8 @@ export const WALLET_CHANGED = "Your wallet changed before you approved the order
 export const NOT_SIGNED = "Your wallet did not sign. No money moved.";
 export const SIGNED_OUT = "You are signed out. Sign in, then try again. No money moved.";
 export const BUSY_ELSEWHERE = "Another order is running in Owndex, maybe in another tab. Wait for it to finish, then try again. No money moved.";
+export const NO_STORAGE = "This browser cannot save your order, so we did not start it. Allow site data for Owndex, then try again. No money moved.";
+export const NOT_KEPT = "This browser could not save your signed order, so we did not send it. No money moved.";
 export const UNFINISHED = "We could not finish this order. Check your wallet before you buy or sell again.";
 export const NOT_SENT = "Another order from your wallet is still running, so we did not send this one. No money moved.";
 
@@ -134,7 +137,7 @@ export function readPending(store: Store | null, wallet: string | null): Pending
 
 /**
  * Keeps a signed swap and returns the swap that is kept now. A kept swap with another `requestId` is never overwritten: it is
- * returned instead, so the flow settles that one and never sends the new one. A full or blocked storage keeps nothing.
+ * returned instead, so the flow settles that one and never sends the new one. A full or blocked storage keeps nothing and gives null.
  */
 function keep(store: Store | null, swap: PendingSwap): PendingSwap | null {
   const kept = readPending(store, swap.wallet);
@@ -143,6 +146,18 @@ function keep(store: Store | null, swap: PendingSwap): PendingSwap | null {
     store?.setItem(PENDING_KEY + swap.wallet, JSON.stringify(swap));
   } catch {}
   return readPending(store, swap.wallet);
+}
+
+/** True when `store` can write, read back and delete an entry. The flow orders only then, so a signed swap can always be kept. */
+function storageWorks(store: Store | null): boolean {
+  try {
+    store?.setItem(PROBE_KEY, "1");
+    const works = store?.getItem(PROBE_KEY) === "1";
+    store?.removeItem(PROBE_KEY);
+    return works;
+  } catch {
+    return false;
+  }
 }
 
 /** Deletes the kept swap of the wallet of `swap`, but only when it is this swap: another flow may have kept a newer one. */
@@ -202,9 +217,14 @@ async function settle(swap: PendingSwap, run: Run): Promise<void> {
  * Orders for `wallet`, asks the wallet to sign, keeps the signed swap, then settles it. The wallet must stay the same from the
  * order to the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing, and so does
  * a stop while the wallet signs. When another flow kept a swap of this wallet in the meantime, the new swap is never sent and
- * the kept one is settled instead.
+ * the kept one is settled instead. It fails closed on storage: it orders only when the browser can keep the swap, and it sends
+ * the swap only when the kept entry reads back.
  */
 async function place(input: TradeInput, wallet: string, run: Run): Promise<void> {
+  if (!storageWorks(run.store)) {
+    run.onStep({ kind: "error", message: NO_STORAGE });
+    return;
+  }
   run.onStep({ kind: "ordering" });
   const body = { wallet, side: input.side, mint: input.mint, amount: input.amount };
   const order = await run.post<SignedOrder>("/api/swap/order", body, requestSignal(run, ORDER_TIMEOUT_MS));
@@ -231,7 +251,12 @@ async function place(input: TradeInput, wallet: string, run: Run): Promise<void>
     return;
   }
   const swap: PendingSwap = { ...labelOf(input), requestId: order.data.requestId, signedTransaction: toBase64(signed), wallet };
-  await settle(keep(run.store, swap) ?? swap, run);
+  const kept = keep(run.store, swap);
+  if (!kept) {
+    run.onStep({ kind: "error", message: NOT_KEPT });
+    return;
+  }
+  await settle(kept, run);
 }
 
 /**

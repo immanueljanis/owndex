@@ -6,6 +6,8 @@ import {
   BUSY_ELSEWHERE,
   EXECUTE_TIMEOUT_MS,
   MAX_TRIES,
+  NO_STORAGE,
+  NOT_KEPT,
   NOT_SENT,
   NOT_SIGNED,
   ORDER_TIMEOUT_MS,
@@ -394,6 +396,49 @@ test("a signed-out wallet orders nothing", async () => {
   await createTrader(h.deps).start(BUY);
   assert.deepEqual(h.steps, [{ kind: "error", message: SIGNED_OUT }]);
   assert.equal(h.calls.length, 0);
+});
+
+test("a storage that throws on write orders nothing and never asks the wallet", async () => {
+  const store = memoryStore();
+  store.setItem = () => {
+    throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+  };
+  const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] }, { store });
+  await createTrader(h.deps).start(BUY);
+  assert.deepEqual(h.steps, [{ kind: "error", message: NO_STORAGE }]);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.signed.length, 0);
+});
+
+test("a browser without storage orders nothing and never asks the wallet", async () => {
+  const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] });
+  await createTrader({ ...h.deps, store: null }).start(BUY);
+  assert.deepEqual(h.steps, [{ kind: "error", message: NO_STORAGE }]);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.signed.length, 0);
+});
+
+test("a signed swap that does not read back from storage is never sent", async () => {
+  const writes: Array<(store: ReturnType<typeof memoryStore>) => void> = [
+    (store) => {
+      store.setItem = (k, v) => {
+        if (k === KEY) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        store.map.set(k, v);
+      };
+    },
+    (store) => {
+      store.setItem = (k, v) => void (k === KEY || store.map.set(k, v));
+    },
+  ];
+  for (const breakWrite of writes) {
+    const store = memoryStore();
+    breakWrite(store);
+    const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] }, { store });
+    await createTrader(h.deps).start(BUY);
+    assert.equal(h.signed.length, 1);
+    assert.deepEqual(h.steps.at(-1), { kind: "error", message: NOT_KEPT });
+    assert.equal(h.executes().length, 0);
+  }
 });
 
 test("a refused signature leaves no kept requestId and sends nothing", async () => {
