@@ -64,8 +64,15 @@ function message(stopReason: string, content: unknown[]) {
   };
 }
 
+function report(input: unknown, name = "report_detection") {
+  return { type: "tool_use", id: "toolu_1", name, input };
+}
+
+/**
+ * A forced tool answer: a text block, then the `report_detection` call with `value` as its input.
+ */
 function answer(value: unknown) {
-  return message("end_turn", [{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text: JSON.stringify(value) }]);
+  return message("tool_use", [{ type: "text", text: "The photo shows a can." }, report(value)]);
 }
 
 function fakeClient(reply: unknown | (() => Promise<unknown>)) {
@@ -85,22 +92,29 @@ function fakeClient(reply: unknown | (() => Promise<unknown>)) {
 
 const PNG_IMAGE = { base64: PNG, mediaType: "image/png" } as const;
 
-test("detectBrand returns the structured fields", async () => {
+test("detectBrand forces the report_detection tool and returns its input", async () => {
   const { client, calls } = fakeClient(answer(KO_ANSWER));
   assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "deepseek-flash");
+  assert.equal(params.max_tokens, 4096);
   assert.ok(!("betas" in params));
   assert.ok(!("fallbacks" in params));
-  assert.equal(params.output_config.effort, "low");
-  assert.equal(params.output_config.format.type, "json_schema");
-  assert.deepEqual(params.output_config.format.schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
-  assert.equal(params.output_config.format.schema.additionalProperties, false);
-  assert.ok(!("thinking" in params));
-  assert.ok(!("tool_choice" in params));
+  assert.deepEqual(params.output_config, { effort: "low" });
+  assert.deepEqual(params.thinking, { type: "disabled" });
+  assert.deepEqual(params.tool_choice, { type: "tool", name: "report_detection" });
+  assert.equal(params.tools.length, 1);
+  const [tool] = params.tools;
+  assert.deepEqual(Object.keys(tool).sort(), ["description", "input_schema", "name"]);
+  assert.equal(tool.name, "report_detection");
+  assert.equal(tool.input_schema.type, "object");
+  assert.deepEqual(tool.input_schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
+  assert.deepEqual(Object.keys(tool.input_schema.properties), ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
+  assert.equal(tool.input_schema.additionalProperties, false);
+  assert.match(params.system, /^You identify the brand of a consumer product in a photo/);
   assert.deepEqual(params.messages[0].content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } });
-  assert.equal(params.messages[0].content[1].type, "text");
+  assert.deepEqual(params.messages[0].content[1], { type: "text", text: "Which brand does this photo show?" });
 });
 
 test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async () => {
@@ -118,30 +132,27 @@ test("detectBrand returns nulls on a refusal", async (t) => {
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: no usable answer, stop_reason refusal"]]);
 });
 
-test("detectBrand reads the last text block after a fallback", async () => {
-  const { client } = fakeClient(
-    message("end_turn", [
-      { type: "text", text: '{"brand":"Pep' },
-      { type: "fallback", from: { model: "deepseek-flash" }, to: { model: "deepseek-v4-pro" } },
-      { type: "text", text: JSON.stringify(KO_ANSWER) },
-    ]),
-  );
-  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
-});
-
 test("detectBrand returns nulls and logs only the stop reason for an answer it cannot use", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
   const replies = [
     message("end_turn", [{ type: "text", text: `not json ${secret}` }]),
     message("end_turn", []),
-    message("max_tokens", [{ type: "text", text: `{"brand":"${secret}` }]),
-    message("refusal", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("max_tokens", [report({ ...KO_ANSWER, brand: secret })]),
+    message("refusal", [report({ ...KO_ANSWER, brand: secret })]),
+    message("end_turn", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("tool_use", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("tool_use", []),
+    message("tool_use", [report({ ...KO_ANSWER, brand: secret }, "other_tool")]),
     answer({ ...KO_ANSWER, confidence: "high", brand: secret }),
     answer({ ...KO_ANSWER, ticker: 5, brand: secret }),
+    answer({ ...KO_ANSWER, brand: { name: secret } }),
     answer({ ...KO_ANSWER, itemPriceUsd: "1.50", brand: secret }),
+    answer({ ...KO_ANSWER, confidence: null, brand: secret }),
     answer([secret]),
     answer(null),
+    answer(secret),
+    answer(JSON.stringify(KO_ANSWER)),
   ];
   for (const reply of replies) {
     const { client } = fakeClient(reply);
@@ -149,10 +160,30 @@ test("detectBrand returns nulls and logs only the stop reason for an answer it c
   }
   assert.equal(log.mock.callCount(), replies.length);
   assert.equal(log.mock.calls[2].arguments[0], "detect: no usable answer, stop_reason max_tokens");
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), replies.map((r) => [`detect: no usable answer, stop_reason ${r.stop_reason}`]));
   for (const call of log.mock.calls) {
     assert.match(call.arguments[0], /^detect: /);
     assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
   }
+});
+
+test("detectBrand returns nulls when the report_detection input lacks any required field", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const fields = Object.keys(KO_ANSWER) as Array<keyof typeof KO_ANSWER>;
+  assert.equal(fields.length, 6);
+  for (const field of fields) {
+    const { [field]: _dropped, ...rest } = KO_ANSWER;
+    const { client } = fakeClient(answer(rest));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, field);
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), fields.map(() => ["detect: no usable answer, stop_reason tool_use"]));
+});
+
+test("detectBrand accepts the all-null input for a photo without a brand and logs nothing", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { client } = fakeClient(answer(EMPTY));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY);
+  assert.equal(log.mock.callCount(), 0);
 });
 
 test("detectBrand clamps the confidence, cuts long text and drops a bad price", async () => {
@@ -203,15 +234,21 @@ test("detectBrand without AI_API_KEY throws CONFIG_MISSING before any request", 
 /**
  * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL.
  * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
+ * `last` gives the path and the JSON body of the last request.
  * No request leaves the machine, and no model call is billed.
  */
-async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: () => number }> {
+async function fakeApi(t: { after(fn: () => void): void }) {
   let count = 0;
+  let last: { url?: string; body: any } = { body: null };
   const server = createServer((req, res) => {
     count++;
-    req.resume();
-    res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
-    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      last = { url: req.url, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) };
+      res.writeHead(500, { "content-type": "application/json", "retry-after-ms": "1" });
+      res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
@@ -220,7 +257,7 @@ async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: 
   });
   process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.AI_API_KEY = "test-ai-key";
-  return { requests: () => count };
+  return { requests: () => count, last: () => last };
 }
 
 test("detectBrand makes one attempt per call, so one ai budget unit pays for one model request", async (t) => {
@@ -228,6 +265,19 @@ test("detectBrand makes one attempt per call, so one ai budget unit pays for one
   const api = await fakeApi(t);
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
   assert.equal(api.requests(), 1);
+});
+
+test("detectBrand sends the forced tool without a type field through the real SDK client", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const api = await fakeApi(t);
+  await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
+  const { url, body } = api.last();
+  assert.match(url ?? "", /^\/v1\/messages/);
+  assert.equal(body.model, "deepseek-flash");
+  assert.deepEqual(body.thinking, { type: "disabled" });
+  assert.deepEqual(body.output_config, { effort: "low" });
+  assert.deepEqual(body.tool_choice, { type: "tool", name: "report_detection" });
+  assert.deepEqual(Object.keys(body.tools[0]).sort(), ["description", "input_schema", "name"]);
 });
 
 test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is debug", async (t) => {
