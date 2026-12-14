@@ -2,7 +2,7 @@
 
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { SwapLabel, TradeStep } from "../../../lib/client/trade.ts";
+import { MOVED, planRows, type SwapLabel, type TradeStep } from "../../../lib/client/trade.ts";
 import type { Trade } from "./useTrade.ts";
 
 const TITLE_ID = "trade-sheet-title";
@@ -35,7 +35,7 @@ function solscan(signature: string): string {
   return `https://solscan.io/tx/${encodeURIComponent(signature)}`;
 }
 
-/** The title and the line under it while a request or the wallet runs. A swap left by a reload names its brand. */
+/** The title and the line under it while a request or the wallet runs. A swap that this run did not place names its brand. */
 function waitWords(step: Extract<TradeStep, { kind: "ordering" | "signing" | "sending" }>, resumed: boolean): [string, string] {
   if (step.kind === "ordering") return ["Preparing your order", "This takes a few seconds."];
   if (step.kind === "signing") return ["Approve it in your wallet", "Check the amount in your wallet, then approve it."];
@@ -76,7 +76,7 @@ function Result({ dot, title, line, children }: { dot: "ok" | "no"; title: strin
 function Body({ trade }: { trade: Trade }) {
   const { plan, step } = trade;
   if (step && (step.kind === "ordering" || step.kind === "signing" || step.kind === "sending")) {
-    const [title, line] = waitWords(step, step.kind === "sending" && plan === null);
+    const [title, line] = waitWords(step, step.kind === "sending" && step.out === null);
     return (
       <div className="ts-res" role="status" aria-live="polite">
         <div className="spin" aria-hidden="true" />
@@ -106,7 +106,7 @@ function Body({ trade }: { trade: Trade }) {
         title={step.ok ? doneTitle(step.swap) : "The swap did not go through"}
         line={step.ok ? "It can take a minute to show in My brands." : "It reached Solana but failed there. Your money did not move."}
       >
-        {plan && step.ok && <Rows rows={plan.rows} />}
+        {plan && step.ok && step.out !== null && <Rows rows={planRows(plan, step.out)} />}
         <a className="link" href={solscan(step.signature)} target="_blank" rel="noopener noreferrer">
           See it on Solscan
         </a>
@@ -141,12 +141,13 @@ function Body({ trade }: { trade: Trade }) {
   }
   const buy = plan.side === "buy";
   const failed = step?.kind === "error" ? step.message : null;
+  const note = failed ?? (step?.kind === "moved" ? MOVED : null);
   return (
     <>
       <p className="prov">Check your order</p>
       <h2 id={TITLE_ID}>{buy ? `Own a piece of ${plan.brand}` : `Sell your ${plan.brand} part`}</h2>
-      <Rows rows={plan.rows} />
-      <div aria-live="polite">{failed && <p className="note err">{failed}</p>}</div>
+      <Rows rows={planRows(plan)} />
+      <div aria-live="polite">{note && <p className={failed ? "note err" : "note warn"}>{note}</p>}</div>
       <button type="button" className={buy ? "btn" : "btn sell"} autoFocus disabled={trade.running} onClick={trade.confirm}>
         {failed ? "Try again" : buy ? "Confirm" : "Confirm sale"}
       </button>

@@ -10,8 +10,11 @@ export type Side = "buy" | "sell";
 /** The brand of a swap, for the words of the sheet. */
 export type SwapLabel = { side: Side; brand: string; symbol: string };
 
-/** One order to place: the body of `/api/swap/order` without the wallet. `amount` is USD text for a buy and raw token units for a sell. */
-export type TradeInput = SwapLabel & { mint: string; amount: string };
+/**
+ * One order to place: the body of `/api/swap/order` without the wallet. `amount` is USD text for a buy and raw token units for a sell.
+ * `expectedOut` is the output in raw units that the user confirmed, or null when no fresh amount was confirmed.
+ */
+export type TradeInput = SwapLabel & { mint: string; amount: string; expectedOut: string | null };
 
 /**
  * A swap that the user signed and that has no known outcome yet. It is kept in the browser until execute gives a final answer,
@@ -20,15 +23,19 @@ export type TradeInput = SwapLabel & { mint: string; amount: string };
 export type PendingSwap = SwapLabel & { requestId: string; signedTransaction: string; wallet: string };
 
 /**
- * Where a trade is. `sending` counts the execute calls of one swap. `unknown` means the outcome is still not known: the swap
- * stays kept, and a later resume asks again. `done` is a landed swap: `ok` is false when it landed with an error. `ended` is an
- * execute answer that ends the swap for good without a result, with the words for it. `error` is a stop before anything was sent.
+ * Where a trade is. `moved` is an order whose real output `out` is more than 2% below the confirmed amount, or that had no fresh
+ * confirmed amount: it was not signed, and the user must confirm `out`. `sending` counts the execute calls of one swap. `out` of
+ * `sending` and `done` is the output of the order that this run placed, or null for a swap that was kept before. `unknown` means
+ * the outcome is still not known: the swap stays kept, and a later resume asks again. `done` is a landed swap: `ok` is false when
+ * it landed with an error. `ended` is an execute answer that ends the swap for good without a result, with the words for it.
+ * `error` is a stop before anything was sent.
  */
 export type TradeStep =
   | { kind: "ordering" }
   | { kind: "signing" }
-  | { kind: "sending"; tries: number; swap: SwapLabel }
-  | { kind: "done"; ok: boolean; signature: string; swap: SwapLabel }
+  | { kind: "moved"; out: string }
+  | { kind: "sending"; tries: number; swap: SwapLabel; out: string | null }
+  | { kind: "done"; ok: boolean; signature: string; swap: SwapLabel; out: string | null }
   | { kind: "unknown"; swap: SwapLabel }
   | { kind: "ended"; message: string; swap: SwapLabel }
   | { kind: "error"; message: string };
@@ -71,6 +78,10 @@ export const RETRY_MS = 3000;
 export const MAX_TRIES = 40;
 /** The longest wait for `/api/swap/order`. */
 export const ORDER_TIMEOUT_MS = 20000;
+/** A confirmed amount older than this is not fresh: the order then stops before the signature and shows its real amount. */
+export const QUOTE_TTL_MS = 20000;
+/** The order goes on to the signature only when its output is at least this percent of the confirmed amount. */
+const MIN_OUT_PERCENT = 98n;
 /** The longest wait for `/api/swap/execute`. The server waits up to 40 s for Jupiter, so a shorter wait would cut a good answer. */
 export const EXECUTE_TIMEOUT_MS = 50000;
 
@@ -78,6 +89,7 @@ export const WALLET_CHANGED = "Your wallet changed before you approved the order
 export const NOT_SIGNED = "Your wallet did not sign. No money moved.";
 export const SIGNED_OUT = "You are signed out. Sign in, then try again. No money moved.";
 export const BUSY_ELSEWHERE = "Another order is running in Owndex, maybe in another tab. Wait for it to finish, then try again. No money moved.";
+export const MOVED = "We checked the price again. Check the new amount, then confirm again.";
 export const NO_STORAGE = "This browser cannot save your order, so we did not start it. Allow site data for Owndex, then try again. No money moved.";
 export const NOT_KEPT = "This browser could not save your signed order, so we did not send it. No money moved.";
 export const UNFINISHED = "We could not finish this order. Check your wallet before you buy or sell again.";
@@ -187,17 +199,18 @@ function requestSignal(run: Run, ms: number): AbortSignal {
  * A result or a `FINAL` error drops the kept swap. A `STOP` error ends in `unknown` at once and keeps it. Any other answer
  * (`OUTCOME_UNKNOWN`, `UPSTREAM_ERROR`, a non-JSON 5xx, no network, a request that timed out) waits `RETRY_MS` and asks again,
  * `MAX_TRIES` times at most, and then ends in `unknown` with the swap still kept. A stop ends the loop with the swap kept.
+ * `out` is the output of the order when this run placed the swap, else null.
  */
-async function settle(swap: PendingSwap, run: Run): Promise<void> {
+async function settle(swap: PendingSwap, run: Run, out: string | null): Promise<void> {
   const label = labelOf(swap);
   for (let tries = 1; tries <= MAX_TRIES; tries++) {
-    run.onStep({ kind: "sending", tries, swap: label });
+    run.onStep({ kind: "sending", tries, swap: label, out });
     const body = { requestId: swap.requestId, signedTransaction: swap.signedTransaction };
     const r = await run.post<SwapResult>("/api/swap/execute", body, requestSignal(run, EXECUTE_TIMEOUT_MS));
     if (run.signal.aborted) return;
     if (r.ok && isResult(r.data)) {
       drop(run.store, swap);
-      run.onStep({ kind: "done", ok: r.data.status === "Success", signature: r.data.signature, swap: label });
+      run.onStep({ kind: "done", ok: r.data.status === "Success", signature: r.data.signature, swap: label, out });
       return;
     }
     const final = r.ok ? undefined : FINAL[r.error.code];
@@ -218,7 +231,8 @@ async function settle(swap: PendingSwap, run: Run): Promise<void> {
  * order to the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing, and so does
  * a stop while the wallet signs. When another flow kept a swap of this wallet in the meantime, the new swap is never sent and
  * the kept one is settled instead. It fails closed on storage: it orders only when the browser can keep the swap, and it sends
- * the swap only when the kept entry reads back.
+ * the swap only when the kept entry reads back. An order whose output is more than 2% below `expectedOut`, or that has no
+ * `expectedOut`, stops before the signature as `moved`.
  */
 async function place(input: TradeInput, wallet: string, run: Run): Promise<void> {
   if (!storageWorks(run.store)) {
@@ -231,6 +245,11 @@ async function place(input: TradeInput, wallet: string, run: Run): Promise<void>
   if (run.signal.aborted) return;
   if (!order.ok) {
     run.onStep({ kind: "error", message: order.error.message });
+    return;
+  }
+  const out = order.data.outAmount;
+  if (input.expectedOut === null || BigInt(out) * 100n < BigInt(input.expectedOut) * MIN_OUT_PERCENT) {
+    run.onStep({ kind: "moved", out });
     return;
   }
   if (run.wallet().address !== wallet) {
@@ -256,7 +275,7 @@ async function place(input: TradeInput, wallet: string, run: Run): Promise<void>
     run.onStep({ kind: "error", message: NOT_KEPT });
     return;
   }
-  await settle(kept, run);
+  await settle(kept, run, kept.requestId === swap.requestId ? out : null);
 }
 
 /**
@@ -313,12 +332,12 @@ export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promi
         const wallet = run.wallet().address;
         if (!wallet) return run.onStep({ kind: "error", message: SIGNED_OUT });
         const kept = readPending(run.store, wallet);
-        await (kept ? settle(kept, run) : place(input, wallet, run));
+        await (kept ? settle(kept, run, null) : place(input, wallet, run));
       }),
     resume: () =>
       guarded("resume", async (run) => {
         const kept = readPending(run.store, run.wallet().address);
-        if (kept) await settle(kept, run);
+        if (kept) await settle(kept, run, null);
       }),
     stop: () => current?.controller.abort(),
   };
@@ -349,13 +368,39 @@ export function sellAmount(rawAmount: string, fraction: number): string | null {
   return part > 0n ? part.toString() : null;
 }
 
-/** An order the user is about to confirm. `rows` are the lines of the confirm sheet, the USDC line first. */
-export type TradePlan = TradeInput & { rows: Array<[label: string, value: string]> };
+/**
+ * An order the user is about to confirm. `given` is the line that the price does not change: what a buy pays or what a sell sells.
+ * `perUnit` is the worth on screen of one raw unit of the output: shares of the stock for a buy, USDC for a sell. `quotedAt` is
+ * the time of the amount in `expectedOut`, in ms since the epoch.
+ */
+export type TradePlan = TradeInput & { given: [label: string, value: string]; perUnit: number; quotedAt: number };
 
 type Brand = { name: string; symbol: string };
 
-/** The buy of `usd`, the checked decimal text of the amount box, with the best pick of `best`, or null when no version has a price for it. */
-export function buyPlan(usd: string, best: BestResult, brand: Brand): TradePlan | null {
+const USDC_PER_UNIT = 1e-6;
+
+/** The lines of the confirm sheet for the output `out` in raw units, the USDC line first. By default `out` is the confirmed amount. */
+export function planRows(plan: TradePlan, out: string | null = plan.expectedOut): Array<[label: string, value: string]> {
+  const value = out === null ? null : Number(out) * plan.perUnit;
+  if (plan.side === "sell") return [["You get about", usdc(value)], plan.given];
+  return [plan.given, ["You get about", value === null ? "–" : `${amount(value)} ${plan.symbol}`]];
+}
+
+/** The plan with the real output of an order, quoted at `now`, as the amount to confirm. */
+export function repriced(plan: TradePlan, out: string, now: number): TradePlan {
+  return { ...plan, expectedOut: out, quotedAt: now };
+}
+
+/** The order of `plan` at `now`. An amount older than `QUOTE_TTL_MS` is not fresh, so that order stops before the signature. */
+export function orderOf(plan: TradePlan, now: number): TradeInput {
+  return { ...plan, expectedOut: now - plan.quotedAt <= QUOTE_TTL_MS ? plan.expectedOut : null };
+}
+
+/**
+ * The buy of `usd`, the checked decimal text of the amount box, with the best pick of `best`, which arrived at `quotedAt`.
+ * Null when no version has a price for it.
+ */
+export function buyPlan(usd: string, best: BestResult, brand: Brand, quotedAt: number): TradePlan | null {
   if (!best.best) return null;
   return {
     side: "buy",
@@ -363,18 +408,22 @@ export function buyPlan(usd: string, best: BestResult, brand: Brand): TradePlan 
     symbol: brand.symbol,
     mint: best.best.mint,
     amount: usd,
-    rows: [
-      ["You pay", usdc(Number(usd))],
-      ["You get about", `${amount(best.best.shares)} ${brand.symbol}`],
-    ],
+    expectedOut: best.best.outAmount,
+    given: ["You pay", usdc(Number(usd))],
+    perUnit: best.best.shares / Number(best.best.outAmount),
+    quotedAt,
   };
 }
 
-/** The sale of `fraction` of `holding`, or null when that part has no whole token unit. */
-export function sellPlan(fraction: number, holding: Holding, brand: Brand): TradePlan | null {
+/**
+ * The sale of `fraction` of `holding` at `now`, or null when that part has no whole token unit. Its amount is the value of the
+ * wallet answer, or none when the wallet answer has no value.
+ */
+export function sellPlan(fraction: number, holding: Holding, brand: Brand, now: number): TradePlan | null {
   const units = sellAmount(holding.rawAmount, fraction);
   if (!units) return null;
   const option = holding.sellOptions.find((o) => o.fraction === fraction);
+  const value = option?.valueUsd ?? null;
   const shares = option?.shares ?? null;
   return {
     side: "sell",
@@ -382,9 +431,9 @@ export function sellPlan(fraction: number, holding: Holding, brand: Brand): Trad
     symbol: brand.symbol,
     mint: holding.mint,
     amount: units,
-    rows: [
-      ["You get about", usdc(option?.valueUsd ?? null)],
-      ["You sell", shares !== null ? `${amount(shares)} ${brand.symbol}` : `${Math.round(fraction * 100)}% of your ${brand.symbol}`],
-    ],
+    expectedOut: value !== null && Number.isFinite(value) ? String(Math.round(value / USDC_PER_UNIT)) : null,
+    given: ["You sell", shares !== null ? `${amount(shares)} ${brand.symbol}` : `${Math.round(fraction * 100)}% of your ${brand.symbol}`],
+    perUnit: USDC_PER_UNIT,
+    quotedAt: now,
   };
 }

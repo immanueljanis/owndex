@@ -41,12 +41,13 @@ export function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
- * `best` is the last good answer, kept while a new amount loads, so the page never flashes empty.
- * `loading` is true until the answer for the current amount arrives or fails. `error` is the plain message of the last failure.
+ * `best` is the last good answer, kept while a new amount loads, so the page never flashes empty. `at` is the time it arrived,
+ * in ms since the epoch. `loading` is true until the answer for the current amount arrives or fails. `error` is the plain message
+ * of the last failure.
  */
-export type BestState = { best: BestResult | null; loading: boolean; error: string | null; retry(): void };
+export type BestState = { best: BestResult | null; at: number; loading: boolean; error: string | null; retry(): void };
 
-type BestSlot = { best: BestResult | null; error: string | null; settled: number | null };
+type BestSlot = { best: BestResult | null; at: number; error: string | null; settled: number | null };
 
 /**
  * Asks `/api/best` for the amount, 400 ms after the user stops typing. It asks only when `enabled` and the amount is valid.
@@ -55,14 +56,14 @@ type BestSlot = { best: BestResult | null; error: string | null; settled: number
 export function useBest(id: string, enabled: boolean, usd: number | null): BestState {
   const wanted = enabled ? usd : null;
   const debounced = useDebounced(wanted, 400);
-  const [slot, setSlot] = useState<BestSlot>({ best: null, error: null, settled: null });
+  const [slot, setSlot] = useState<BestSlot>({ best: null, at: 0, error: null, settled: null });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (debounced === null) return;
     let live = true;
     api<BestResult>(`/api/best/${encodeURIComponent(id)}?usd=${debounced}`).then((r) => {
       if (!live) return;
-      setSlot((s) => (r.ok ? { best: r.data, error: null, settled: debounced } : { best: s.best, error: r.error.message, settled: debounced }));
+      setSlot((s) => (r.ok ? { best: r.data, at: Date.now(), error: null, settled: debounced } : { ...s, error: r.error.message, settled: debounced }));
     });
     return () => {
       live = false;
@@ -70,6 +71,7 @@ export function useBest(id: string, enabled: boolean, usd: number | null): BestS
   }, [id, debounced, attempt]);
   return {
     best: slot.best,
+    at: slot.at,
     loading: wanted !== null && slot.settled !== wanted,
     error: slot.error,
     retry: () => {

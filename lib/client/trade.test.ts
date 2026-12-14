@@ -11,12 +11,16 @@ import {
   NOT_SENT,
   NOT_SIGNED,
   ORDER_TIMEOUT_MS,
+  QUOTE_TTL_MS,
   PENDING_KEY,
   RETRY_MS,
   SIGNED_OUT,
   UNFINISHED,
   WALLET_CHANGED,
   buyPlan,
+  orderOf,
+  planRows,
+  repriced,
   createTrader,
   readPending,
   sellAmount,
@@ -36,7 +40,7 @@ const SIGNED = Uint8Array.from([9, 1, 2, 3, 250, 0]);
 const UNSIGNED_B64 = Buffer.from(UNSIGNED).toString("base64");
 const SIGNED_B64 = Buffer.from(SIGNED).toString("base64");
 const ORDER = { requestId: "req-1", transaction: UNSIGNED_B64, outAmount: "51912", lastValidBlockHeight: 100, signature: "sigFee1" };
-const BUY: TradeInput = { side: "buy", brand: "Coca-Cola", symbol: "KO", mint: MINT, amount: "5" };
+const BUY: TradeInput = { side: "buy", brand: "Coca-Cola", symbol: "KO", mint: MINT, amount: "5", expectedOut: "51912" };
 const LANDED = { status: "Success", signature: "sigFee1", code: 0, error: null, requestId: "req-1" };
 
 type Answer = (init: RequestInit) => Response | Promise<Response>;
@@ -161,8 +165,8 @@ test("a buy orders, signs the order bytes, executes the signed bytes and ends wi
   assert.deepEqual(h.steps, [
     { kind: "ordering" },
     { kind: "signing" },
-    { kind: "sending", tries: 1, swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" } },
-    { kind: "done", ok: true, signature: "sigFee1", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" } },
+    { kind: "sending", tries: 1, swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" }, out: "51912" },
+    { kind: "done", ok: true, signature: "sigFee1", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" }, out: "51912" },
   ]);
   assert.equal(h.store.map.size, 0);
 });
@@ -170,7 +174,7 @@ test("a buy orders, signs the order bytes, executes the signed bytes and ends wi
 test("a landed swap that failed on chain ends as done, not ok, and drops the kept swap", async () => {
   const h = harness({ order: [json(200, ORDER)], execute: [json(200, { ...LANDED, status: "Failed", code: null, error: "The swap failed" })] });
   await createTrader(h.deps).start(BUY);
-  assert.deepEqual(h.steps.at(-1), { kind: "done", ok: false, signature: "sigFee1", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" } });
+  assert.deepEqual(h.steps.at(-1), { kind: "done", ok: false, signature: "sigFee1", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" }, out: "51912" });
   assert.equal(h.store.map.size, 0);
 });
 
@@ -189,6 +193,11 @@ test("a new buy while a swap is kept settles the kept swap and never orders", as
   await createTrader(h.deps).start(BUY);
   assert.equal(h.orders().length, 0);
   assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-kept"]);
+  const label = { side: "buy", brand: "Coca-Cola", symbol: "KO" };
+  assert.deepEqual(h.steps, [
+    { kind: "sending", tries: 1, swap: label, out: null },
+    { kind: "done", ok: true, signature: "sigFee1", swap: label, out: null },
+  ]);
 });
 
 test("resume with nothing kept sends nothing", async () => {
@@ -251,6 +260,7 @@ test("without a browser lock, a second flow never overwrites the kept swap: it n
   assert.deepEqual(b.executes().map((c) => c.body.requestId), ["req-1"]);
   assert.deepEqual(a.executes().map((c) => c.body.requestId), ["req-1", "req-1"]);
   assert.deepEqual(b.keptAtExecute, ["req-1"]);
+  assert.deepEqual(b.steps.filter((s) => s.kind === "sending" || s.kind === "done").map((s) => "out" in s && s.out), [null, null]);
   assert.equal(store.map.size, 0);
 });
 
@@ -606,34 +616,86 @@ const HOLDING = {
 };
 const KO = { name: "Coca-Cola", symbol: "KO" };
 
-test("the buy plan orders the best mint for the USD amount and shows USDC first, then the estimated shares", () => {
-  assert.deepEqual(buyPlan("5", BEST, KO), {
+test("the buy plan orders the best mint for the amount text and shows USDC first, then the estimated shares", () => {
+  const plan = buyPlan("5", BEST, KO, 1000);
+  assert.deepEqual(plan, {
     side: "buy",
     brand: "Coca-Cola",
     symbol: "KO",
     mint: MINT,
     amount: "5",
-    rows: [
-      ["You pay", "5.00 USDC"],
-      ["You get about", "0.05191 KO"],
-    ],
+    expectedOut: "51912",
+    given: ["You pay", "5.00 USDC"],
+    perUnit: 0.051912 / 51912,
+    quotedAt: 1000,
   });
-  assert.equal(buyPlan("12.50", BEST, KO)?.amount, "12.50");
-  assert.equal(buyPlan("5", { ...BEST, best: null }, KO), null);
+  assert.deepEqual(planRows(plan!), [
+    ["You pay", "5.00 USDC"],
+    ["You get about", "0.05191 KO"],
+  ]);
+  assert.equal(buyPlan("12.50", BEST, KO, 1000)?.amount, "12.50");
+  assert.equal(buyPlan("5", { ...BEST, best: null }, KO, 1000), null);
 });
 
-test("the sell plan orders the raw units of the part and shows USDC first, then the shares", () => {
-  assert.deepEqual(sellPlan(0.5, HOLDING, KO), {
+test("the sell plan orders the raw units of the part, confirms the USDC value in raw units, and shows USDC first", () => {
+  const plan = sellPlan(0.5, HOLDING, KO, 1000);
+  assert.deepEqual(plan, {
     side: "sell",
     brand: "Coca-Cola",
     symbol: "KO",
     mint: MINT,
     amount: "100000",
-    rows: [
-      ["You get about", "9.63 USDC"],
-      ["You sell", "0.1 KO"],
-    ],
+    expectedOut: "9630000",
+    given: ["You sell", "0.1 KO"],
+    perUnit: 1e-6,
+    quotedAt: 1000,
   });
-  assert.equal(sellPlan(1, HOLDING, KO)?.amount, "200000");
-  assert.equal(sellPlan(0.25, { ...HOLDING, rawAmount: "3" }, KO), null);
+  assert.deepEqual(planRows(plan!), [
+    ["You get about", "9.63 USDC"],
+    ["You sell", "0.1 KO"],
+  ]);
+  assert.equal(sellPlan(1, HOLDING, KO, 1000)?.amount, "200000");
+  assert.equal(sellPlan(0.25, { ...HOLDING, rawAmount: "3" }, KO, 1000), null);
+  const noValue = { ...HOLDING, sellOptions: HOLDING.sellOptions.map((o) => ({ ...o, valueUsd: null })) };
+  assert.equal(sellPlan(0.5, noValue, KO, 1000)?.expectedOut, null);
+  assert.deepEqual(planRows(sellPlan(0.5, noValue, KO, 1000)!)[0], ["You get about", "–"]);
+});
+
+test("the rows of a placed order show its real output, and a repriced plan confirms that output from now on", () => {
+  const plan = buyPlan("5", BEST, KO, 1000)!;
+  assert.deepEqual(planRows(plan, "103824")[1], ["You get about", "0.1038 KO"]);
+  const sell = sellPlan(0.5, HOLDING, KO, 1000)!;
+  assert.deepEqual(planRows(sell, "9100000")[0], ["You get about", "9.10 USDC"]);
+  const again = repriced(plan, "50000", 5000);
+  assert.equal(again.expectedOut, "50000");
+  assert.equal(again.quotedAt, 5000);
+  assert.deepEqual(planRows(again)[1], ["You get about", "0.05 KO"]);
+});
+
+test("a confirmed amount older than 20 s goes to the order as not confirmed", () => {
+  const plan = buyPlan("5", BEST, KO, 1000)!;
+  assert.equal(QUOTE_TTL_MS, 20000);
+  assert.equal(orderOf(plan, 1000 + QUOTE_TTL_MS).expectedOut, "51912");
+  assert.equal(orderOf(plan, 1000 + QUOTE_TTL_MS + 1).expectedOut, null);
+  assert.equal(orderOf(plan, 1000).amount, "5");
+});
+
+test("an order more than 2% below the confirmed amount stops before the signature; 2% or less goes on", async () => {
+  const low = harness({ order: [json(200, { ...ORDER, outAmount: "50873" })], execute: [json(200, LANDED)] });
+  await createTrader(low.deps).start(BUY);
+  assert.deepEqual(low.steps, [{ kind: "ordering" }, { kind: "moved", out: "50873" }]);
+  assert.equal(low.signed.length, 0);
+  assert.equal(low.store.map.size, 0);
+  const near = harness({ order: [json(200, { ...ORDER, outAmount: "50874" })], execute: [json(200, LANDED)] });
+  await createTrader(near.deps).start(BUY);
+  assert.equal(near.signed.length, 1);
+  assert.deepEqual(near.steps.at(-1), { kind: "done", ok: true, signature: "sigFee1", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" }, out: "50874" });
+});
+
+test("an order with no confirmed amount stops before the signature and shows its real amount", async () => {
+  const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] });
+  await createTrader(h.deps).start({ ...BUY, expectedOut: null });
+  assert.deepEqual(h.steps.at(-1), { kind: "moved", out: "51912" });
+  assert.equal(h.signed.length, 0);
+  assert.equal(h.executes().length, 0);
 });

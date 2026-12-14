@@ -69,7 +69,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           </p>
         )}
       </div>
-      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh)}>
+      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}>
         {label}
       </button>
       <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : "Sign in with Google or Phantom. No crypto app needed with Google."}</p>
