@@ -395,12 +395,13 @@ test("createOrder lets exactly 3 of 4 parallel calls from different wallets thro
 });
 
 test("createOrder answers BUSY, asks Jupiter nothing and frees the open slot when the day counts fail", async () => {
+  const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
   const down: Db = {
     query: async () => {
-      throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+      throw refused;
     },
     transaction: async () => {
-      throw new Error("not reached");
+      throw refused;
     },
   };
   const { deps, calls } = fake({ maxOpenOrders: 1, counts: pgDayCounts(down) });

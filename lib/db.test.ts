@@ -1,8 +1,81 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { PGlite } from "@electric-sql/pglite";
+import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { POOL_OPTIONS, database, poolDb } from "./db.ts";
+import { POOL_OPTIONS, applySchemaSteps, database, poolDb, type Db } from "./db.ts";
+
+const direct = new PGlite();
+const pooled = new PGlite();
+const pool = new pg.Pool(createPgConfig(pooled));
+
+after(async () => {
+  await pool.end();
+  await direct.close();
+  await pooled.close();
+});
+
+/**
+ * Empties the database: drops the public schema with every table in it and makes it again.
+ */
+async function emptied(db: PGlite): Promise<void> {
+  await db.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+}
+
+const STEPS = ["CREATE TABLE marks (n integer NOT NULL)", "INSERT INTO marks VALUES (1)"];
+
+async function marks(db: Db): Promise<number[]> {
+  return ((await db.query("SELECT n FROM marks ORDER BY n")).rows as { n: number }[]).map((row) => row.n);
+}
+
+async function applied(db: Db): Promise<number[]> {
+  return ((await db.query("SELECT id FROM schema_steps ORDER BY id")).rows as { id: number }[]).map((row) => row.id);
+}
+
+for (const [name, open] of [
+  ["PGlite", async () => (await emptied(direct), direct as Db)],
+  ["a pg.Pool over PGlite", async () => (await emptied(pooled), poolDb(pool))],
+] as const) {
+  test(`${name}: applySchemaSteps applies each step once, in order, and records it`, async () => {
+    const db = await open();
+    await applySchemaSteps(db, STEPS);
+    await applySchemaSteps(db, STEPS);
+    assert.deepEqual(await marks(db), [1]);
+    assert.deepEqual(await applied(db), [1, 2]);
+    await applySchemaSteps(db, [...STEPS, "INSERT INTO marks VALUES (3)"]);
+    assert.deepEqual(await marks(db), [1, 3]);
+    assert.deepEqual(await applied(db), [1, 2, 3]);
+  });
+
+  test(`${name}: two runners in parallel apply each step once`, async () => {
+    const db = await open();
+    await Promise.all([applySchemaSteps(db, STEPS), applySchemaSteps(db, STEPS), applySchemaSteps(db, STEPS)]);
+    assert.deepEqual(await marks(db), [1]);
+    assert.deepEqual(await applied(db), [1, 2]);
+  });
+
+  test(`${name}: a failed step rolls back the whole run, and the next run applies every step`, async () => {
+    const db = await open();
+    await assert.rejects(applySchemaSteps(db, [...STEPS, "INSERT INTO missing VALUES (1)"]), { code: "42P01" });
+    assert.equal(((await db.query("SELECT to_regclass('marks') AS t")).rows[0] as { t: unknown }).t, null);
+    await applySchemaSteps(db, STEPS);
+    assert.deepEqual(await marks(db), [1]);
+  });
+}
+
+test("a start with every step applied takes the lock and reads the steps, with no CREATE", async () => {
+  await emptied(direct);
+  await applySchemaSteps(direct, STEPS);
+  const statements: string[] = [];
+  const recorded: Db = {
+    query: (text, params) => (statements.push(text), direct.query(text, params)),
+    transaction: (run) => direct.transaction((tx) => run({ query: (text, params) => (statements.push(text), tx.query(text, params)) })),
+  };
+  await applySchemaSteps(recorded, STEPS);
+  assert.ok(statements.some((text) => text.includes("pg_advisory_xact_lock")), statements.join("; "));
+  assert.equal(statements.filter((text) => /CREATE|INSERT/.test(text)).length, 0, statements.join("; "));
+});
 
 test("the pool has a client-side query timeout, keep-alive and an idle-in-transaction limit", () => {
   assert.equal(POOL_OPTIONS.query_timeout, 5000);

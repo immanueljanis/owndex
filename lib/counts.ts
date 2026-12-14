@@ -1,4 +1,4 @@
-import { database, failureCode, type Db, type Sql } from "./db.ts";
+import { MISSING_TABLE, database, failureCode, schemaOnce, type Db, type Sql } from "./db.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
 
@@ -24,8 +24,6 @@ export type DayCounts = {
  */
 export type MemoryDayCounts = DayCounts & { size(): number; clear(): void };
 
-const SCHEMA =
-  "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))";
 const TAKE =
   "INSERT INTO daily_counts (day, key, count) VALUES ($1, $2, 1) ON CONFLICT (day, key) DO UPDATE SET count = daily_counts.count + 1 WHERE daily_counts.count < $3 RETURNING count";
 const GIVE_BACK = "UPDATE daily_counts SET count = count - 1 WHERE day = $1 AND key = $2 AND count > 0 RETURNING count";
@@ -35,7 +33,6 @@ const CLEANUP = "DELETE FROM daily_counts WHERE day < $1";
 const CLEANUP_INTERVAL_MS = 3600000;
 const KEEP_DAYS = 2;
 const FULL = Symbol("limit reached");
-const MISSING_TABLE = "42P01";
 
 /**
  * The largest limit the `integer` column can compare. An "effectively no cap" setting such as 10000000000 counts as this.
@@ -99,8 +96,9 @@ export function memoryDayCounts(): MemoryDayCounts {
 }
 
 /**
- * The PostgreSQL store, in the table `daily_counts`, which the first call creates when it does not exist (a failed
- * create runs again on the next call, and so does the create after a take finds the table missing, SQLSTATE 42P01).
+ * The PostgreSQL store, in the table `daily_counts` of the schema steps (`SCHEMA_STEPS` in lib/db.ts), which the first
+ * call applies (`schemaOnce`: failed steps run again on the next call, and so do the steps after a take finds the
+ * table missing, SQLSTATE 42P01).
  * `take` of one key is that one statement, atomic on its own. `take` of more keys runs one transaction: for each key
  * in sorted order, one `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit RETURNING count`. The row lock of each key holds until the end of the transaction, so parallel takes of one
  * key wait for each other and never pass its limit together. A key that returns no row is full: the transaction rolls
@@ -111,13 +109,9 @@ export function memoryDayCounts(): MemoryDayCounts {
  * clock, without waiting; a failed delete logs one line.
  */
 export function pgDayCounts(db: Db): DayCounts {
-  let schema: Promise<unknown> | undefined;
+  const schema = schemaOnce(db);
+  const ready = schema.ready;
   let cleanedAt = Number.NEGATIVE_INFINITY;
-  const ready = () =>
-    (schema ??= db.query(SCHEMA).catch((err: unknown) => {
-      schema = undefined;
-      throw err;
-    }));
   const cleanup = (day: string) => {
     const now = Date.now();
     if (now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS) return;
@@ -148,7 +142,7 @@ export function pgDayCounts(db: Db): DayCounts {
         });
       } catch (err) {
         if (err === FULL) return false;
-        if ((err as { code?: unknown }).code === MISSING_TABLE) schema = undefined;
+        if ((err as { code?: unknown }).code === MISSING_TABLE) schema.again();
         logFailure("take", err);
         throw new AppError("BUSY", "Service is busy, try again later");
       }

@@ -90,6 +90,65 @@ export function poolDb(pool: pg.Pool): Db {
   };
 }
 
+/**
+ * The schema of the database as forward-only steps, applied in this order by `applySchemaSteps`. Step n is element
+ * n - 1. Only append a new step at the end: never change, remove or reorder a step, because a database records the
+ * steps it applied by number. Every step must run inside a transaction (no `CREATE INDEX CONCURRENTLY`).
+ */
+export const SCHEMA_STEPS: readonly string[] = [
+  "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))",
+];
+
+/**
+ * The key of the transaction-scoped advisory lock of `applySchemaSteps`. Only the step runner takes it.
+ */
+const STEP_LOCK = 7_301_224_017;
+
+/**
+ * Applies every step of `steps` that the database has not applied yet, in order, in one transaction, and records each
+ * one by its number in the table `schema_steps`. The transaction first takes the advisory lock `STEP_LOCK`
+ * (`pg_advisory_xact_lock`), so two replicas that start together run it one after the other, and the second one finds
+ * every step recorded. `schema_steps` is made under that lock only when it does not exist, so a start with every step
+ * applied runs no CREATE and needs no CREATE right. A failed step rolls back the whole run and rejects with its error;
+ * the next run starts again from the last recorded step.
+ */
+export async function applySchemaSteps(db: Db, steps: readonly string[] = SCHEMA_STEPS): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock($1)", [STEP_LOCK]);
+    const [table] = (await tx.query("SELECT to_regclass('schema_steps') AS name")).rows as { name: unknown }[];
+    if (table.name === null) await tx.query("CREATE TABLE schema_steps (id integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
+    const [last] = (await tx.query("SELECT coalesce(max(id), 0) AS id FROM schema_steps")).rows as { id: number }[];
+    for (let id = last.id + 1; id <= steps.length; id++) {
+      await tx.query(steps[id - 1]);
+      await tx.query("INSERT INTO schema_steps (id) VALUES ($1)", [id]);
+    }
+  });
+}
+
+/**
+ * The schema step of one store: `ready` runs `applySchemaSteps` at its first call and keeps the promise, so later calls
+ * wait for nothing. A run that fails, or a call of `again` (after a statement found a table missing, SQLSTATE 42P01),
+ * makes the next `ready` run the steps again.
+ */
+export function schemaOnce(db: Db): { ready(): Promise<void>; again(): void } {
+  let run: Promise<void> | undefined;
+  return {
+    ready: () =>
+      (run ??= applySchemaSteps(db).catch((err: unknown) => {
+        run = undefined;
+        throw err;
+      })),
+    again: () => {
+      run = undefined;
+    },
+  };
+}
+
+/**
+ * The SQLSTATE of a statement on a table that does not exist.
+ */
+export const MISSING_TABLE = "42P01";
+
 let shared: Db | undefined;
 
 /**
