@@ -137,10 +137,19 @@ export function enforceUpstreamLimit(req: Request): void {
  * CONFIG_MISSING.
  */
 export async function enforceBudget(name: string, cap: number, windowMs: number): Promise<void> {
+  if (windowMs === DAY_MS) return enforceDayBudgets([[name, cap]]);
   const now = Date.now();
-  const allowed =
-    windowMs === DAY_MS
-      ? await dayCounts().take(utcDay(now), [[`budget:${name}`, cap]])
-      : rateLimit(`budget:${name}:${Math.floor(now / windowMs)}`, cap, windowMs, now);
-  if (!allowed) throw new AppError("BUSY", "Service is busy, try again later");
+  if (!rateLimit(`budget:${name}:${Math.floor(now / windowMs)}`, cap, windowMs, now)) {
+    throw new AppError("BUSY", "Service is busy, try again later");
+  }
+}
+
+/**
+ * Spends one unit of each daily budget in one step, all or nothing, in the day counts under `budget:<name>`. A
+ * budget that is used up spends no unit of the others. Throws BUSY when one is used up or the day counts fail, and
+ * CONFIG_MISSING without `DATABASE_URL` in production.
+ */
+export async function enforceDayBudgets(budgets: [name: string, cap: number][]): Promise<void> {
+  const limits = budgets.map(([name, cap]): [string, number] => [`budget:${name}`, cap]);
+  if (!(await dayCounts().take(utcDay(Date.now()), limits))) throw new AppError("BUSY", "Service is busy, try again later");
 }

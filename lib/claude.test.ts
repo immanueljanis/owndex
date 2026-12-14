@@ -71,12 +71,12 @@ test("spendAiBudget with a used-up route budget spends no ai unit", async () => 
   await assert.rejects(enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
 });
 
-test("spendAiBudget throws BUSY when the ai budget is used up, after it spent the route unit", async () => {
+test("spendAiBudget with a used-up ai budget throws BUSY and spends no route unit", async () => {
   process.env.TEST_ROUTE_CAP = "5";
   process.env.AI_DAILY_CAP = "1";
   await spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
   await assert.rejects(spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
-  for (let i = 0; i < 3; i++) await assert.doesNotReject(enforceBudget("test-route", 5, DAY_MS));
+  for (let i = 0; i < 4; i++) await assert.doesNotReject(enforceBudget("test-route", 5, DAY_MS));
   await assert.rejects(enforceBudget("test-route", 5, DAY_MS), { code: "BUSY" });
 });
 
