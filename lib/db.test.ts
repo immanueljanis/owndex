@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { PGlite } from "@electric-sql/pglite";
 import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { POOL_OPTIONS, applySchemaSteps, database, poolDb, type Db } from "./db.ts";
+import { POOL_OPTIONS, applySchemaSteps, closeDb, database, poolDb, type Db } from "./db.ts";
 
 const direct = new PGlite();
 const pooled = new PGlite();
@@ -157,4 +157,19 @@ test("database gives one Db for the process when DATABASE_URL is set, without a 
   const db = database();
   assert.ok(db);
   assert.equal(database(), db);
+});
+
+test("closeDb ends the pool of database() once, a call with no pool does nothing, and the next database() makes a new pool", async (t) => {
+  withEnv(t, { DATABASE_URL: "postgres://owndex@127.0.0.1:1/owndex", NODE_ENV: "production" });
+  await closeDb();
+  await closeDb();
+  const db = database();
+  assert.ok(db);
+  await closeDb();
+  await closeDb();
+  await assert.rejects(db.query("SELECT 1"), { message: "Cannot use a pool after calling end on the pool" });
+  const next = database();
+  assert.ok(next);
+  assert.notEqual(next, db);
+  await closeDb();
 });

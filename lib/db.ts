@@ -155,7 +155,7 @@ export function schemaOnce(db: Db): { ready(): Promise<void>; again(): void } {
  */
 export const MISSING_TABLE = "42P01";
 
-let shared: Db | undefined;
+let shared: { db: Db; pool: pg.Pool } | undefined;
 
 /**
  * The database of this process, or undefined when the stores keep their state in process memory. With `DATABASE_URL`
@@ -166,9 +166,21 @@ let shared: Db | undefined;
  */
 export function database(): Db | undefined {
   if (!optionalEnv("DATABASE_URL") && optionalEnv("NODE_ENV") !== "production") return undefined;
-  if (shared) return shared;
+  if (shared) return shared.db;
   const pool = new pg.Pool({ connectionString: requireEnv("DATABASE_URL"), ...POOL_OPTIONS });
   pool.on("error", (err) => logFailure("idle connection", err));
-  shared = poolDb(pool);
-  return shared;
+  shared = { db: poolDb(pool), pool };
+  return shared.db;
+}
+
+/**
+ * Ends the pool of `database()` at shutdown: it waits for the checked-out clients to come back and closes every
+ * connection. It does nothing when no pool was made, and a second call does nothing. A later `database()` makes a new
+ * pool, but the stores keep the Db they got before, whose calls then reject, so call it only after the server stopped
+ * taking requests.
+ */
+export async function closeDb(): Promise<void> {
+  const ending = shared;
+  shared = undefined;
+  await ending?.pool.end();
 }
