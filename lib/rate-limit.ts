@@ -10,7 +10,8 @@ import { DAY_MS } from "./parse.ts";
  * counts one call at `now` (ms): a key with no window, or whose window ended (`now` at or past its end), opens a new
  * window from `now` to `now + windowMs` with a count of 1, and the call passes. Inside a window the call passes and
  * counts only while the count is below `limit`, so a refused call spends nothing. A limit above `MAX_LIMIT` counts as
- * `MAX_LIMIT`. A store that fails throws BUSY (503), so a limit never lets a call through without its count.
+ * `MAX_LIMIT`. A store that fails throws BUSY (503), so a budget never lets a call through without its count; a
+ * per-address limit then counts in process memory (`enforceRateLimit`).
  */
 export type RateWindows = { take(key: string, limit: number, windowMs: number, now: number): Promise<boolean> };
 
@@ -179,11 +180,20 @@ export function enforceSameSite(req: Request): void {
  * Then it applies the per-address limit: `limit` calls per `windowMs` (default 120 per 60 seconds) for each route name and client address,
  * in a window that starts at the first call. The counter key is always `route:key`, where the key comes from `ipKey`: the address for IPv4
  * and the /64 prefix for IPv6. The count lives in `store` (`rateWindows()`: PostgreSQL in production, so all replicas share it).
- * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`, and BUSY (503) when the store fails.
+ * When the store fails (BUSY, after its one log line), the call counts in the memory windows of this process instead, so
+ * a database outage turns the limit into a per-replica limit and never stops a route. Only the per-address limits fall
+ * back: the budgets and the caps stay fail-closed.
+ * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
  */
 export async function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000, store = rateWindows()): Promise<void> {
   enforceSameSite(req);
-  if (!(await store.take(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now()))) throw new AppError("RATE_LIMITED", "Too many requests");
+  const key = `${route}:${ipKey(clientIp(req))}`;
+  const now = Date.now();
+  const passed = await store.take(key, limit, windowMs, now).catch((err: unknown) => {
+    if (err instanceof AppError && err.code === "BUSY") return memory.take(key, limit, windowMs, now);
+    throw err;
+  });
+  if (!passed) throw new AppError("RATE_LIMITED", "Too many requests");
 }
 
 /**

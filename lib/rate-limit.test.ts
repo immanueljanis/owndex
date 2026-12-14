@@ -306,8 +306,9 @@ test("the PostgreSQL store deletes ended windows from the check path at most onc
   assert.deepEqual(await keys(), ["b", "c", "d"]);
 });
 
-test("a PostgreSQL store whose database fails throws BUSY and logs the error code only, so every limit fails closed", async (t) => {
+test("while PostgreSQL fails, a per-address limit counts in process memory with one log line per check, and a budget fails closed", async (t) => {
   setAppOrigin(t, undefined);
+  clearRateLimits();
   const log = t.mock.method(console, "error", () => {});
   const err = Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code: "ECONNREFUSED" });
   const down: Db = {
@@ -316,10 +317,19 @@ test("a PostgreSQL store whose database fails throws BUSY and logs the error cod
   };
   const store = pgRateWindows(down);
   await assert.rejects(store.take("k", 1, 60000, 0), isBusy);
-  await assert.rejects(enforceRateLimit(requestFrom("10.40.0.1"), "down", 1, 60000, store), isBusy);
-  await assert.rejects(enforceUpstreamLimit(requestFrom("10.40.0.1"), store), isBusy);
+  await assert.doesNotReject(enforceRateLimit(requestFrom("10.40.0.1"), "down", 1, 60000, store));
+  await assert.rejects(enforceRateLimit(requestFrom("10.40.0.1"), "down", 1, 60000, store), isRateLimited);
+  await assert.doesNotReject(enforceRateLimit(requestFrom("10.40.0.2"), "down", 1, 60000, store));
+  await assert.doesNotReject(enforceUpstreamLimit(requestFrom("10.40.0.1"), store));
   await assert.rejects(enforceBudget("down", 1, 60000, store), isBusy);
-  assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), Array(4).fill("rate: take failed (ECONNREFUSED)"));
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), Array(7).fill("rate: take failed (ECONNREFUSED)"));
+  clearRateLimits();
+});
+
+test("a per-address limit rethrows a store error that is not BUSY", async (t) => {
+  setAppOrigin(t, undefined);
+  const failing: RateWindows = { take: () => Promise.reject(new AppError("CONFIG_MISSING", "Missing environment variable DATABASE_URL")) };
+  await assert.rejects(enforceRateLimit(requestFrom("10.40.0.3"), "down", 1, 60000, failing), { code: "CONFIG_MISSING" });
 });
 
 test("enforceBudget counts a day window in the day counts under budget:<name>, and every other window in the rate windows", async (t) => {
