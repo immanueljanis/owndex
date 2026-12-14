@@ -436,6 +436,30 @@ test("createOrder answers BUSY, asks Jupiter nothing and frees the open slot whe
   assert.equal(calls.getOrder.length, 1);
 });
 
+test("an unexpected error of a swap step logs its stack frames once and never its message", async () => {
+  const broken: Db = {
+    query: async () => {
+      throw new TypeError("no route to db.internal.example");
+    },
+    transaction: async () => {
+      throw new TypeError("no route to db.internal.example");
+    },
+  };
+  const { deps } = fake({ db: broken });
+  const stacks = () => logged().filter((line) => line.includes("\n"));
+  await assert.rejects(createOrder(buy(), deps), { code: "BUSY" });
+  const first = stacks();
+  assert.equal(first.length, 1, logged().join("; "));
+  for (const stack of first) assert.match(stack, /^swap: TypeError at\n\s+at /);
+  await assert.rejects(createOrder(buy(), deps), { code: "BUSY" });
+  assert.deepEqual(stacks(), first);
+  assert.deepEqual(
+    logged().filter((line) => !line.includes("\n")),
+    ["swap: order failed (TypeError)", "swap: settle start failed (TypeError)", "swap: order failed (TypeError)", "swap: settle start failed (TypeError)"],
+  );
+  assert.ok(!logged().some((line) => line.includes("db.internal.example")));
+});
+
 test("on a new database, the swap store makes its tables, and the caps hold under parallel calls and survive a restart", async () => {
   const fresh = new PGlite();
   try {

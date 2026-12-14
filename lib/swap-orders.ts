@@ -128,6 +128,8 @@ type Row = {
 };
 
 const schemas = new WeakMap<Db, ReturnType<typeof schemaOnce>>();
+const loggedStacks = new Set<string>();
+const STACKS_MAX = 100;
 let cleanedAt = Number.NEGATIVE_INFINITY;
 
 /**
@@ -156,8 +158,24 @@ function orderOf(row: Row, now: number): SwapOrder {
 }
 
 /**
+ * Logs the stack frames of an unexpected error once per error name and throw site (its top frame), at most
+ * `STACKS_MAX` times per process. An error is unexpected when it has no SQLSTATE, no Node code and no known failure
+ * text, so `failureCode` gives only its name, which cannot locate a bug. Only the lines of the frames are logged, never
+ * the message, which can hold the database host.
+ */
+function logStackOnce(err: unknown): void {
+  if (!(err instanceof Error) || failureCode(err) !== err.name) return;
+  const frames = (err.stack ?? "").split("\n").filter((line) => /^\s+at /.test(line));
+  const site = `${err.name} ${frames[0]}`;
+  if (frames.length === 0 || loggedStacks.has(site) || loggedStacks.size >= STACKS_MAX) return;
+  loggedStacks.add(site);
+  console.error(`swap: ${err.name} at\n${frames.join("\n")}`);
+}
+
+/**
  * Runs one database step of the swap state after the schema steps. An AppError passes as it is. Any other failure logs
- * one line with the step and the error code only, and throws BUSY, so no swap step goes on without its state.
+ * one line with the step and the error code only, and throws BUSY, so no swap step goes on without its state. An
+ * unexpected error also logs its stack frames once (`logStackOnce`).
  */
 async function step<T>(db: Db, name: string, run: () => Promise<T>): Promise<T> {
   let ready = schemas.get(db);
@@ -168,6 +186,7 @@ async function step<T>(db: Db, name: string, run: () => Promise<T>): Promise<T> 
   } catch (err) {
     if (err instanceof AppError) throw err;
     console.error(`swap: ${name} failed (${failureCode(err)})`);
+    logStackOnce(err);
     throw new AppError("BUSY", "Service is busy, try again later");
   }
 }
