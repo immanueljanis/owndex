@@ -1,11 +1,45 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { memoryDayCounts, type DayCounts } from "./counts.ts";
+import { PGlite } from "@electric-sql/pglite";
+import { createPgConfig } from "@electric-sql/pglite/node-postgres";
+import pg from "pg";
+import { dayCounts, memoryDayCounts, pgDayCounts, poolDb, resetDayCounts, type DayCounts, type Db, type Sql } from "./counts.ts";
 
 const DAY = "2026-12-14";
 const NEXT_DAY = "2026-12-15";
+const direct = new PGlite();
+const pooled = new PGlite();
+const pool = new pg.Pool(createPgConfig(pooled));
 
-const stores: { name: string; open(): Promise<DayCounts>; reopen?(): DayCounts }[] = [{ name: "memory", open: async () => memoryDayCounts() }];
+after(async () => {
+  await pool.end();
+  await direct.close();
+  await pooled.close();
+});
+
+async function fresh(db: PGlite): Promise<void> {
+  await db.exec("DROP TABLE IF EXISTS daily_counts");
+}
+
+const stores: { name: string; open(): Promise<DayCounts>; reopen?(): DayCounts }[] = [
+  { name: "memory", open: async () => memoryDayCounts() },
+  {
+    name: "PostgreSQL on PGlite",
+    open: async () => {
+      await fresh(direct);
+      return pgDayCounts(direct);
+    },
+    reopen: () => pgDayCounts(direct),
+  },
+  {
+    name: "PostgreSQL on a pg.Pool",
+    open: async () => {
+      await fresh(pooled);
+      return pgDayCounts(poolDb(pool));
+    },
+    reopen: () => pgDayCounts(poolDb(pool)),
+  },
+];
 
 async function takes(store: DayCounts, day: string, limits: [string, number][], times: number): Promise<number> {
   let taken = 0;
@@ -80,3 +114,149 @@ for (const { name, open, reopen } of stores) {
     });
   }
 }
+
+/**
+ * A database that records the key of each statement and answers like an empty table: the take statement returns a row.
+ */
+function recording(): { db: Db; keys: string[] } {
+  const keys: string[] = [];
+  const tx: Sql = {
+    query: async (_text, params) => {
+      keys.push(String(params?.[1]));
+      return { rows: [{ count: 1 }] };
+    },
+  };
+  return { db: { query: async () => ({ rows: [] }), transaction: (run) => run(tx) }, keys };
+}
+
+test("the PostgreSQL store touches keys in sorted order in take, give back and add", async () => {
+  const { db, keys } = recording();
+  const store = pgDayCounts(db);
+  await store.take(DAY, [["swap:all", 9], ["swap:Wallet", 9], ["budget:ai", 9]]);
+  await store.giveBack(DAY, ["swap:all", "swap:Wallet"]);
+  await store.add(DAY, ["swap:b", "swap:B"]);
+  assert.deepEqual(keys, ["budget:ai", "swap:Wallet", "swap:all", "swap:Wallet", "swap:all", "swap:B", "swap:b"]);
+});
+
+test("a PostgreSQL store whose database fails throws BUSY on take, and give back and add only log the error code", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const err = Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code: "ECONNREFUSED" });
+  const down: Db = {
+    query: async () => {
+      throw err;
+    },
+    transaction: async () => {
+      throw err;
+    },
+  };
+  const store = pgDayCounts(down);
+  await assert.rejects(store.take(DAY, [["k", 1]]), { code: "BUSY", message: "Service is busy, try again later" });
+  await store.giveBack(DAY, ["k"]);
+  await store.add(DAY, ["k"]);
+  assert.deepEqual(
+    log.mock.calls.map((call) => call.arguments.join(" ")),
+    ["counts: take failed (ECONNREFUSED)", "counts: give back failed (ECONNREFUSED)", "counts: add failed (ECONNREFUSED)"],
+  );
+});
+
+test("a failed take inside the transaction rolls back and throws BUSY, and a failed table create runs again", async (t) => {
+  t.mock.method(console, "error", () => {});
+  await fresh(direct);
+  let failCreate = true;
+  let failTake = false;
+  const flaky: Db = {
+    query: (text, params) => (failCreate ? Promise.reject(new Error("down")) : direct.query(text, params)),
+    transaction: (run) =>
+      direct.transaction((tx) =>
+        run({ query: (text, params) => (failTake && text.startsWith("INSERT") && params?.[1] === "z" ? Promise.reject(new Error("down")) : tx.query(text, params)) }),
+      ),
+  };
+  const store = pgDayCounts(flaky);
+  await assert.rejects(store.take(DAY, [["a", 1]]), { code: "BUSY" });
+  failCreate = false;
+  assert.equal(await store.take(DAY, [["a", 2]]), true);
+  failTake = true;
+  await assert.rejects(store.take(DAY, [["a", 2], ["z", 2]]), { code: "BUSY" });
+  failTake = false;
+  assert.equal(await store.take(DAY, [["a", 2]]), true);
+  assert.equal(await store.take(DAY, [["a", 2]]), false);
+});
+
+test("the PostgreSQL store deletes rows more than 2 days old, at most once per hour", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 14, 12) });
+  await fresh(direct);
+  const store = pgDayCounts(direct);
+  const days = async () =>
+    (await direct.query<{ day: string }>("SELECT to_char(day, 'YYYY-MM-DD') AS day FROM daily_counts ORDER BY day")).rows.map((row) => row.day);
+  await store.take(DAY, [["k", 9]]);
+  await direct.query("INSERT INTO daily_counts (day, key, count) VALUES ('2026-12-11', 'k', 1), ('2026-12-12', 'k', 1)");
+  t.mock.timers.setTime(Date.UTC(2026, 11, 14, 12, 59, 59));
+  await store.take(DAY, [["k", 9]]);
+  assert.deepEqual(await days(), ["2026-12-11", "2026-12-12", DAY]);
+  t.mock.timers.setTime(Date.UTC(2026, 11, 14, 13));
+  await store.take(DAY, [["k", 9]]);
+  assert.deepEqual(await days(), ["2026-12-12", DAY]);
+});
+
+test("poolDb destroys a client whose ROLLBACK fails and rethrows the first error", async () => {
+  const released: unknown[] = [];
+  const rollbackError = new Error("rollback failed");
+  const client = {
+    query: async (text: string) => {
+      if (text === "ROLLBACK") throw rollbackError;
+      return { rows: [] };
+    },
+    release: (err?: unknown) => released.push(err),
+  };
+  const db = poolDb({ connect: async () => client } as unknown as pg.Pool);
+  const first = new Error("statement failed");
+  await assert.rejects(
+    db.transaction(async () => {
+      throw first;
+    }),
+    first,
+  );
+  assert.equal(await db.transaction(async () => "done"), "done");
+  assert.deepEqual(released, [rollbackError, undefined]);
+});
+
+/**
+ * Sets the variables for one test and puts the old values back after it.
+ */
+function withEnv(t: { after(fn: () => void): void }, values: Record<string, string | undefined>): void {
+  const saved = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
+test("dayCounts gives the memory store without DATABASE_URL outside production, and resetDayCounts empties it", async (t) => {
+  withEnv(t, { DATABASE_URL: undefined, NODE_ENV: "test" });
+  resetDayCounts();
+  const store = dayCounts();
+  assert.equal(dayCounts(), store);
+  assert.equal(await store.take(DAY, [["k", 1]]), true);
+  assert.equal(await dayCounts().take(DAY, [["k", 1]]), false);
+  resetDayCounts();
+  assert.notEqual(dayCounts(), store);
+  assert.equal(await dayCounts().take(DAY, [["k", 1]]), true);
+});
+
+test("dayCounts answers CONFIG_MISSING without DATABASE_URL in production", (t) => {
+  withEnv(t, { DATABASE_URL: undefined, NODE_ENV: "production" });
+  assert.throws(() => dayCounts(), { code: "CONFIG_MISSING", message: "Missing environment variable DATABASE_URL" });
+});
+
+test("dayCounts gives one PostgreSQL store for the process when DATABASE_URL is set, without a connection at that time", (t) => {
+  withEnv(t, { DATABASE_URL: "postgres://owndex@127.0.0.1:1/owndex", NODE_ENV: "production" });
+  const store = dayCounts();
+  assert.equal(dayCounts(), store);
+  assert.equal("size" in store, false);
+});
