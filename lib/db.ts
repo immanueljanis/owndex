@@ -148,18 +148,26 @@ export async function applySchemaSteps(db: Db, steps: readonly string[] = SCHEMA
 }
 
 /**
- * The schema step of one store: the returned function runs `applySchemaSteps` at its first call and keeps the promise,
- * so later calls wait for nothing. Only a run that fails makes the next call run the steps again. A table that is
- * dropped after its step ran is not made again, because its step stays recorded. With the record `schema_steps`
- * dropped too, the next run applies every step again.
+ * The databases whose schema steps `prepareDatabase` applied at the start of the process.
+ */
+const prepared = new WeakSet<Db>();
+
+/**
+ * The schema step of one store: the returned function resolves at once for a database that `prepareDatabase`
+ * prepared, so a request of the API service never runs a step. For any other database (the Next service, the tests) it
+ * runs `applySchemaSteps` at its first call and keeps the promise, so later calls wait for nothing. Only a run that
+ * fails makes the next call run the steps again. A table that is dropped after its step ran is not made again, because
+ * its step stays recorded. With the record `schema_steps` dropped too, the next run applies every step again.
  */
 export function schemaOnce(db: Db): () => Promise<void> {
   let run: Promise<void> | undefined;
   return () =>
-    (run ??= applySchemaSteps(db).catch((err: unknown) => {
-      run = undefined;
-      throw err;
-    }));
+    prepared.has(db)
+      ? Promise.resolve()
+      : (run ??= applySchemaSteps(db).catch((err: unknown) => {
+          run = undefined;
+          throw err;
+        }));
 }
 
 let shared: { db: Db; pool: pg.Pool } | undefined;
@@ -168,7 +176,7 @@ let shared: { db: Db; pool: pg.Pool } | undefined;
  * The database of this process, or undefined when the stores keep their state in process memory. With `DATABASE_URL`
  * set: one module-level `pg.Pool` with `POOL_OPTIONS`, made at the first call, and no connection until a store uses
  * it. Without it in production (`NODE_ENV=production`): CONFIG_MISSING. Without it elsewhere: undefined, so
- * `npm run dev` and the tests need no database. This is the only reader of `DATABASE_URL`.
+ * `npm run dev` and the tests need no database. This and `prepareDatabase` are the only readers of `DATABASE_URL`.
  * An error of an idle pool connection logs one line and does not stop the process.
  */
 export function database(): Db | undefined {
@@ -178,6 +186,27 @@ export function database(): Db | undefined {
   pool.on("error", (err) => logFailure("idle connection", err));
   shared = { db: poolDb(pool), pool };
   return shared.db;
+}
+
+/**
+ * Applies the schema steps once at the start of the API service, before it takes requests, and marks the database of
+ * `database()` as prepared, so its stores never run a step on the request path. The steps run on one connection of
+ * their own, without the 5-second statement and query limits of the pool (`applySchemaSteps` lifts the statement
+ * limit and bounds each lock wait). It does nothing without a database outside production, and rejects with
+ * CONFIG_MISSING without `DATABASE_URL` in production. A failed step rejects with its error, and the caller stops the
+ * process, so a replica with a broken schema never takes a request.
+ */
+export async function prepareDatabase(): Promise<void> {
+  const db = database();
+  if (!db || prepared.has(db)) return;
+  const pool = new pg.Pool({ connectionString: requireEnv("DATABASE_URL"), max: 1, connectionTimeoutMillis: POOL_OPTIONS.connectionTimeoutMillis, keepAlive: true });
+  pool.on("error", (err) => logFailure("schema connection", err));
+  try {
+    await applySchemaSteps(poolDb(pool));
+  } finally {
+    await pool.end();
+  }
+  prepared.add(db);
 }
 
 /**

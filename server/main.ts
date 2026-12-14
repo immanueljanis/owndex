@@ -1,4 +1,4 @@
-import { closeDb, failureCode } from "../lib/db.ts";
+import { closeDb, failureCode, prepareDatabase } from "../lib/db.ts";
 import { intEnv } from "../lib/env.ts";
 import { createApiServer } from "./http.ts";
 
@@ -42,8 +42,24 @@ function logUncaught(kind: string, err: unknown): void {
   console.error(`${kind}: ${err instanceof Error ? err.name : typeof err}`);
 }
 
+/**
+ * Applies the schema steps (`prepareDatabase`), then listens on `PORT`. A failed step, or a missing `DATABASE_URL` in
+ * production, logs one line with the error code and exits with 1 before the server listens, so a replica with a broken
+ * schema never answers a health check. A stop signal during the steps ends the process without a listen.
+ */
+async function start(): Promise<void> {
+  try {
+    await prepareDatabase();
+  } catch (err) {
+    console.error(`Schema steps failed (${failureCode(err)})`);
+    process.exit(1);
+  }
+  if (closing) return;
+  server.listen(PORT, "0.0.0.0", () => console.log(`API listening on port ${PORT}`));
+}
+
 process.on("unhandledRejection", (err) => logUncaught("Unhandled rejection", err));
 process.on("uncaughtException", (err) => logUncaught("Uncaught exception", err));
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
-server.listen(PORT, "0.0.0.0", () => console.log(`API listening on port ${PORT}`));
+void start();
