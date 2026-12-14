@@ -210,6 +210,10 @@ export function Hero({ live }: { live: Live }) {
           </div>
           <div className="st-phone">
             <img src="/phone-scan-3.webp" alt="Owndex camera pointed at a Coca-Cola can" width={953} height={1651} />
+            <div className="st-stat" aria-hidden="true">
+              <i />
+              Scanning
+            </div>
             <div className="st-hint">Point at a brand</div>
             <div className="scx st-scan" aria-hidden="true">
               <div className="scx-box">
