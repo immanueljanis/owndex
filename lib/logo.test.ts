@@ -1,5 +1,6 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { GET } from "../app/api/logo/[slug]/route.ts";
@@ -146,4 +147,15 @@ test("logo allows one address 120 calls a minute and answers 429 RATE_LIMITED af
   assert.equal(limited.status, 429);
   assert.equal((await errorOf(limited)).code, "RATE_LIMITED");
   assert.equal((await logo("cocacola", "", "203.0.113.32")).status, 200);
+});
+
+test("no client file loads a logo from the CDN: the browser goes through /api/logo", () => {
+  const roots = ["../components/", "../app/", "./client/"];
+  const files = roots.flatMap((root) =>
+    readdirSync(new URL(root, import.meta.url), { recursive: true, encoding: "utf8" })
+      .filter((name) => /\.(ts|tsx)$/.test(name) && !name.startsWith("api"))
+      .map((name) => new URL(name.replaceAll("\\", "/"), new URL(root, import.meta.url))),
+  );
+  assert.ok(files.length > 20);
+  assert.deepEqual(files.filter((url) => readFileSync(url, "utf8").includes("cdn.simpleicons.org")).map(String), []);
 });

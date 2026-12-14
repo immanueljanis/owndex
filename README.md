@@ -21,6 +21,8 @@ The web interface is a Next.js app router app in the same repository as the API.
 
 The pages call the API on the same origin (`/api/...`). Login, buy and sell are not wired yet: the order panel asks the user to sign in.
 
+The pages load brand logos through `/api/logo/{slug}`, so the browser never calls the Simple Icons CDN. A test in `lib/logo.test.ts` fails when a file under `components`, `app` or `lib/client` names the CDN host.
+
 ## Setup
 
 1. Install Node 24.2 or later.

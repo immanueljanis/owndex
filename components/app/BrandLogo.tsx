@@ -21,7 +21,7 @@ const BY_SYMBOL: Record<string, string> = {
   SPOT: "spotify",
 };
 
-/** The Simple Icons slug of a brand: its name in lower case without spaces or marks. */
+/** The Simple Icons slug of a brand: its name in lower case without spaces or marks, the shape that `/api/logo/{slug}` accepts. */
 function slugOf(brand: string | null | undefined, symbol: string | null | undefined): string | null {
   const base = symbol?.toUpperCase().replace(/X$/, "");
   if (base && BY_SYMBOL[base]) return BY_SYMBOL[base];
@@ -32,12 +32,12 @@ function slugOf(brand: string | null | undefined, symbol: string | null | undefi
 type Props = { brand?: string | null; symbol?: string | null; image?: string | null; size?: "" | "sm" | "lg" | "xl" };
 
 /**
- * Brand logo: the Simple Icons logo first, then the CoinGecko image, then the first letter.
- * Each failed image moves to the next source.
+ * Brand logo: the Simple Icons logo through `/api/logo/{slug}` first, then the CoinGecko image, then the first letter.
+ * Each failed image moves to the next source, so a logo that the API answers with an error shows the next one.
  */
 export function BrandLogo({ brand, symbol, image, size = "" }: Props) {
   const slug = slugOf(brand, symbol);
-  const sources = [slug ? `https://cdn.simpleicons.org/${slug}` : null, image ?? null].filter((s): s is string => !!s);
+  const sources = [slug ? `/api/logo/${slug}` : null, image ?? null].filter((s): s is string => !!s);
   const [i, setI] = useState(0);
   const src = sources[i];
   const letter = (brand || symbol || "?").trim().charAt(0).toUpperCase();

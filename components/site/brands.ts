@@ -21,7 +21,7 @@ export function brandHref(id: string): string {
   return `/app/b/${id}`;
 }
 
-/** The Simple Icons logo address of a brand slug, in its own color or in a given hex color. */
+/** The logo address of a Simple Icons slug through the API, in its own color or in a given color of 6 hex digits. */
 export function logoSrc(slug: string, color?: string): string {
-  return `https://cdn.simpleicons.org/${slug}${color ? `/${color}` : ""}`;
+  return `/api/logo/${slug}${color ? `?color=${color}` : ""}`;
 }
