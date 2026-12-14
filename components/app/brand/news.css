@@ -1,0 +1,34 @@
+/* brand page: news card */
+.nw{padding:16px 16px 6px}
+.nw h2{font:500 15px var(--font-sans);letter-spacing:-.01em;margin:0}
+.nw-list{list-style:none;margin:6px 0 0;padding:0}
+.nw-item{position:relative;display:flex;flex-direction:column;gap:5px;padding:14px 0;border-top:1px solid var(--line)}
+.nw-item:first-child{border-top:0}
+.nw-title{margin:0;font:500 16px/1.35 var(--font-sans);letter-spacing:-.01em;color:var(--ink)}
+.nw-title a{text-decoration:none;color:inherit;border-radius:6px}
+.nw-title a::after{content:"";position:absolute;inset:0}
+.nw-title a:focus-visible{outline:2px solid var(--sky-2);outline-offset:3px}
+.nw-out{display:inline-block;margin-left:5px;vertical-align:-1px;color:var(--ink-2);transition:transform .2s var(--ease)}
+@media (hover:hover){
+  .nw-item:hover .nw-title a{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
+  .nw-item:hover .nw-out{transform:translate(2px,-2px)}
+}
+.nw-why{margin:0;font-size:14px;line-height:1.45;color:var(--ink-2)}
+.nw-meta{order:-1;margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--ink-2)}
+.nw-date{display:inline-flex;align-items:center;gap:8px}
+.nw-date::before{content:"";width:3px;height:3px;border-radius:50%;background:currentColor}
+.nw-web{font:500 10.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--sky-2);background:#EEF3FF;border-radius:6px;padding:3px 6px}
+.nw-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.nw-credit{margin:0;padding:12px 0 10px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+.nw-credit a{min-height:32px;border-radius:6px}
+.nw-credit a:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
+.nw-msg{padding:10px 0 12px;font-size:14px;color:var(--ink-2);margin:0}
+.nw-msg p{margin:0}
+.nw-retry{min-height:44px;margin-top:10px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:#fff;font:500 14px var(--font-sans);color:var(--ink)}
+.nw-retry:hover{border-color:var(--ink)}
+.nw-retry:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
+.nw-sk{height:64px;margin:12px 0}
+@media (min-width:960px){
+  .bp>.nw{grid-column:1}
+  .nw{padding:20px 22px 8px}
+}
