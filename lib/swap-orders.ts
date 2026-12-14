@@ -22,7 +22,8 @@ export type Answer = SwapResult | "expired";
  * entered the settle list. `capDay` and `capKeys` name the day counts that its cap take took; `counts` is `held` until
  * the order is decided, `kept` once it landed and `refunded` once it was found dead. `started` is true from the first
  * execute claim, `sent` once a run called Jupiter's execute for it, `jupiterFailed` once Jupiter answered Failed.
- * `answer` is the stored answer while it lives (10 minutes), else null.
+ * `claim` is the id of the last execute claim that no release ended, or null. `answer` is the stored answer while it
+ * lives (10 minutes), else null.
  */
 export type SwapOrder = {
   requestId: string;
@@ -40,6 +41,7 @@ export type SwapOrder = {
   started: boolean;
   sent: boolean;
   jupiterFailed: boolean;
+  claim: string | null;
   answer: Answer | null;
 };
 
@@ -65,9 +67,10 @@ export const CLOCK_JITTER_MS = 60000;
 export const RECOVERED_MAX = 1000;
 
 /**
- * How long an execute claim stays live. It is longer than the longest run: two lookups, a block height read and a
- * blockhash check of 8 seconds each, the Jupiter execute call of 40 seconds, and the database steps between them
- * (5 seconds for a connection and 5 for each statement). A claim of a process that stopped ends after it.
+ * How long an execute claim stays live, from the claim and again from `markSent`. It is longer than the longest run:
+ * two lookups, a block height read and a blockhash check of 8 seconds each, the Jupiter execute call of 40 seconds, and
+ * the database steps between them (5 seconds for a connection and 5 for each statement). A claim of a process that was
+ * killed ends after it; a shutdown releases the claims of its runs (`releaseHolds` in lib/swap.ts).
  */
 export const CLAIM_LEASE_MS = 180000;
 
@@ -144,6 +147,7 @@ type Row = {
   started: boolean;
   sent: boolean;
   jupiter_failed: boolean;
+  claim: string | null;
   result: Answer | null;
   result_expires_at: unknown;
 };
@@ -173,6 +177,7 @@ function orderOf(row: Row, now: number): SwapOrder {
     started: row.started,
     sent: row.sent,
     jupiterFailed: row.jupiter_failed,
+    claim: row.claim,
     answer: expiresAt !== null && expiresAt > now ? row.result : null,
   };
 }
@@ -347,10 +352,10 @@ export function readOrder(db: Db, requestId: string, now: number): Promise<SwapO
  * Claims an open order for one execute run, in one transaction under the advisory lock of its wallet: "swap-pending"
  * when another open order of the wallet has a started execute. Else one conditional UPDATE marks the order started and
  * gives it a claim that lives `CLAIM_LEASE_MS`, only when the order is still open and no live claim holds it, and
- * returns the claimed order with its claim id. "claimed" means a live claim of another run holds it, or the order
- * closed meanwhile; the caller then answers OUTCOME_UNKNOWN and the client asks again.
+ * returns the claimed order, whose `claim` is the id of this claim. "claimed" means a live claim of another run holds
+ * it, or the order closed meanwhile; the caller then answers OUTCOME_UNKNOWN and the client asks again.
  */
-export function claimOrder(db: Db, order: SwapOrder, now: number): Promise<{ order: SwapOrder; claim: string } | "swap-pending" | "claimed"> {
+export function claimOrder(db: Db, order: SwapOrder, now: number): Promise<SwapOrder | "swap-pending" | "claimed"> {
   return step(db, "claim", () =>
     db.transaction(async (tx) => {
       await tx.query(WALLET_LOCK, [order.wallet]);
@@ -361,36 +366,48 @@ export function claimOrder(db: Db, order: SwapOrder, now: number): Promise<{ ord
         ])
       ).rows as { busy: boolean }[];
       if (other.busy) return "swap-pending";
-      const claim = randomUUID();
       const [row] = (
         await tx.query(
           "UPDATE swap_orders SET started = true, claim = $2, claimed_until = $3::bigint WHERE request_id = $1 AND phase IN ('pending', 'settling') " +
             "AND (claimed_until IS NULL OR claimed_until <= $4::bigint) RETURNING *",
-          [order.requestId, claim, now + CLAIM_LEASE_MS, now],
+          [order.requestId, randomUUID(), now + CLAIM_LEASE_MS, now],
         )
       ).rows as Row[];
-      return row ? { order: orderOf(row, now), claim } : "claimed";
+      return row ? orderOf(row, now) : "claimed";
     }),
   );
 }
 
 /**
- * Ends the claim of a run that ended. It never rejects; a claim that could not end lives until its lease ends.
+ * Ends the claim of a run that ended, as `claimOrder` returned its order. A later claim of another run stays. It never
+ * rejects; a claim that could not end lives until its lease ends.
  */
-export function releaseClaim(db: Db, requestId: string, claim: string): Promise<void> {
-  return quietly(step(db, "release", () => db.query("UPDATE swap_orders SET claim = NULL, claimed_until = NULL WHERE request_id = $1 AND claim = $2", [requestId, claim])));
+export function releaseClaim(db: Db, order: SwapOrder): Promise<void> {
+  return quietly(
+    step(db, "release", () => db.query("UPDATE swap_orders SET claim = NULL, claimed_until = NULL WHERE request_id = $1 AND claim = $2", [order.requestId, order.claim])),
+  );
 }
 
 /**
- * Records that a run calls Jupiter's execute for the order. The run calls Jupiter only after this resolves.
+ * Records that a run calls Jupiter's execute for its claimed order, and starts the lease of the claim again, so the
+ * lease covers that call. It changes the row and resolves true only while the run still holds its claim and the order is
+ * still open. The run calls Jupiter only after true: after false, another run can hold the order, or a settle pass
+ * decided it.
  */
-export async function markSent(db: Db, requestId: string): Promise<void> {
-  await step(db, "mark sent", () => db.query("UPDATE swap_orders SET sent = true WHERE request_id = $1", [requestId]));
+export function markSent(db: Db, order: SwapOrder, now: number): Promise<boolean> {
+  return step(db, "mark sent", async () => {
+    const { rows } = await db.query(
+      "UPDATE swap_orders SET sent = true, claimed_until = $3::bigint WHERE request_id = $1 AND claim = $2 AND phase IN ('pending', 'settling') RETURNING 1",
+      [order.requestId, order.claim, now + CLAIM_LEASE_MS],
+    );
+    return rows.length > 0;
+  });
 }
 
 /**
  * Stores the result of a landing read from the chain and closes the order, with the retake of a refunded order, in one
- * transaction (`finishIn`), also when the order was closed meanwhile.
+ * transaction (`finishIn`), also when the order was closed meanwhile. It needs no claim, because the landing is true
+ * whoever read it, and a second store changes no count.
  */
 export function finishOrder(db: Db, requestId: string, value: SwapResult, now: number): Promise<SwapResult> {
   return step(db, "finish", () =>
@@ -402,19 +419,22 @@ export function finishOrder(db: Db, requestId: string, value: SwapResult, now: n
 }
 
 /**
- * Records the answer of Jupiter's execute in one transaction. `value` null is a Failed answer: it marks the order so
- * no run sends it again. A landed result that a settle pass stored meanwhile wins and is returned ("unknown" when it is
- * gone). Else a Failed answer gives "unknown", and a Success finishes the order (`finishIn`).
+ * Records the answer of Jupiter's execute for the claimed order of a run in one transaction. `value` null is a Failed
+ * answer: it marks the order so no run sends it again. That mark needs no claim, because it only ends sends. A landed
+ * result that a settle pass stored meanwhile wins and is returned ("unknown" when it is gone). Else a Failed answer
+ * gives "unknown", and a Success finishes the order (`finishIn`) only while the run still holds its claim. A run that
+ * lost its claim changes neither the order nor its counts and gives "unknown": the run that holds the order, or the
+ * next call, reads the landing from the chain.
  */
-export function afterJupiter(db: Db, requestId: string, value: SwapResult | null, now: number): Promise<SwapResult | "unknown"> {
+export function afterJupiter(db: Db, claimed: SwapOrder, value: SwapResult | null, now: number): Promise<SwapResult | "unknown"> {
   return step(db, "finish", () =>
     db.transaction(async (tx) => {
-      const order = await locked(tx, requestId, now);
+      const order = await locked(tx, claimed.requestId, now);
       if (!order) return value ?? "unknown";
-      if (value === null) await tx.query("UPDATE swap_orders SET jupiter_failed = true WHERE request_id = $1", [requestId]);
+      if (value === null) await tx.query("UPDATE swap_orders SET jupiter_failed = true WHERE request_id = $1", [order.requestId]);
       const meanwhile = settledMeanwhile(order);
       if (meanwhile) return meanwhile;
-      return value === null ? "unknown" : finishIn(tx, order, value, now);
+      return value === null || order.claim !== claimed.claim ? "unknown" : finishIn(tx, order, value, now);
     }),
   );
 }

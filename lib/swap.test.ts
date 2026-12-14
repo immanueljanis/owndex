@@ -8,7 +8,7 @@ import { applySchemaSteps, type Db } from "./db.ts";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
-import { createOrder, executeOrder, realSwapDeps, resetSwapState as resetSwapModule, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
+import { createOrder, executeOrder, realSwapDeps, releaseHolds, resetSwapState as resetSwapModule, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { tidySettle } from "./swap-orders.ts";
 import { POST as orderRoute } from "../server/routes/swap-order.ts";
@@ -2365,6 +2365,96 @@ test("the claim of a process that stopped ends with its lease after 3 minutes, a
   now += 1;
   assert.deepEqual(await other.executeOrder(input, deps), success(a.requestId, a.signature));
   assert.equal(calls.execute.length, 1);
+});
+
+test("a run that lost its claim to another replica before its send never calls Jupiter", REPLICA_TEST, async () => {
+  let now = NOW;
+  const heights: ((height: number) => void)[] = [];
+  const { deps, calls } = fake({ now: () => now, getBlockHeight: () => new Promise<number>((resolve) => heights.push(resolve)) });
+  const other = await replica("claim-taken");
+  const a = await createOrder(buy(), deps);
+  const input = { requestId: a.requestId, signedTransaction: userSigned(a.transaction) };
+  const slow = executeOrder(input, deps);
+  await until(() => heights.length === 1);
+  now += 180000;
+  const taken = other.executeOrder(input, deps);
+  await until(() => heights.length === 2);
+  heights[0](LAST_VALID - 10);
+  await assert.rejects(slow, UNKNOWN);
+  assert.equal(calls.execute.length, 0);
+  heights[1](LAST_VALID - 10);
+  assert.deepEqual(await taken, success(a.requestId, a.signature));
+  assert.equal(calls.execute.length, 1);
+});
+
+test("a run that lost its claim while Jupiter answered changes neither the order nor its counts, and the send starts the lease again", REPLICA_TEST, async () => {
+  let now = NOW;
+  const sends: ((result: ExecuteResult) => void)[] = [];
+  const { deps } = fake({ now: () => now, execute: () => new Promise<ExecuteResult>((resolve) => sends.push(resolve)) });
+  const other = await replica("claim-taken-after-send");
+  const a = await createOrder(buy(), deps);
+  const input = { requestId: a.requestId, signedTransaction: userSigned(a.transaction) };
+  const row = async () => (await db.query("SELECT phase, counts, claim, result FROM swap_orders")).rows[0];
+  const slowDeps = { ...deps, getBlockHeight: async () => ((now += 60000), LAST_VALID - 10) };
+  const slow = executeOrder(input, slowDeps);
+  await until(() => sends.length === 1);
+  now = NOW + 239999;
+  await assert.rejects(other.executeOrder(input, deps), UNKNOWN);
+  now = NOW + 240000;
+  const taken = other.executeOrder(input, deps);
+  await until(() => sends.length === 2);
+  const held = await row();
+  sends[0](SUCCESS);
+  await assert.rejects(slow, UNKNOWN);
+  assert.deepEqual(await row(), held);
+  sends[1](SUCCESS);
+  assert.deepEqual(await taken, success(a.requestId, a.signature));
+  assert.equal(await capKeys(), 2);
+});
+
+test("a run whose order a settle pass closed before the send never calls Jupiter", REPLICA_TEST, async () => {
+  let now = NOW;
+  const heights: ((height: number) => void)[] = [];
+  const { deps, calls } = fake({ now: () => now, getBlockHeight: () => new Promise<number>((resolve) => heights.push(resolve)) });
+  const a = await createOrder(buy(), deps);
+  const running = executeOrder({ requestId: a.requestId, signedTransaction: userSigned(a.transaction) }, deps);
+  await until(() => heights.length === 1);
+  now += 120000;
+  await settleOrders({ ...deps, getBlockHeight: async () => LAST_VALID + 1 });
+  assert.deepEqual(await state(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  heights[0](LAST_VALID - 10);
+  await assert.rejects(running, UNKNOWN);
+  assert.equal(calls.execute.length, 0);
+});
+
+test("releaseHolds ends the claims and the settle hold of a process, so another replica takes its orders at once", REPLICA_TEST, async () => {
+  let now = NOW;
+  const heights: ((height: number) => void)[] = [];
+  const checks: ((valid: boolean) => void)[] = [];
+  const { deps, calls } = fake({ now: () => now });
+  const other = await replica("after-release");
+  const settling = await ordered(deps, Keypair.generate());
+  now += 120000;
+  const stopping = { ...deps, getBlockHeight: async () => LAST_VALID + 1, isBlockhashValid: () => new Promise<{ value: boolean; slot: number }>((resolve) => checks.push((value) => resolve({ value, slot: SLOT }))) };
+  const pass = settleOrders(stopping);
+  await until(() => checks.length === 1);
+  const a = await ordered(stopping);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const running = executeOrder(input, { ...deps, getBlockHeight: () => new Promise<number>((resolve) => heights.push(resolve)) });
+  await until(() => heights.length === 1);
+  await assert.rejects(other.executeOrder(input, deps), UNKNOWN);
+  await releaseHolds();
+  assert.deepEqual((await db.query("SELECT 1 FROM swap_orders WHERE claim IS NOT NULL OR claimed_until IS NOT NULL OR settle_claim IS NOT NULL OR settle_until IS NOT NULL")).rows, []);
+  assert.deepEqual(await other.executeOrder(input, deps), success(a.requestId, a.signature));
+  now += 5000;
+  await other.settleOrders({ ...deps, getBlockHeight: async () => LAST_VALID + 1 });
+  await assert.rejects(other.executeOrder({ requestId: settling.requestId, signedTransaction: settling.signed }, deps), { code: "ORDER_EXPIRED" });
+  heights[0](LAST_VALID - 10);
+  await assert.rejects(running, UNKNOWN);
+  assert.equal(calls.execute.length, 1);
+  checks[0](true);
+  await pass;
+  await releaseHolds();
 });
 
 test("a settle pass begins no order 90 seconds or more after its start, and the next pass takes the rest", async () => {

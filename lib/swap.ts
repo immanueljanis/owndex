@@ -114,13 +114,15 @@ const NO_DATABASE: Db = {
 
 /**
  * The swap state of this process only. Every order, result and cap count lives in PostgreSQL (lib/swap-orders.ts), so
- * these never decide a rule across replicas. `inFlight` holds the running execute runs, so a second call of this
- * process joins a run. `entering` holds, per request id, the call that reads and claims its order, so the next call
- * for that id waits for it and then finds the run. `settleRun` is the settle pass of this process that runs, or null.
+ * these never decide a rule across replicas. `inFlight` holds the running execute runs with their claimed orders, so a
+ * second call of this process joins a run. `entering` holds, per request id, the call that reads and claims its order,
+ * so the next call for that id waits for it and then finds the run. `settleRun` is the settle pass of this process that
+ * runs, or null, and `settleHold` is the hold of that pass on the orders that it took.
  */
-const inFlight = new Map<string, Promise<SwapResult>>();
+const inFlight = new Map<string, { answer: Promise<SwapResult>; order: SwapOrder; db: Db }>();
 const entering = new Map<string, Promise<void>>();
 let settleRun: Promise<void> | null = null;
+let settleHold: { db: Db; claim: string; requestIds: string[] } | null = null;
 
 function invalid(message: string): AppError {
   return new AppError("INVALID_INPUT", message);
@@ -407,7 +409,8 @@ function outcomeUnknown(): AppError {
  * answer never came (a timeout or a transport error). A failed lookup goes on to Jupiter only before the first send:
  * after a send, Jupiter could answer a failure for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and
  * keeps the order. `sent` is stored in the order row before the Jupiter call, and a failure to store it answers BUSY
- * with no send. Every Jupiter Failed answer, whatever its code, is an unknown outcome, because a broadcast by the user
+ * with no send. A run that lost its claim, or whose order a settle pass closed meanwhile, throws OUTCOME_UNKNOWN there
+ * with no send (`markSent`). Every Jupiter Failed answer, whatever its code, is an unknown outcome, because a broadcast by the user
  * or an earlier send can land while Jupiter answers a failure: it marks the order in its row, throws OUTCOME_UNKNOWN
  * and keeps the order, and the next call or a settle pass decides by the lookup and the dead rule. A landed result that
  * a settle pass stored while Jupiter answered wins over Jupiter's answer (`afterJupiter`), and so does one stored
@@ -432,7 +435,7 @@ async function attempt(requestId: string, signedTransaction: string, order: Swap
     return ended;
   }
   if (order.jupiterFailed) throw outcomeUnknown();
-  await markSent(deps.db, requestId);
+  if (!(await markSent(deps.db, order, deps.now()))) throw outcomeUnknown();
   order.sent = true;
   const result = await deps.execute({ signedTransaction, requestId });
   if (result.signature !== null && result.signature !== order.payerSignature) {
@@ -442,7 +445,7 @@ async function attempt(requestId: string, signedTransaction: string, order: Swap
     logSwap(`order ${requestId} failed with code ${result.code}: ${result.error ?? "no message"}`);
   }
   const value = result.status === "Failed" ? null : resultOf(requestId, order.payerSignature, result.status, result.code);
-  const settled = await afterJupiter(deps.db, requestId, value, deps.now());
+  const settled = await afterJupiter(deps.db, order, value, deps.now());
   if (settled === "unknown") throw outcomeUnknown();
   return settled;
 }
@@ -542,18 +545,18 @@ async function enter(requestId: string, bytes: Buffer, deps: SwapDeps): Promise<
   const done = order?.answer ?? null;
   if (done !== null && done !== "expired") return { answer: Promise.resolve(done) };
   const running = inFlight.get(requestId);
-  if (running) return { answer: running };
+  if (running) return { answer: running.answer };
   if (done === "expired") throw orderExpired();
   if (!order || order.phase === "closed") return { answer: recover(requestId, bytes, deps) };
   if (!matchesOrder(bytes, order)) throw txMismatch();
   const claimed = await claimOrder(deps.db, order, now);
   if (claimed === "swap-pending") throw swapPending();
   if (claimed === "claimed") throw outcomeUnknown();
-  const answer = run(requestId, base64(bytes), claimed.order, deps).finally(async () => {
-    await releaseClaim(deps.db, requestId, claimed.claim);
+  const answer = run(requestId, base64(bytes), claimed, deps).finally(async () => {
+    await releaseClaim(deps.db, claimed);
     inFlight.delete(requestId);
   });
-  inFlight.set(requestId, answer);
+  inFlight.set(requestId, { answer, order: claimed, db: deps.db });
   return { answer };
 }
 
@@ -586,12 +589,12 @@ async function submitOrder(input: { requestId: string; signedTransaction: string
  * with no Jupiter call, for 10 minutes, and an order found dead throws ORDER_EXPIRED for 10 minutes the same way.
  * A call for an order whose run is in flight in this process joins that run, even after the order's 2 minutes passed
  * or a settle pass found it dead, because the run can still land. A call on another replica, or after a restart, finds
- * the claim of that run and throws OUTCOME_UNKNOWN with no send, so an order is never sent twice at the same time; a
- * claim of a process that stopped ends after `CLAIM_LEASE_MS` (3 minutes). An order in the settle list, past its 2
- * minutes, takes the same
- * checks and the same status path as a pending order. A missing order takes the recovery path below. A transaction
- * that does not parse, changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the
- * order's wallet throws TX_MISMATCH.
+ * the claim of that run and throws OUTCOME_UNKNOWN with no send, so two live processes never send an order at the same
+ * time. A shutdown releases the claims of its runs (`releaseHolds`), and a claim of a killed process ends after
+ * `CLAIM_LEASE_MS` (3 minutes). An order in the settle list, past its 2 minutes, takes the same checks and the same
+ * status path as a pending order. A missing order takes the recovery path below. A transaction that does not parse,
+ * changes the stored message or fee payer signature, or lacks a valid ed25519 signature by the order's wallet throws
+ * TX_MISMATCH.
  * With no open order, no run and no stored result, as after the result's 10 minutes, `recover` answers
  * read-only: a landed swap returns its result; a swap that has not landed throws OUTCOME_UNKNOWN until the dead rule
  * holds (with the process start in place of the signing time) and then ORDER_EXPIRED; the transaction of an order
@@ -668,17 +671,16 @@ async function settlePass(deps: SwapDeps, now: number, passing: () => void): Pro
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   await dropUnready(deps.db, height, now);
   const { claim, orders } = await claimReady(deps.db, height, now);
+  const requestIds = orders.map((order) => order.requestId);
+  settleHold = { db: deps.db, claim, requestIds };
   try {
     for (const order of orders) {
       if (deps.now() - now >= SETTLE_BUDGET_MS) break;
       await settleOne(order, now, deps);
     }
   } finally {
-    await releaseSettle(
-      deps.db,
-      claim,
-      orders.map((order) => order.requestId),
-    );
+    await releaseSettle(deps.db, claim, requestIds);
+    settleHold = null;
   }
 }
 
@@ -726,6 +728,19 @@ export function settleOrders(deps: SwapDeps): Promise<void> {
 }
 
 /**
+ * Ends every hold of this process on an order, for a shutdown: the claims of the execute runs in flight and the hold of
+ * the running settle pass. Another replica can then take these orders at once, not only after their leases. A run that
+ * lost its claim here calls Jupiter no more. It runs no statement when the process holds nothing, and it never rejects:
+ * a failed release logs one line, and that hold then ends with its lease. Call it before `closeDb`.
+ */
+export async function releaseHolds(): Promise<void> {
+  await Promise.all([
+    ...[...inFlight.values()].map(({ db, order }) => releaseClaim(db, order)),
+    settleHold && releaseSettle(settleHold.db, settleHold.claim, settleHold.requestIds),
+  ]);
+}
+
+/**
  * Wires `SwapDeps` to the real modules, once per request, for both swap routes: the fee payer from
  * `FEE_PAYER_SECRET_KEY` and the RPC node from `SOLANA_RPC_URL` (CONFIG_MISSING when either is absent, so the swap
  * path never falls back to the public load-balanced endpoint, whose nodes can disagree), the swap state and the daily
@@ -768,11 +783,12 @@ export function swapStateSize(db: Db): Promise<{ pending: number; results: numbe
 }
 
 /**
- * Drops the swap state of this process: the runs in flight, the waits per request id and the settle pass. The tables
- * stay as they are.
+ * Drops the swap state of this process: the runs in flight, the waits per request id and the settle pass with its hold.
+ * The tables stay as they are.
  */
 export function resetSwapState(): void {
   inFlight.clear();
   entering.clear();
   settleRun = null;
+  settleHold = null;
 }
