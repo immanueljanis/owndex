@@ -19,7 +19,7 @@ The web interface is a Next.js app router app in the same repository as the API.
 | `/app/b/{id}` | `app/(app)/app/b/[id]/` | The brand page: the five answers, the 1 year line and the order panel. |
 | `/app/wall`, `/app/wallet` | `app/(app)/app/wall/`, `app/(app)/app/wallet/` | My brands and the wallet. |
 
-The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `components/app/AppWallet.tsx` mounts Privy, and `lib/client/privy-wallet.ts` maps the Privy state to the `WalletState` of `lib/client/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. Buy and sell are not wired yet.
+The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `components/app/AppWallet.tsx` mounts Privy, and `lib/client/privy-wallet.ts` maps the Privy state to the `WalletState` of `lib/client/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. On the brand page, `useTrade` runs the buy and sell flow of `lib/client/trade.ts` with the signed-in wallet. The confirm sheet is a modal dialog, except while the wallet signs, so the Privy approval screen stays usable.
 
 The pages load brand logos through `/api/logo/{slug}`, so the browser never calls the Simple Icons CDN. A test in `lib/logo.test.ts` fails when a file under `components`, `app` or `lib/client` names the CDN host.
 
