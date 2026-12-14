@@ -13,13 +13,14 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
  * Sign-in with Google or with Phantom. Privy makes an embedded Solana wallet at sign-in for every user without one, also when the user
  * has another wallet (`all-users`). No Ethereum wallet is made. The Privy-hosted Solana RPC serves the signing screen of the embedded wallet,
  * so the app sends no RPC URL to the browser. It is a function, so the Solana wallet connectors start only when the Privy branch mounts.
+ * WalletConnect is off: Phantom connects through its browser extension or its mobile link, so the app does not start the WalletConnect client.
  */
 function privyConfig(): PrivyClientConfig {
   return {
     loginMethods: ["google", "wallet"],
     appearance: { theme: "light", accentColor: "#0A5FE0", walletChainType: "solana-only", walletList: ["phantom"], landingHeader: "Sign in to Owndex" },
     embeddedWallets: { ethereum: { createOnLogin: "off" }, solana: { createOnLogin: "all-users" } },
-    externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },
+    externalWallets: { walletConnect: { enabled: false }, solana: { connectors: toSolanaWalletConnectors() } },
     plugins: [defaultSolanaRpcsPlugin()],
   };
 }
