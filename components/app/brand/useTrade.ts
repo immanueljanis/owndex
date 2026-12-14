@@ -6,10 +6,11 @@ import { browserStore, buyPlan, createTrader, readPending, sellPlan, type TradeP
 import { useWallet } from "../../../lib/client/wallet.tsx";
 
 /**
- * What the order panel and the trade sheet use. `usd` is an amount inside the buy limits that `/api/brand/{id}` sends, and `best` is the
- * answer for that same amount, with a best pick. `fraction` is the `fraction` of one of the `sellOptions` of `holding`.
- * `plan` is the order on the confirm sheet and `step` is where its flow is; the sheet shows while either one is set.
- * `running` is true while a request or the wallet runs: the sheet cannot close and Confirm does nothing.
+ * What the order panel and the trade sheet use. `usd` is the checked decimal text of an amount inside the buy limits that
+ * `/api/brand/{id}` sends, and `best` is the answer for that same amount, with a best pick. `fraction` is the `fraction` of one of
+ * the `sellOptions` of `holding`. `plan` is the order on the confirm sheet and `step` is where its flow is; the sheet shows while
+ * either one is set. `running` is true while a request or the wallet runs: Confirm does nothing. `closable` is false while the
+ * order is made or the wallet signs; while the swap is sent the sheet can close, and the kept swap is checked again later.
  */
 export type Trade = {
   signedIn: boolean;
@@ -18,6 +19,7 @@ export type Trade = {
   plan: TradePlan | null;
   step: TradeStep | null;
   running: boolean;
+  closable: boolean;
   confirm(): void;
   close(): void;
   checkAgain(): void;
@@ -26,14 +28,25 @@ export type Trade = {
 const NO_PRICE = "No version can be bought for this amount right now. Try a smaller amount.";
 const SELL_TOO_SMALL = "This part is too small to sell. Sell all of it.";
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Waits `ms`, or less when `signal` aborts first. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
 }
 
 /**
  * The buy and sell flow of a brand page. A signed-out user is asked to sign in. A signed-in user gets the confirm sheet, then the
  * order, the wallet signature and the execute calls of `createTrader`. On mount it resumes a swap that a reload left, and while
- * one is kept a new buy or sell shows that swap instead of a new order. `onTraded` runs when a swap lands.
+ * one is kept a new buy or sell shows that swap instead of a new order. An unmount stops the run. `onTraded` runs when a swap lands.
  */
 export function useTrade(brand: { name: string; symbol: string }, onTraded: () => void): Trade {
   const wallet = useWallet();
@@ -45,9 +58,10 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   const [step, setStep] = useState<TradeStep | null>(null);
   const [trader] = useState(() =>
     createTrader({
-      post,
+      post: (path, body, signal) => post(path, body, fetch, signal),
       wallet: () => live.current.wallet,
       store: browserStore(),
+      timeout: (ms) => AbortSignal.timeout(ms),
       sleep,
       onStep: (next) => {
         setStep(next);
@@ -57,16 +71,18 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   );
   useEffect(() => {
     void trader.resume();
+    return () => trader.stop();
   }, [trader]);
 
   const signedIn = wallet.address !== null;
   const running = step?.kind === "ordering" || step?.kind === "signing" || step?.kind === "sending";
+  const closable = step?.kind !== "ordering" && step?.kind !== "signing";
   const open = (next: TradePlan | null, fallback: string) => {
     if (!signedIn) {
       wallet.signIn();
       return;
     }
-    if (running || trader.busy()) return;
+    if (running) return;
     const kept = readPending(browserStore());
     setPlan(kept ? null : next);
     setStep(kept ? { kind: "unknown", swap: kept } : next ? null : { kind: "error", message: fallback });
@@ -78,11 +94,13 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
     plan,
     step,
     running,
+    closable,
     confirm: () => {
       if (plan && !running) void trader.start(plan);
     },
     close: () => {
-      if (running || trader.busy()) return;
+      if (!closable) return;
+      trader.stop();
       setPlan(null);
       setStep(null);
     },

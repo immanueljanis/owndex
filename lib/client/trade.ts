@@ -20,8 +20,9 @@ export type TradeInput = SwapLabel & { mint: string; amount: string };
 export type PendingSwap = SwapLabel & { requestId: string; signedTransaction: string; wallet: string };
 
 /**
- * Where a trade is. `sending` counts the execute calls of one swap. `unknown` means the outcome is still not known after
- * every try: the swap stays kept, and a later resume asks again. `done` is a landed swap: `ok` is false when it landed with an error.
+ * Where a trade is. `sending` counts the execute calls of one swap. `unknown` means the outcome is still not known: the swap
+ * stays kept, and a later resume asks again. `done` is a landed swap: `ok` is false when it landed with an error. `ended` is an
+ * execute answer that ends the swap for good without a result, with the words for it. `error` is a stop before anything was sent.
  */
 export type TradeStep =
   | { kind: "ordering" }
@@ -29,21 +30,27 @@ export type TradeStep =
   | { kind: "sending"; tries: number; swap: SwapLabel }
   | { kind: "done"; ok: boolean; signature: string; swap: SwapLabel }
   | { kind: "unknown"; swap: SwapLabel }
+  | { kind: "ended"; message: string; swap: SwapLabel }
   | { kind: "error"; message: string };
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /**
  * What the trade flow needs from the page. `wallet()` returns the wallet as it is now, so the flow sees a change while it waits.
- * `store` is `localStorage`, or null when the browser has none.
+ * `store` is `localStorage`, or null when the browser has none. `post` must stop its request when `signal` aborts.
+ * `timeout(ms)` is a signal that aborts after `ms`, as `AbortSignal.timeout`. `sleep` must end early when `signal` aborts.
  */
 export type TradeDeps = {
-  post<T>(path: string, body: unknown): Promise<ApiResult<T>>;
+  post<T>(path: string, body: unknown, signal: AbortSignal): Promise<ApiResult<T>>;
   wallet(): Pick<WalletState, "address" | "signTransaction">;
   store: Store | null;
-  sleep(ms: number): Promise<void>;
+  timeout(ms: number): AbortSignal;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
   onStep(step: TradeStep): void;
 };
+
+/** The deps of one run, with the signal that `stop` aborts. Its `onStep` says nothing after the stop. */
+type Run = TradeDeps & { signal: AbortSignal };
 
 /** The answer of `/api/swap/execute` that the client reads. `signature` is the transaction id. */
 type SwapResult = { status: "Success" | "Failed"; signature: string };
@@ -51,18 +58,35 @@ type SwapResult = { status: "Success" | "Failed"; signature: string };
 export const PENDING_KEY = "owndex-swap-v1";
 export const RETRY_MS = 3000;
 export const MAX_TRIES = 40;
+/** The longest wait for `/api/swap/order`. */
+export const ORDER_TIMEOUT_MS = 20000;
+/** The longest wait for `/api/swap/execute`. The server waits up to 40 s for Jupiter, so a shorter wait would cut a good answer. */
+export const EXECUTE_TIMEOUT_MS = 50000;
 
 export const WALLET_CHANGED = "Your wallet changed before you approved the order. No money moved. Try again.";
 export const NOT_SIGNED = "Your wallet did not sign. No money moved.";
 export const SIGNED_OUT = "You are signed out. Sign in, then try again. No money moved.";
+export const UNFINISHED = "We could not finish this order. Check your wallet before you buy or sell again.";
+export const NOT_SENT = "Another order from your wallet is still running, so we did not send this one. No money moved.";
 
 const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;
 
 /**
- * Execute errors that end a swap for good: it did not land and will not land, so the kept swap is dropped.
- * `SWAP_PENDING` comes before the server starts the swap, so it was never sent. Every other error can hide a landing and keeps it.
+ * Execute errors that end a swap for good, with the words to show: the kept swap is dropped and the loop stops.
+ * Only `ORDER_EXPIRED` (the blockhash expired and the transaction did not land) and `SWAP_PENDING` (the server refused before it
+ * sent the swap) prove that no money moved. `TX_MISMATCH`, `ORDER_NOT_FOUND` and `INVALID_INPUT` describe the bytes of this call
+ * only, so their words make no claim about the money.
  */
-const FINAL: ReadonlySet<ApiError["code"]> = new Set(["ORDER_EXPIRED", "ORDER_NOT_FOUND", "TX_MISMATCH", "INVALID_INPUT", "SWAP_PENDING"]);
+const FINAL: Partial<Record<ApiError["code"], string>> = {
+  ORDER_EXPIRED: MESSAGES.ORDER_EXPIRED,
+  SWAP_PENDING: NOT_SENT,
+  ORDER_NOT_FOUND: UNFINISHED,
+  TX_MISMATCH: UNFINISHED,
+  INVALID_INPUT: UNFINISHED,
+};
+
+/** Execute errors that a retry in a few seconds cannot fix. The loop stops and keeps the swap, so a later resume asks again. */
+const STOP: ReadonlySet<ApiError["code"]> = new Set(["FORBIDDEN", "CONFIG_MISSING"]);
 
 function fromBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -118,99 +142,119 @@ function isResult(x: unknown): x is SwapResult {
   return !!r && (r.status === "Success" || r.status === "Failed") && typeof r.signature === "string" && r.signature.length > 0;
 }
 
+/** The signal of one request: it aborts when the run stops or after `ms`. A browser without `AbortSignal.any` gets the timeout only. */
+function requestSignal(run: Run, ms: number): AbortSignal {
+  const timeout = run.timeout(ms);
+  return typeof AbortSignal.any === "function" ? AbortSignal.any([run.signal, timeout]) : timeout;
+}
+
 /**
  * Sends a kept swap to `/api/swap/execute` until it has a final answer, with the same `requestId` and signed bytes each time.
- * A result or a final error drops the kept swap. Any other answer (`OUTCOME_UNKNOWN`, `UPSTREAM_ERROR`, a non-JSON 5xx, no network)
- * waits `RETRY_MS` and asks again, `MAX_TRIES` times at most, and then ends in `unknown` with the swap still kept.
+ * A result or a `FINAL` error drops the kept swap. A `STOP` error ends in `unknown` at once and keeps it. Any other answer
+ * (`OUTCOME_UNKNOWN`, `UPSTREAM_ERROR`, a non-JSON 5xx, no network, a request that timed out) waits `RETRY_MS` and asks again,
+ * `MAX_TRIES` times at most, and then ends in `unknown` with the swap still kept. A stop ends the loop with the swap kept.
  */
-async function settle(swap: PendingSwap, deps: TradeDeps): Promise<void> {
+async function settle(swap: PendingSwap, run: Run): Promise<void> {
   const label = labelOf(swap);
   for (let tries = 1; tries <= MAX_TRIES; tries++) {
-    deps.onStep({ kind: "sending", tries, swap: label });
-    const r = await deps.post<SwapResult>("/api/swap/execute", { requestId: swap.requestId, signedTransaction: swap.signedTransaction });
+    run.onStep({ kind: "sending", tries, swap: label });
+    const body = { requestId: swap.requestId, signedTransaction: swap.signedTransaction };
+    const r = await run.post<SwapResult>("/api/swap/execute", body, requestSignal(run, EXECUTE_TIMEOUT_MS));
+    if (run.signal.aborted) return;
     if (r.ok && isResult(r.data)) {
-      drop(deps.store);
-      deps.onStep({ kind: "done", ok: r.data.status === "Success", signature: r.data.signature, swap: label });
+      drop(run.store);
+      run.onStep({ kind: "done", ok: r.data.status === "Success", signature: r.data.signature, swap: label });
       return;
     }
-    if (!r.ok && FINAL.has(r.error.code)) {
-      drop(deps.store);
-      deps.onStep({ kind: "error", message: r.error.message });
+    const final = r.ok ? undefined : FINAL[r.error.code];
+    if (final) {
+      drop(run.store);
+      run.onStep({ kind: "ended", message: final, swap: label });
       return;
     }
-    if (tries < MAX_TRIES) await deps.sleep(RETRY_MS);
+    if (!r.ok && STOP.has(r.error.code)) break;
+    if (tries < MAX_TRIES) await run.sleep(RETRY_MS, run.signal);
+    if (run.signal.aborted) return;
   }
-  deps.onStep({ kind: "unknown", swap: label });
+  run.onStep({ kind: "unknown", swap: label });
 }
 
 /**
  * Orders, asks the wallet to sign, keeps the signed swap, then settles it. The wallet must stay the same from the order to
- * the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing.
+ * the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing, and so does a
+ * stop while the wallet signs.
  */
-async function place(input: TradeInput, deps: TradeDeps): Promise<void> {
-  const wallet = deps.wallet().address;
+async function place(input: TradeInput, run: Run): Promise<void> {
+  const wallet = run.wallet().address;
   if (!wallet) {
-    deps.onStep({ kind: "error", message: SIGNED_OUT });
+    run.onStep({ kind: "error", message: SIGNED_OUT });
     return;
   }
-  deps.onStep({ kind: "ordering" });
-  const order = await deps.post<SignedOrder>("/api/swap/order", { wallet, side: input.side, mint: input.mint, amount: input.amount });
+  run.onStep({ kind: "ordering" });
+  const body = { wallet, side: input.side, mint: input.mint, amount: input.amount };
+  const order = await run.post<SignedOrder>("/api/swap/order", body, requestSignal(run, ORDER_TIMEOUT_MS));
+  if (run.signal.aborted) return;
   if (!order.ok) {
-    deps.onStep({ kind: "error", message: order.error.message });
+    run.onStep({ kind: "error", message: order.error.message });
     return;
   }
-  if (deps.wallet().address !== wallet) {
-    deps.onStep({ kind: "error", message: WALLET_CHANGED });
+  if (run.wallet().address !== wallet) {
+    run.onStep({ kind: "error", message: WALLET_CHANGED });
     return;
   }
-  deps.onStep({ kind: "signing" });
+  run.onStep({ kind: "signing" });
   let signed: Uint8Array;
   try {
-    signed = await deps.wallet().signTransaction(fromBase64(order.data.transaction));
+    signed = await run.wallet().signTransaction(fromBase64(order.data.transaction));
   } catch {
-    deps.onStep({ kind: "error", message: NOT_SIGNED });
+    run.onStep({ kind: "error", message: NOT_SIGNED });
     return;
   }
-  if (deps.wallet().address !== wallet) {
-    deps.onStep({ kind: "error", message: WALLET_CHANGED });
+  if (run.signal.aborted) return;
+  if (run.wallet().address !== wallet) {
+    run.onStep({ kind: "error", message: WALLET_CHANGED });
     return;
   }
   const swap: PendingSwap = { ...labelOf(input), requestId: order.data.requestId, signedTransaction: toBase64(signed), wallet };
-  keep(deps.store, swap);
-  await settle(swap, deps);
+  keep(run.store, swap);
+  await settle(swap, run);
 }
 
 /**
  * The trade flow of one page. Only one run at a time: a call while a run is going does nothing, so a double tap sends one order.
  * `start` settles a kept swap first and never orders while one is kept. `resume` settles a kept swap, as after a reload.
- * Each returns false when it did not run.
+ * Each returns false when it did not run. `stop` ends the run now: its request is aborted, it says nothing more, and a kept
+ * swap stays kept for a later resume. A stopped run does not block the next one.
  */
-export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promise<boolean>; resume(): Promise<boolean>; busy(): boolean } {
-  let running = false;
-  const guarded = async (run: () => Promise<void>): Promise<boolean> => {
-    if (running) return false;
-    running = true;
+export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promise<boolean>; resume(): Promise<boolean>; stop(): void } {
+  let current: AbortController | null = null;
+  const guarded = async (body: (run: Run) => Promise<void>): Promise<boolean> => {
+    if (current && !current.signal.aborted) return false;
+    const controller = new AbortController();
+    current = controller;
+    const { signal } = controller;
+    const run: Run = { ...deps, signal, onStep: (step) => signal.aborted || deps.onStep(step) };
     try {
-      await run();
+      await body(run);
     } catch {
-      deps.onStep({ kind: "error", message: MESSAGES.INTERNAL });
+      run.onStep({ kind: "error", message: MESSAGES.INTERNAL });
     } finally {
-      running = false;
+      if (current === controller) current = null;
     }
     return true;
   };
   return {
     start: (input) =>
-      guarded(() => {
-        const kept = readPending(deps.store);
-        return kept ? settle(kept, deps) : place(input, deps);
+      guarded((run) => {
+        const kept = readPending(run.store);
+        return kept ? settle(kept, run) : place(input, run);
       }),
     resume: () =>
-      guarded(async () => {
-        const kept = readPending(deps.store);
-        if (kept) await settle(kept, deps);
+      guarded(async (run) => {
+        const kept = readPending(run.store);
+        if (kept) await settle(kept, run);
       }),
-    busy: () => running,
+    stop: () => current?.abort(),
   };
 }
 

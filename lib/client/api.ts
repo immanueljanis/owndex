@@ -59,7 +59,7 @@ export async function api<T>(path: string, init?: RequestInit, fetcher: typeof f
   return { ok: true, data: body as T };
 }
 
-/** POSTs a JSON body through {@link api}. */
-export function post<T>(path: string, body: unknown, fetcher: typeof fetch = fetch): Promise<ApiResult<T>> {
-  return api<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, fetcher);
+/** POSTs a JSON body through {@link api}. An aborted `signal` stops the request, which then reads as `NETWORK`. */
+export function post<T>(path: string, body: unknown, fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<ApiResult<T>> {
+  return api<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }, fetcher);
 }

@@ -39,9 +39,9 @@ function solscan(signature: string): string {
 function waitWords(step: Extract<TradeStep, { kind: "ordering" | "signing" | "sending" }>, resumed: boolean): [string, string] {
   if (step.kind === "ordering") return ["Preparing your order", "This takes a few seconds."];
   if (step.kind === "signing") return ["Approve it in your wallet", "Check the amount in your wallet, then approve it."];
-  if (resumed) return ["Finishing your last order", `We are checking your ${step.swap.brand} order. Keep this page open.`];
-  if (step.tries === 1) return ["Sending your order", "Keep this page open. It takes a few seconds."];
-  return ["Checking your order", "We are still checking if your order went through. Keep this page open."];
+  if (resumed) return ["Finishing your last order", `We are checking your ${step.swap.brand} order. You can close this. We check it again when you come back.`];
+  if (step.tries === 1) return ["Sending your order", "It takes a few seconds. You can close this. We check it again when you come back."];
+  return ["Checking your order", "We are still checking if your order went through. You can close this. We check it again when you come back."];
 }
 
 function doneTitle(swap: SwapLabel): string {
@@ -82,7 +82,21 @@ function Body({ trade }: { trade: Trade }) {
         <div className="spin" aria-hidden="true" />
         <h2 id={TITLE_ID}>{title}</h2>
         <p className="sub">{line}</p>
+        {trade.closable && (
+          <button type="button" className="btn line" onClick={trade.close}>
+            Close
+          </button>
+        )}
       </div>
+    );
+  }
+  if (step?.kind === "ended") {
+    return (
+      <Result dot="no" title={`Your ${step.swap.brand} order`} line={step.message}>
+        <button type="button" className="btn" autoFocus onClick={trade.close}>
+          Close
+        </button>
+      </Result>
     );
   }
   if (step?.kind === "done") {
@@ -104,7 +118,7 @@ function Body({ trade }: { trade: Trade }) {
   }
   if (step?.kind === "unknown") {
     return (
-      <Result dot="no" title="We are still checking" line={`Your ${step.swap.brand} order may still go through, so do not order again yet. We check it again when you come back.`}>
+      <Result dot="no" title="We are still checking" line={`Your ${step.swap.brand} order may still go through, so do not order again yet. Try again later. We also check it when you come back.`}>
         <button type="button" className="btn" autoFocus onClick={trade.checkAgain}>
           Check again
         </button>
@@ -147,7 +161,7 @@ function Body({ trade }: { trade: Trade }) {
 /**
  * The confirm sheet and the result of a buy or sell, over the page. It shows the order with the USDC line first, the wait while the
  * order, the wallet and the execute calls run, then the result with its Solscan link, or a plain message.
- * A tap outside the sheet or Escape closes it, except while a request or the wallet runs.
+ * A tap outside the sheet or Escape closes it, except while the order is made or the wallet signs.
  */
 export function TradeSheet({ trade }: { trade: Trade }) {
   if (!trade.plan && !trade.step) return null;
