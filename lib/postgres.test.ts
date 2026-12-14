@@ -8,10 +8,24 @@ import { pgRateWindows } from "./rate-limit.ts";
 /**
  * Lock tests against a real PostgreSQL server, which PGlite (one session) cannot show. They run only when
  * `TEST_DATABASE_URL` is set, and they drop and make again the public schema of that database, so point it at a
- * throwaway database only, for example a temporary `postgres:17-alpine` container.
+ * throwaway database only, for example a temporary `postgres:17-alpine` container. The file refuses to run against
+ * any other server (`throwaway`).
  */
 const url = process.env.TEST_DATABASE_URL;
+if (url && !throwaway(url)) {
+  throw new Error("TEST_DATABASE_URL must name the host localhost or 127.0.0.1, or a database whose name contains test, because these tests drop its public schema");
+}
 const options = { skip: url ? false : "TEST_DATABASE_URL is not set", timeout: 60000 };
+
+/**
+ * True for a connection URL whose host is `localhost` or `127.0.0.1`, or whose database name contains `test`. A URL
+ * that does not parse is not a throwaway database.
+ */
+function throwaway(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { hostname, pathname } = new URL(value);
+  return hostname === "localhost" || hostname === "127.0.0.1" || decodeURIComponent(pathname.slice(1)).includes("test");
+}
 const DAY = "2026-12-14";
 const pools: pg.Pool[] = [];
 const sessions: pg.Client[] = [];
