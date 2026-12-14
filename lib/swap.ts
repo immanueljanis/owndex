@@ -239,9 +239,8 @@ function guardRejected(reason: string): AppError {
  * The guards and the signature use the one transaction object read from Jupiter's answer, so the fee payer signs
  * exactly the bytes that passed the checks.
  */
-async function signOrder(input: OrderInput, deps: SwapDeps): Promise<{ tx: VersionedTransaction; order: Order }> {
+async function signOrder(input: OrderInput, amount: bigint, deps: SwapDeps): Promise<{ tx: VersionedTransaction; order: Order }> {
   if (!(await deps.isStockMint(input.mint))) throw new AppError("UNKNOWN_MINT", "Mint is not a tokenized stock");
-  const amount = rawAmount(input.side, input.amount);
   const [inputMint, outputMint] = input.side === "buy" ? [USDC_MINT, input.mint] : [input.mint, USDC_MINT];
   const payer = deps.feePayer.publicKey;
   const order = await deps.getOrder({ inputMint, outputMint, amount, taker: input.wallet, payer: payer.toBase58() });
@@ -309,13 +308,14 @@ function placed(wallet: string): void {
 async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrder> {
   if (!isSolanaAddress(input.wallet)) throw invalid("wallet must be a Solana address");
   if (input.side !== "buy" && input.side !== "sell") throw invalid("side must be buy or sell");
+  const amount = rawAmount(input.side, input.amount);
   checkWallet(input.wallet, deps);
   placing.set(input.wallet, (placing.get(input.wallet) ?? 0) + 1);
   let caps: { day: string; keys: string[] } | undefined;
   let signed: { tx: VersionedTransaction; order: Order };
   try {
     caps = await takeCaps(input.wallet, deps);
-    signed = await signOrder(input, deps);
+    signed = await signOrder(input, amount, deps);
   } catch (err) {
     if (caps) await refund(caps.day, caps.keys, deps);
     throw err;
@@ -350,9 +350,10 @@ async function placeOrder(input: OrderInput, deps: SwapDeps): Promise<SignedOrde
 /**
  * Creates a sponsored swap order: buy is USDC to `mint`, sell is `mint` to USDC; the wallet is the taker and the
  * fee payer pays the network fee and the rent of a new token account.
- * Validation order: wallet and side (INVALID_INPUT), then an order of the wallet with a started execute run that is
- * not settled (SWAP_PENDING), then the open orders (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in
- * production), then the caps (SPONSOR_LIMIT), then mint (UNKNOWN_MINT) and amount. The caps count the order in one
+ * Validation order: wallet and side (INVALID_INPUT), then amount (INVALID_INPUT or the errors of `parseUsd`), then an
+ * order of the wallet with a started execute run that is not settled (SWAP_PENDING), then the open orders
+ * (SPONSOR_LIMIT when the wallet already holds `maxOpenOrders`, 2 in production), then the caps (SPONSOR_LIMIT), then
+ * mint (UNKNOWN_MINT). Thus a malformed amount takes no open slot and no cap count. The caps count the order in one
  * all-or-nothing take of the day counts before any upstream call, and they are given back when the order fails before
  * the fee payer signs. Day counts that fail answer BUSY, and the order then goes no further.
  * A signed order keeps both counts unless it is dead: the finalized block height passed `lastValidBlockHeight`, 90 s

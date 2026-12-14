@@ -200,6 +200,17 @@ test("createOrder takes a buy amount of 1 to 10000 USD with at most 6 decimals",
   assert.deepEqual(calls.getOrder.map((p) => p.amount), [1000000n, 5250000n, 1000001n, 10000000000n]);
 });
 
+test("createOrder checks the amount before the open orders and the caps, so a malformed amount takes no slot", async () => {
+  const { deps, calls } = fake({ dailyCap: 1, maxOpenOrders: 1 });
+  await createOrder(buy(), deps);
+  await assert.rejects(createOrder(buy("1e3"), deps), { code: "INVALID_INPUT" });
+  await assert.rejects(createOrder(buy("0.5"), deps), { code: "AMOUNT_TOO_SMALL" });
+  await assert.rejects(createOrder({ ...buy(), side: "sell", amount: "1.5" }, deps), { code: "INVALID_INPUT" });
+  await assert.rejects(createOrder(buy(), deps), OPEN_LIMIT);
+  assert.equal(calls.getOrder.length, 1);
+  assert.deepEqual(logged(), []);
+});
+
 test("createOrder answers a bad buy amount text with the message of parseUsd and keeps INVALID_INPUT", async () => {
   const { deps } = fake();
   for (const amount of ["1e3", "5.1234567", "05", ""]) {
