@@ -2,9 +2,24 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import { pgDayCounts } from "./counts.ts";
-import { POOL_OPTIONS, STEP_LOCK_WAIT_MS, applySchemaSteps, poolDb } from "./db.ts";
+import { POOL_OPTIONS, STEP_LOCK_WAIT_MS, applySchemaSteps, poolDb, type Db } from "./db.ts";
 import { pgRateWindows } from "./rate-limit.ts";
-import { claimOrder, openPlacing, readOrder, storeOrder } from "./swap-orders.ts";
+import {
+  PLACING_TTL_MS,
+  afterJupiter,
+  claimOrder,
+  claimReady,
+  expireOrder,
+  finishOrder,
+  openPlacing,
+  readOrder,
+  releaseSettle,
+  startSettle,
+  storeOrder,
+  sweepPlacings,
+  type SwapResult,
+} from "./swap-orders.ts";
+import type { SwapDeps } from "./swap.ts";
 
 /**
  * Lock tests against a real PostgreSQL server, which PGlite (one session) cannot show. They run only when
@@ -195,4 +210,188 @@ test("two replicas that claim one order at the same time give it to one run only
     assert.equal(claims.filter((claim) => typeof claim === "object").length, 1, `round ${round}`);
     assert.equal(claims.filter((claim) => claim === "claimed").length, 9, `round ${round}`);
   }
+});
+
+const RACE_DAY = "2026-12-20";
+const RACE_NOW = Date.parse(`${RACE_DAY}T12:00:00Z`);
+const NO_CAPS = { dailyCap: 1000, globalDailyCap: 100000, maxOpenOrders: 1000 };
+
+/**
+ * Applies the schema steps and empties the swap orders, the day counts and the start time of the last settle pass.
+ */
+async function emptySwaps(admin: pg.Client): Promise<void> {
+  await applySchemaSteps(poolDb(newPool(1)));
+  await admin.query("TRUNCATE swap_orders, daily_counts; UPDATE swap_settle SET last_pass_at = NULL");
+}
+
+/**
+ * Places and stores one pending order of `wallet`, signed at `RACE_NOW`, and returns its request id.
+ */
+async function pendingOrder(db: Db, wallet: string, requestId: string): Promise<string> {
+  const placing = await openPlacing(db, wallet, RACE_NOW, NO_CAPS);
+  assert.ok(typeof placing === "object");
+  const fields = { requestId, message: "m", payerSignature: `sig-${requestId}`, blockhash: "b", lastValidBlockHeight: 1000, signedAt: RACE_NOW };
+  assert.equal(await storeOrder(db, placing.id, fields), "stored");
+  return requestId;
+}
+
+/**
+ * The day count of one key on `day`, 0 without a row.
+ */
+async function countOf(client: pg.Client, key: string, day = RACE_DAY): Promise<number> {
+  return (await client.query("SELECT count FROM daily_counts WHERE day = $1 AND key = $2", [day, key])).rows[0]?.count ?? 0;
+}
+
+/**
+ * Runs `calls` while another session holds the day count row of `key`, so a call that gives a count of that key back
+ * stops in the middle of its transaction. Each call starts once the calls before it wait for a lock or ended. Then the
+ * session lets the row go.
+ */
+async function whileHeld<T>(key: string, calls: (() => Promise<T>)[]): Promise<T[]> {
+  const holder = await session();
+  const watcher = await session();
+  await holder.query("BEGIN");
+  await holder.query("SELECT 1 FROM daily_counts WHERE day = $1 AND key = $2 FOR UPDATE", [RACE_DAY, key]);
+  let ended = 0;
+  const started: Promise<T>[] = [];
+  for (const call of calls) {
+    started.push(call().finally(() => (ended += 1)));
+    for (let i = 0; i < 100; i++) {
+      const { rows } = await watcher.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (rows[0].n + ended >= started.length) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  await holder.query("ROLLBACK");
+  return Promise.all(started);
+}
+
+test("two replicas that call one order dead at the same time give its counts back once", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  for (const [first, second] of [["run", "run"], ["run", "settle"], ["settle", "settle"]] as const) {
+    const wallet = `Dead-${first}-${second}`;
+    const id = await pendingOrder(replicas[0], wallet, `${wallet}-1`);
+    await pendingOrder(replicas[0], wallet, `${wallet}-2`);
+    await pendingOrder(replicas[0], wallet, `${wallet}-3`);
+    await admin.query("UPDATE swap_orders SET phase = 'settling', settle_since = $2 WHERE request_id = $1", [id, RACE_NOW]);
+    const all = await countOf(admin, "swap:all");
+    await whileHeld(`swap:${wallet}`, [() => expireOrder(replicas[0], id, RACE_NOW, first), () => expireOrder(replicas[1], id, RACE_NOW, second)]);
+    assert.equal(await countOf(admin, `swap:${wallet}`), 2, wallet);
+    assert.equal(await countOf(admin, "swap:all"), all - 1, wallet);
+    assert.deepEqual((await admin.query("SELECT phase, counts FROM swap_orders WHERE request_id = $1", [id])).rows, [{ phase: "closed", counts: "refunded" }]);
+  }
+});
+
+test("an order that one replica calls dead while another stores its landing ends as landed with its counts", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  for (const from of ["run", "settle"] as const) {
+    for (const store of ["finish", "jupiter"] as const) {
+      const wallet = `Landed-${from}-${store}`;
+      const id = await pendingOrder(replicas[0], wallet, `${wallet}-1`);
+      await pendingOrder(replicas[0], wallet, `${wallet}-2`);
+      const order = await readOrder(replicas[0], id, RACE_NOW);
+      assert.ok(order);
+      const claimed = await claimOrder(replicas[1], order, RACE_NOW);
+      assert.ok(typeof claimed === "object");
+      await admin.query("UPDATE swap_orders SET phase = 'settling', settle_since = $2 WHERE request_id = $1", [id, RACE_NOW]);
+      const all = await countOf(admin, "swap:all");
+      const value: SwapResult = { status: "Success", signature: order.payerSignature, code: 0, error: null, requestId: id };
+      const [, stored] = await whileHeld<unknown>(`swap:${wallet}`, [
+        () => expireOrder(replicas[0], id, RACE_NOW, from),
+        () => (store === "finish" ? finishOrder(replicas[1], id, value, RACE_NOW) : afterJupiter(replicas[1], claimed, value, RACE_NOW)),
+      ]);
+      assert.deepEqual(stored, value, wallet);
+      assert.deepEqual((await admin.query("SELECT phase, counts, result FROM swap_orders WHERE request_id = $1", [id])).rows, [{ phase: "closed", counts: "kept", result: value }], wallet);
+      assert.equal(await countOf(admin, `swap:${wallet}`), 2, wallet);
+      assert.equal(await countOf(admin, "swap:all"), all, wallet);
+    }
+  }
+});
+
+test("two replicas that start a settle pass at the same time start one, and their passes take different orders", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  await emptySwaps(admin);
+  for (let i = 0; i < 40; i++) await pendingOrder(replicas[i % 2], `Settle-${i}`, `settle-${String(i).padStart(2, "0")}`);
+  await admin.query("UPDATE swap_orders SET phase = 'settling', settle_since = $1", [RACE_NOW]);
+  for (let round = 0; round < 10; round++) {
+    const starts = await Promise.all(Array.from({ length: 10 }, (_, i) => startSettle(replicas[i % 2], RACE_NOW + round * 5000)));
+    assert.equal(starts.filter(Boolean).length, 1, `round ${round}`);
+    const holds = await Promise.all(replicas.map((db) => claimReady(db, 2000, RACE_NOW)));
+    const ids = holds.flatMap((hold) => hold.orders.map((order) => order.requestId));
+    assert.deepEqual([ids.length, new Set(ids).size], [40, 40], `round ${round}`);
+    await Promise.all(holds.map((hold, i) => releaseSettle(replicas[i], hold.claim, hold.orders.map((order) => order.requestId))));
+  }
+  const holder = await session();
+  await holder.query("BEGIN");
+  await holder.query("SELECT 1 FROM swap_orders ORDER BY request_id LIMIT 20 FOR UPDATE");
+  const started = performance.now();
+  const { orders } = await claimReady(replicas[0], 2000, RACE_NOW);
+  const waited = performance.now() - started;
+  await holder.query("ROLLBACK");
+  assert.deepEqual(orders.map((order) => order.requestId), Array.from({ length: 20 }, (_, i) => `settle-${i + 20}`));
+  assert.ok(waited < 2000, `waited ${Math.round(waited)} ms`);
+});
+
+test("two settle passes of two replicas that run at the same time look each dead order up once and give every count back once", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const passes: (typeof import("./swap.ts"))[] = await Promise.all(["pass-1", "pass-2"].map((name) => import(`./swap.ts?replica=${name}`)));
+  const admin = await session();
+  await emptySwaps(admin);
+  for (let i = 0; i < 30; i++) await pendingOrder(replicas[i % 2], `Pass-${i}`, `pass-${i}`);
+  const looked: string[] = [];
+  const deps = (db: Db, now: number) =>
+    ({
+      db,
+      now: () => now,
+      getBlockHeight: async () => 2000,
+      isBlockhashValid: async () => ({ value: false, slot: 1 }),
+      getSignatureStatus: async (signature: string) => {
+        looked.push(signature);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { value: null, slot: 1 };
+      },
+    }) as unknown as SwapDeps;
+  const first = passes[0].settleOrders(deps(replicas[0], RACE_NOW + 120000));
+  for (let i = 0; i < 200 && looked.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await Promise.all([first, passes[1].settleOrders(deps(replicas[1], RACE_NOW + 125000))]);
+  assert.deepEqual([looked.length, new Set(looked).size], [30, 30]);
+  assert.deepEqual((await admin.query("SELECT phase, counts, count(*)::int AS n FROM swap_orders GROUP BY 1, 2")).rows, [{ phase: "closed", counts: "refunded", n: 30 }]);
+  assert.deepEqual((await admin.query("SELECT key, count FROM daily_counts")).rows, []);
+});
+
+test("many wallets that place orders on two replicas at the same time pass the cap of all wallets exactly", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  await emptySwaps(admin);
+  const caps = { dailyCap: 10, globalDailyCap: 25, maxOpenOrders: 2 };
+  const placed = await Promise.all(Array.from({ length: 120 }, (_, i) => openPlacing(replicas[i % 2], `${i % 4 < 2 ? "Hot" : "hot"}-${i >> 1}`, RACE_NOW, caps)));
+  assert.equal(placed.filter((outcome) => typeof outcome === "object").length, 25);
+  assert.equal(placed.filter((outcome) => outcome === "cap-limit").length, 95);
+  assert.equal(await countOf(admin, "swap:all"), 25);
+  assert.deepEqual((await admin.query("SELECT sum(count)::int AS taken FROM daily_counts WHERE key <> 'swap:all'")).rows, [{ taken: 25 }]);
+  assert.deepEqual((await admin.query("SELECT count(*)::int AS n FROM swap_orders")).rows, [{ n: 25 }]);
+});
+
+test("wallets that clear old placing rows of two days while settle passes sweep them never deadlock and give each count back once", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  await emptySwaps(admin);
+  const midnight = Date.parse(`${RACE_DAY}T00:00:00Z`);
+  for (let i = 0; i < 40; i++) {
+    for (const at of i % 2 ? [midnight - 1, midnight] : [midnight, midnight - 1]) await openPlacing(replicas[0], `Old-${i}`, at, NO_CAPS);
+  }
+  assert.equal(await countOf(admin, "swap:all"), 40);
+  const now = midnight + PLACING_TTL_MS;
+  const [placed] = await Promise.all([
+    Promise.all(Array.from({ length: 40 }, (_, i) => openPlacing(replicas[(i >> 1) % 2], `Old-${i}`, now, { ...NO_CAPS, maxOpenOrders: 1 }))),
+    ...replicas.map((db) => sweepPlacings(db, now)),
+  ]);
+  assert.equal(placed.filter((outcome) => typeof outcome === "object").length, 40);
+  assert.deepEqual((await admin.query("SELECT day::text AS day, count(*)::int AS keys, sum(count)::int AS counts FROM daily_counts GROUP BY day")).rows, [
+    { day: RACE_DAY, keys: 41, counts: 80 },
+  ]);
+  assert.equal(await countOf(admin, "swap:all"), 40);
 });
