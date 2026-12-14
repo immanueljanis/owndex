@@ -7,8 +7,12 @@ import { enforceBudget } from "./rate-limit.ts";
 
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
-const MIN_USD = 1;
-const MAX_USD = 10000;
+/**
+ * The USD limits of one buy, which `parseUsd` checks for `/api/best` and `/api/swap/order`. `/api/brand/{id}` sends them as `order`
+ * so the client checks the amount box with the same values.
+ */
+export const MIN_USD = 1;
+export const MAX_USD = 10000;
 export const USDC_UNITS = 1e6;
 const USD_TEXT = /^(0|[1-9][0-9]*)(\.[0-9]{1,6})?$/;
 

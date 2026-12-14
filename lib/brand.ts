@@ -1,7 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
-import { USDC_MINT, quote as jupiterQuote } from "./jupiter.ts";
+import { MAX_USD, MIN_USD, USDC_MINT, quote as jupiterQuote } from "./jupiter.ts";
 import { DAY_MS, SLUG_ID, isSolanaAddress, toNumber, toText } from "./parse.ts";
 import { loadRwaList as loadRwaEntries } from "./rwa.ts";
 
@@ -63,8 +63,11 @@ export type BrandAnswers = {
   people: { holders: number | null; holdersChange7d: number | null; perpsVolume24hUsd: number | null };
 };
 
-/** The body of `GET /api/brand/{id}`: the brand data and the figures of its five answers. */
-export type BrandResponse = BrandData & { answers: BrandAnswers };
+/**
+ * The body of `GET /api/brand/{id}`: the brand data, the figures of its five answers, and `order`, the USD limits of one buy
+ * (`MIN_USD` and `MAX_USD` of lib/jupiter.ts, the values that `parseUsd` checks).
+ */
+export type BrandResponse = BrandData & { answers: BrandAnswers; order: { minUsd: number; maxUsd: number } };
 
 type Chart = Array<[number, number]>;
 type Raw = Record<string, any>;
@@ -344,7 +347,7 @@ export function brandAnswers(brand: BrandData): BrandAnswers {
   };
 }
 
-/** The body of `GET /api/brand/{id}`: the brand as `getBrand` gives it, with its answers. */
+/** The body of `GET /api/brand/{id}`: the brand as `getBrand` gives it, with its answers and the buy limits. */
 export function brandResponse(brand: BrandData): BrandResponse {
-  return { ...brand, answers: brandAnswers(brand) };
+  return { ...brand, answers: brandAnswers(brand), order: { minUsd: MIN_USD, maxUsd: MAX_USD } };
 }

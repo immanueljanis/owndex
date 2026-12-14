@@ -25,7 +25,7 @@ function Fee() {
 
 function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   const trade = useTrade();
-  const check = checkAmount(text);
+  const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
   const shown = check.usd === null ? null : ((fresh ?? best.best)?.best ?? null);

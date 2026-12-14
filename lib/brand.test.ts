@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { USDC_MINT, type Quote } from "./jupiter.ts";
+import { USDC_MINT, parseUsd, type Quote } from "./jupiter.ts";
 import { brandAnswers, brandResponse, getBrand as getBrandLive, getBrandMarket, ifBoughtFrom, liquidityLevel, type BrandData } from "./brand.ts";
 import type { RwaEntry } from "./rwa.ts";
 
@@ -640,7 +640,15 @@ test("brandAnswers: the holder change needs a holder and a count 7 days back, an
   assert.deepEqual(people(NaN, 5, NaN), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null });
 });
 
-test("brandResponse adds the answers to the brand data and changes nothing else", () => {
+test("brandResponse adds the answers and the buy limits to the brand data and changes nothing else", () => {
   const brand = brandData();
-  assert.deepEqual(brandResponse(brand), { ...brand, answers: brandAnswers(brand) });
+  assert.deepEqual(brandResponse(brand), { ...brand, answers: brandAnswers(brand), order: { minUsd: 1, maxUsd: 10000 } });
+});
+
+test("brandResponse sends the buy limits that parseUsd checks for /api/best and /api/swap/order", () => {
+  const { minUsd, maxUsd } = brandResponse(brandData()).order;
+  assert.equal(parseUsd(String(minUsd)), BigInt(minUsd) * 1000000n);
+  assert.equal(parseUsd(String(maxUsd)), BigInt(maxUsd) * 1000000n);
+  assert.throws(() => parseUsd((minUsd - 0.01).toFixed(2)), isAppError("AMOUNT_TOO_SMALL"));
+  assert.throws(() => parseUsd((maxUsd + 0.01).toFixed(2)), isAppError("INVALID_INPUT"));
 });

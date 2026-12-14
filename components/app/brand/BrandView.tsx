@@ -51,7 +51,7 @@ function Problem({ error, retry }: { error: ApiError; retry(): void }) {
 function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
-  const best = useBest(brand.id, brand.tradable, checkAmount(text).usd);
+  const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
   const holding = useHolding(wallet.address, brand.id);
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });

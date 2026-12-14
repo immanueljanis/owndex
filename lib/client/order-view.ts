@@ -1,7 +1,7 @@
+import type { BrandResponse } from "../brand.ts";
 import type { Holding, WalletView } from "../wallet.ts";
 
-export const MIN_USD = 1;
-export const MAX_USD = 10000;
+const SELL_MIN_USD = 1;
 export const SELL_FRACTIONS = [0.25, 0.5, 1] as const;
 
 /**
@@ -17,11 +17,12 @@ export function cleanAmount(raw: string): string {
 /** The result of the amount check: the amount when it is valid, or the message to show under the box. */
 export type AmountCheck = { usd: number | null; message: string | null };
 
-export function checkAmount(text: string): AmountCheck {
+/** Checks the amount box against `order`, the buy limits that `/api/brand/{id}` sends. Text that is not a full amount yet has no message. */
+export function checkAmount(text: string, order: BrandResponse["order"]): AmountCheck {
   if (!/^\d*\.?\d{0,2}$/.test(text) || !/\d/.test(text)) return { usd: null, message: null };
   const n = Number(text);
-  if (n < MIN_USD) return { usd: null, message: "The smallest amount is $1." };
-  if (n > MAX_USD) return { usd: null, message: "The most you can buy at once is $10,000." };
+  if (n < order.minUsd) return { usd: null, message: `The smallest amount is $${order.minUsd.toLocaleString("en-US")}.` };
+  if (n > order.maxUsd) return { usd: null, message: `The most you can buy at once is $${order.maxUsd.toLocaleString("en-US")}.` };
   return { usd: n, message: null };
 }
 
@@ -38,5 +39,5 @@ export function holdingFor(wallet: Pick<WalletView, "holdings"> | null, rwaId: s
 export function sellPlan(holding: Holding, fraction: number): { valueUsd: number | null; shares: number | null; tooSmall: boolean } {
   const valueUsd = holding.valueUsd === null ? null : holding.valueUsd * fraction;
   const shares = holding.shares === null ? null : holding.shares * fraction;
-  return { valueUsd, shares, tooSmall: fraction < 1 && valueUsd !== null && valueUsd < MIN_USD };
+  return { valueUsd, shares, tooSmall: fraction < 1 && valueUsd !== null && valueUsd < SELL_MIN_USD };
 }
