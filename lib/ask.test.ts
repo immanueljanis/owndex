@@ -93,16 +93,18 @@ function said(text: string) {
  */
 function fakeClient(...replies: unknown[]) {
   const calls: any[] = [];
+  const options: any[] = [];
   const client = {
     messages: {
-      create: async (params: unknown) => {
+      create: async (params: unknown, option: unknown) => {
         calls.push(params);
+        options.push(option);
         const reply = replies[Math.min(calls.length, replies.length) - 1];
         return typeof reply === "function" ? (reply as () => Promise<unknown>)() : reply;
       },
     },
   };
-  return { client: client as never, calls };
+  return { client: client as never, calls, options };
 }
 
 function brandDeps(client: never, brand: () => Promise<BrandData> = async () => BRAND) {
@@ -122,7 +124,7 @@ function brandDeps(client: never, brand: () => Promise<BrandData> = async () => 
 const QUESTION = { id: "coca-cola", question: "Is this company growing?" };
 
 test("ask sends the brand data, the question and the no-advice rule, and answers with the attribution", async () => {
-  const { client, calls } = fakeClient(said("The price is 81.42 dollars. It rose 0.5 percent today."));
+  const { client, calls, options } = fakeClient(said("The price is 81.42 dollars. It rose 0.5 percent today."));
   const { deps, ids } = brandDeps(client);
   assert.deepEqual(await ask(QUESTION, deps), {
     answer: "The price is 81.42 dollars. It rose 0.5 percent today.",
@@ -133,8 +135,10 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   const params = calls[0];
   assert.equal(params.model, "deepseek-flash");
   assert.deepEqual(params.output_config, { effort: "low" });
-  assert.equal(params.max_tokens, 2048);
-  for (const field of ["tools", "tool_choice", "thinking", "container", "betas", "fallbacks"]) assert.ok(!(field in params), field);
+  assert.equal(params.max_tokens, 8192);
+  assert.equal(options[0].timeout, 90_000);
+  assert.deepEqual(params.thinking, { type: "enabled", budget_tokens: 4096 });
+  for (const field of ["tools", "tool_choice", "container", "betas", "fallbacks"]) assert.ok(!(field in params), field);
   assert.equal(typeof params.system, "string");
   assert.ok(params.system.includes("Never tell the user to buy or sell."));
   assert.match(params.system, /only from the brand data/);
@@ -254,7 +258,7 @@ test("ask stops at a used-up ai budget, and the refused call spends no ask unit"
   await assert.rejects(enforceBudget("ask", 3, DAY_MS), { code: "BUSY" });
 });
 
-test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn", async (t) => {
+test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn or max_tokens", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const replies = [
     message("refusal", [{ type: "text", text: "Buy it now, it will double." }]),
@@ -263,8 +267,6 @@ test("ask answers the fixed sentence on a refusal, an empty answer and any stop 
     said(" \n\t​ "),
     message("end_turn", []),
     message("end_turn", [{ type: "thinking", thinking: "hm", signature: "sig" }]),
-    message("max_tokens", [{ type: "text", text: "Coca-Cola is a drink company that sells" }]),
-    message("max_tokens", []),
     message("pause_turn", [{ type: "text", text: "Searching" }]),
     message("stop_sequence", [{ type: "text", text: "Done" }]),
   ];
@@ -280,11 +282,18 @@ test("ask answers the fixed sentence on a refusal, an empty answer and any stop 
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
     ["ask: no usable answer, stop_reason end_turn"],
-    ["ask: no usable answer, stop_reason max_tokens"],
-    ["ask: no usable answer, stop_reason max_tokens"],
     ["ask: no usable answer, stop_reason pause_turn"],
     ["ask: no usable answer, stop_reason stop_sequence"],
   ]);
+});
+
+test("ask throws UPSTREAM_ERROR for an answer cut at max_tokens and logs it apart from a refusal", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const content of [[{ type: "text", text: "Coca-Cola is a drink company that sells" }], [{ type: "thinking", thinking: "hm", signature: "sig" }], []]) {
+    const { client } = fakeClient(message("max_tokens", content));
+    await assert.rejects(ask(QUESTION, brandDeps(client).deps), { code: "UPSTREAM_ERROR", message: "Ask request failed" });
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), Array(3).fill(["ask: answer cut, stop_reason max_tokens"]));
 });
 
 test("ask cleans the answer: joins the text blocks, removes invisible characters, turns line breaks into spaces and cuts at 1200", async () => {
@@ -444,7 +453,8 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
   assert.equal(requests[0].body.model, "deepseek-flash");
-  assert.equal(requests[0].body.max_tokens, 2048);
+  assert.equal(requests[0].body.max_tokens, 8192);
+  assert.deepEqual(requests[0].body.thinking, { type: "enabled", budget_tokens: 4096 });
   assert.ok(requests[0].body.system.includes("Never tell the user to buy or sell."));
   assert.ok(requests[0].body.messages[0].content.includes(promptJson(brand)));
   assert.ok(brand.chart1y.length > 2);

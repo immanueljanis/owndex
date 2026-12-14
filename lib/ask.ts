@@ -19,8 +19,15 @@ export const REFUSAL_ANSWER = "I can only explain this company's data, and I can
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_ANSWER_LENGTH = 1200;
-const MAX_TOKENS = 2048;
-const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_TOKENS = 8192;
+const REQUEST_TIMEOUT_MS = 90_000;
+
+/**
+ * Thinking on, in the form that the DeepSeek Anthropic API documents: `type` `enabled` or `disabled`, and the docs say
+ * `budget_tokens` is ignored. The SDK type needs `budget_tokens`, so it is set below `max_tokens`, the limit that the
+ * Anthropic API puts on it.
+ */
+const THINKING = { type: "enabled", budget_tokens: 4096 } as const;
 const DEFAULT_ASK_DAILY_CAP = 500;
 
 const PROMPT = [
@@ -63,7 +70,8 @@ function toQuestion(input: unknown): { id: string; question: string } {
  * It explains data only. The system prompt says `Never tell the user to buy or sell.` and says what to answer when the
  * user asks for advice. This is a prompt rule, not a filter on the answer.
  * Cost model: each call that passes all checks makes one model request (`ASK_MODEL`, else `deepseek-flash`) with low
- * effort and at most 2048 output tokens. Thinking stays at the DeepSeek default, which the DeepSeek docs give as on.
+ * effort, thinking on (`THINKING`, sent explicitly), at most 8192 output tokens and a 90 second timeout. The output
+ * limit leaves room for the thinking before the short answer.
  * It spends one `ask` and one `ai` budget unit, with no cache, so asking the same question twice costs two calls. The
  * brand data comes from `getBrand`, whose 60 second cache keeps a repeated question about one brand from calling
  * CoinGecko again.
@@ -71,9 +79,9 @@ function toQuestion(input: unknown): { id: string; question: string } {
  * (CONFIG_MISSING), the brand (NOT_FOUND for an unknown id, so an unknown id makes no model call and spends no
  * budget), then the budgets (BUSY). The key is checked before any budget unit is spent, also with a fake client.
  * Only a reply that stops with `end_turn` gives an answer: it joins the text blocks and goes through `cleanText`
- * (at most 1200 code points, invisible characters removed, line breaks as spaces). A refusal, a reply cut at
- * `max_tokens`, any other stop and an empty answer give the fixed `REFUSAL_ANSWER` and log the stop reason, because a
- * cut answer would be read aloud. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR with a fixed
+ * (at most 1200 code points, invisible characters removed, line breaks as spaces). A reply cut at `max_tokens` throws
+ * UPSTREAM_ERROR and logs `ask: answer cut, stop_reason max_tokens`, because a cut answer would be read aloud and it is
+ * no refusal. A refusal, any other stop and an empty answer give the fixed `REFUSAL_ANSWER` and log the stop reason. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR with a fixed
  * message: never the upstream body, the key or the question.
  */
 export async function ask(
@@ -91,6 +99,7 @@ export async function ask(
     {
       model,
       max_tokens: MAX_TOKENS,
+      thinking: THINKING,
       output_config: { effort: "low" },
       system: PROMPT,
       messages: [
@@ -114,6 +123,10 @@ export async function ask(
     console.error(`ask: request failed, status ${errorStatus(err)}`);
     throw new AppError("UPSTREAM_ERROR", "Ask request failed");
   });
+  if (response.stop_reason === "max_tokens") {
+    console.error("ask: answer cut, stop_reason max_tokens");
+    throw new AppError("UPSTREAM_ERROR", "Ask request failed");
+  }
   const text = response.content
     .filter((block): block is Anthropic.TextBlock => block.type === "text")
     .map((block) => block.text)
