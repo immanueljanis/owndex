@@ -96,6 +96,43 @@ export function memoryDayCounts(): MemoryDayCounts {
 }
 
 /**
+ * The steps of `take`, `giveBack` and `add` inside a transaction of the caller, for a state change that must commit
+ * together with its counts (a swap order and its cap slots). Each runs in sorted key order, like the store.
+ * `takeIn` takes all keys or none: when a key is full, it gives back the keys it took in this call and returns false,
+ * and the caller's transaction goes on. A database error rejects, and the caller's transaction rolls back.
+ */
+export async function takeIn(tx: Sql, day: string, limits: [key: string, limit: number][]): Promise<boolean> {
+  const checked = checkedLimits(limits);
+  if (!checked) return false;
+  const taken: string[] = [];
+  for (const [key, limit] of checked) {
+    if ((await tx.query(TAKE, [day, key, limit])).rows.length === 0) {
+      await giveBackIn(tx, day, taken);
+      return false;
+    }
+    taken.push(key);
+  }
+  return true;
+}
+
+/**
+ * Subtracts 1 from each key inside the caller's transaction, never below 0, and deletes a row that reaches 0.
+ */
+export async function giveBackIn(tx: Sql, day: string, keys: string[]): Promise<void> {
+  for (const key of [...keys].sort()) {
+    const left = (await tx.query(GIVE_BACK, [day, key])).rows as { count?: number }[];
+    if (left[0]?.count === 0) await tx.query(DROP_ZERO, [day, key]);
+  }
+}
+
+/**
+ * Adds 1 to each key inside the caller's transaction, without a limit.
+ */
+export async function addIn(tx: Sql, day: string, keys: string[]): Promise<void> {
+  for (const key of [...keys].sort()) await tx.query(ADD, [day, key]);
+}
+
+/**
  * The PostgreSQL store, in the table `daily_counts` of the schema steps (`SCHEMA_STEPS` in lib/db.ts), which the first
  * call applies (`schemaOnce`: failed steps run again on the next call).
  * `take` of one key is that one statement, atomic on its own. `take` of more keys runs one transaction: for each key
@@ -116,13 +153,9 @@ export function pgDayCounts(db: Db): DayCounts {
     cleanedAt = now;
     db.query(CLEANUP, [utcDay(Date.parse(day) - KEEP_DAYS * DAY_MS)]).catch((err: unknown) => logFailure("cleanup", err));
   };
-  const each = (step: string, keys: string[], run: (tx: Sql, key: string) => Promise<unknown>) =>
+  const each = (step: string, run: (tx: Sql) => Promise<void>) =>
     ready()
-      .then(() =>
-        db.transaction(async (tx) => {
-          for (const key of [...keys].sort()) await run(tx, key);
-        }),
-      )
+      .then(() => db.transaction(run))
       .catch((err: unknown) => logFailure(step, err));
   return {
     async take(day, limits) {
@@ -144,12 +177,8 @@ export function pgDayCounts(db: Db): DayCounts {
         throw new AppError("BUSY", "Service is busy, try again later");
       }
     },
-    giveBack: (day, keys) =>
-      each("give back", keys, async (tx, key) => {
-        const left = (await tx.query(GIVE_BACK, [day, key])).rows as { count?: number }[];
-        if (left[0]?.count === 0) await tx.query(DROP_ZERO, [day, key]);
-      }),
-    add: (day, keys) => each("add", keys, (tx, key) => tx.query(ADD, [day, key])),
+    giveBack: (day, keys) => each("give back", (tx) => giveBackIn(tx, day, keys)),
+    add: (day, keys) => each("add", (tx) => addIn(tx, day, keys)),
   };
 }
 

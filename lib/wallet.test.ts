@@ -2,7 +2,7 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { cacheSize, clearCache } from "./cache.ts";
-import { memoryDayCounts } from "./counts.ts";
+import { PGlite } from "@electric-sql/pglite";
 import { clearRateLimits } from "./rate-limit.ts";
 import type { Fetch } from "./cg.ts";
 import bs58 from "bs58";
@@ -410,7 +410,9 @@ test("getWallet logs nothing about dropped rows when every stock row is whole", 
   assert.equal(log.mock.callCount(), 0);
 });
 
-test("the raw amount of a holding passes the sell amount rule of a swap order, and a row that the wallet drops fails it", async () => {
+test("the raw amount of a holding passes the sell amount rule of a swap order, and a row that the wallet drops fails it", async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
   const { mints, extraTokens, balances } = manyStocks(2);
   const edge = balancesWith(() =>
     balances.data.attributes.balances.map((row: any) => {
@@ -434,7 +436,7 @@ test("the raw amount of a holding passes the sell amount rule of a swap order, a
     maxOpenOrders: Number.POSITIVE_INFINITY,
     now: () => Date.now(),
     startedAt: 0,
-    counts: memoryDayCounts(),
+    db,
   } as unknown as SwapDeps;
   resetSwapState();
   for (const holding of view.holdings) {
