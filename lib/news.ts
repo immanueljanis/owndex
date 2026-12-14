@@ -51,12 +51,14 @@ const REQUEST_TIMEOUT_MS = 90_000;
 const REPORT_TOOL = "report_news";
 
 /**
- * The web search server tool and the client tool that carries the answer. `report_news` has no `strict: true`: strict tools
- * are structured outputs, which the API rejects with a 400 together with citations, and web search text carries citations.
- * `toItems` checks every field of the input instead.
+ * The web search server tool and the client tool that carries the answer. DeepSeek docs show
+ * `{ "type": "web_search_20250305", "name": "web_search", "max_uses": 1 }` working on `/messages` with thinking disabled,
+ * with `server_tool_use`, `web_search_tool_result` and `text` blocks in the answer; `web_search_20260318` is not
+ * documented. `report_news` has only `name`, `description` and `input_schema`, the client tool fields that DeepSeek
+ * documents (`type: "custom"` gives 422), and DeepSeek does not enforce the schema, so `toItems` checks every field.
  */
 const TOOLS: Anthropic.Beta.BetaToolUnion[] = [
-  { type: "web_search_20260318", name: "web_search", max_uses: 3 },
+  { type: "web_search_20250305", name: "web_search", max_uses: 3 },
   {
     name: REPORT_TOOL,
     description:
@@ -157,7 +159,10 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
 /**
  * Asks the model for `wanted` news items about one company: at most one request plus one `pause_turn` continuation, each after the key
  * check and one budget unit. A continuation sends the paused assistant content back unchanged, with no new user text,
- * and the container of the paused turn when it has one. Any end other than `tool_use` gives no items and logs the stop
+ * and the container of the paused turn when it has one. DeepSeek does not document `pause_turn` (its documented stop
+ * reasons are `end_turn`, `max_tokens`, `refusal` and `tool_use`), so the continuation stays only for an endpoint that
+ * sends it. Thinking is disabled, because the DeepSeek docs show web search with thinking disabled. `tool_choice` is
+ * left at `auto`, which DeepSeek supports in both modes. Any end other than `tool_use` gives no items and logs the stop
  * reason only. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
 async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
@@ -177,6 +182,7 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: 
         model,
         max_tokens: MAX_TOKENS,
         ...(container ? { container } : {}),
+        thinking: { type: "disabled" },
         output_config: { effort: "low" },
         system: PROMPT,
         tools: TOOLS,

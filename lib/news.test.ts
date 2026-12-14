@@ -187,10 +187,12 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.ok(!("betas" in params));
   assert.ok(!("fallbacks" in params));
   assert.deepEqual(params.output_config, { effort: "low" });
+  assert.deepEqual(params.thinking, { type: "disabled" });
   assert.ok(!("tool_choice" in params));
   assert.ok(!("container" in params));
-  assert.deepEqual(params.tools[0], { type: "web_search_20260318", name: "web_search", max_uses: 3 });
+  assert.deepEqual(params.tools[0], { type: "web_search_20250305", name: "web_search", max_uses: 3 });
   assert.equal(params.tools[1].name, "report_news");
+  assert.deepEqual(Object.keys(params.tools[1]).sort(), ["description", "input_schema", "name"]);
   assert.ok(!("strict" in params.tools[1]));
   assert.equal(params.tools[1].input_schema.additionalProperties, false);
   assert.deepEqual(params.tools[1].input_schema.properties.items.items.required, ["url", "whyItMatters"]);
@@ -964,6 +966,8 @@ test("GET /api/news/[id] answers 200 with CoinGecko and web items through the re
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
   assert.equal(requests[0].body.model, "deepseek-flash");
+  assert.deepEqual(requests[0].body.thinking, { type: "disabled" });
+  assert.deepEqual(requests[0].body.tools[0], { type: "web_search_20250305", name: "web_search", max_uses: 3 });
   assert.equal(requests[0].body.tools[1].name, "report_news");
   assert.equal((await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.50" })).status, 200);
   assert.equal(requests.length, 1);
