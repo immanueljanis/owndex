@@ -3,6 +3,7 @@ import { addIn, giveBackIn, takeIn, utcDay } from "./counts.ts";
 import { failureCode, schemaOnce, type Db, type Sql } from "./db.ts";
 import { AppError } from "./http.ts";
 import type { ExecuteResult } from "./jupiter.ts";
+import { DAY_MS } from "./parse.ts";
 
 /**
  * `signature` is always the fee payer signature of the order, which is also the transaction id.
@@ -75,8 +76,36 @@ export const SETTLE_LEASE_MS = 120000;
  */
 export const PLACING_TTL_MS = 120000;
 
+const KEEP_MS = 7 * DAY_MS;
+const CLEANUP_INTERVAL_MS = 3600000;
 const WALLET_LOCK = "SELECT pg_advisory_xact_lock(1, hashtext($1))";
 
+const START =
+  "WITH moved AS (" +
+  "UPDATE swap_orders SET phase = 'settling', settle_since = $1::bigint WHERE request_id IN (" +
+  "SELECT request_id FROM swap_orders WHERE phase = 'pending' AND signed_at <= $1::bigint - $2::bigint FOR UPDATE SKIP LOCKED) RETURNING 1" +
+  "), ended AS (" +
+  "UPDATE swap_orders SET result_expires_at = NULL WHERE request_id IN (" +
+  "SELECT request_id FROM swap_orders WHERE result_expires_at <= $1::bigint FOR UPDATE SKIP LOCKED) RETURNING 1" +
+  "), forgotten AS (" +
+  "DELETE FROM swap_answers WHERE expires_at <= $1::bigint RETURNING 1" +
+  "), passed AS (" +
+  "UPDATE swap_settle SET last_pass_at = $1::bigint WHERE id = 1 AND $3::boolean " +
+  "AND NOT (last_pass_at IS NOT NULL AND $1::bigint >= last_pass_at AND $1::bigint - last_pass_at < $4::bigint) " +
+  "AND EXISTS (SELECT 1 FROM swap_orders WHERE phase = 'settling' OR (phase = 'pending' AND signed_at <= $1::bigint - $2::bigint) " +
+  "OR (phase = 'placing' AND created_at <= $1::bigint - $5::bigint)) RETURNING 1" +
+  ") SELECT (SELECT count(*) FROM moved)::int AS moved, EXISTS (SELECT 1 FROM passed) AS pass";
+const OVERFLOW =
+  "UPDATE swap_orders SET phase = 'closed' WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
+  "ORDER BY settle_since DESC, signed_at DESC, request_id COLLATE \"C\" DESC OFFSET $1::int FOR UPDATE SKIP LOCKED)";
+const READY =
+  "UPDATE swap_orders SET settle_until = $3::bigint WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
+  "AND last_valid_block_height < $1::bigint AND (settle_until IS NULL OR settle_until <= $2::bigint) " +
+  "ORDER BY settle_since, signed_at, request_id COLLATE \"C\" LIMIT $4::int FOR UPDATE SKIP LOCKED) RETURNING *";
+const REMEMBER =
+  "INSERT INTO swap_answers (signature, result, expires_at) SELECT $1, $2::jsonb, $3::bigint " +
+  "WHERE (SELECT count(*) FROM swap_answers WHERE expires_at > $4::bigint) + (SELECT count(*) FROM swap_orders WHERE result_expires_at > $4::bigint) < $5::int " +
+  "ON CONFLICT (signature) DO UPDATE SET result = EXCLUDED.result, expires_at = EXCLUDED.expires_at";
 
 type Row = {
   request_id: string;
@@ -99,6 +128,7 @@ type Row = {
 };
 
 const schemas = new WeakMap<Db, ReturnType<typeof schemaOnce>>();
+let cleanedAt = Number.NEGATIVE_INFINITY;
 
 /**
  * The order of a row. A `bigint` column reads as a string from pg, so each one goes through `Number`.
@@ -373,4 +403,124 @@ export function expireOrder(db: Db, requestId: string, now: number, from: "run" 
       return "expired";
     }),
   );
+}
+
+/**
+ * Takes an order off the settle list with its counts kept, only while it is still on the list.
+ */
+export async function giveUp(db: Db, requestId: string): Promise<void> {
+  await step(db, "give up", () => db.query("UPDATE swap_orders SET phase = 'closed' WHERE request_id = $1 AND phase = 'settling'", [requestId]));
+}
+
+/**
+ * The start of a settle pass, one statement for every replica: pending orders past their 2 minutes enter the settle
+ * list (`settle_since` = `now`), ended results and recovered answers stop counting, and, when `mayPass` (no pass of this
+ * process runs), the shared start time of the last pass moves to `now` and the pass may run. That happens only when an
+ * order is or enters the settle list or a placing row is older than `PLACING_TTL_MS`, and when the last pass started 5
+ * seconds or more before `now` or after it (a clock that stepped back). A move that fills the list over 1000 orders
+ * then closes its oldest orders without a refund. Rows older than 7 days are deleted at most once an hour of `now`,
+ * without waiting.
+ */
+export function startSettle(db: Db, now: number, mayPass: boolean): Promise<boolean> {
+  return step(db, "settle start", async () => {
+    const [start] = (await db.query(START, [now, PENDING_TTL_MS, mayPass, SETTLE_INTERVAL_MS, PLACING_TTL_MS])).rows as { moved: number; pass: boolean }[];
+    if (start.moved > 0) await db.query(OVERFLOW, [SETTLING_MAX]);
+    if (!(now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS)) {
+      cleanedAt = now;
+      void quietly(step(db, "cleanup", () => db.query("DELETE FROM swap_orders WHERE created_at <= $1::bigint", [now - KEEP_MS])));
+    }
+    return start.pass;
+  });
+}
+
+/**
+ * The ids of the placing rows older than `PLACING_TTL_MS`, which a stopped process left.
+ */
+export function stalePlacings(db: Db, now: number): Promise<string[]> {
+  return step(db, "sweep", async () => {
+    const { rows } = await db.query("SELECT request_id FROM swap_orders WHERE phase = 'placing' AND created_at <= $1::bigint", [now - PLACING_TTL_MS]);
+    return (rows as Row[]).map((row) => row.request_id);
+  });
+}
+
+/**
+ * Takes the orders that are not ready (`lastValidBlockHeight` at or above `height`) off the settle list with their
+ * counts kept, once they entered it 10 minutes or more before `now`.
+ */
+export async function dropUnready(db: Db, height: number, now: number): Promise<void> {
+  await step(db, "give up", () =>
+    db.query("UPDATE swap_orders SET phase = 'closed' WHERE phase = 'settling' AND last_valid_block_height >= $1::bigint AND settle_since <= $2::bigint", [
+      height,
+      now - SETTLE_GIVE_UP_MS,
+    ]),
+  );
+}
+
+/**
+ * Takes the 20 oldest ready orders of the settle list (`lastValidBlockHeight` below `height`) that no other pass holds,
+ * with `FOR UPDATE SKIP LOCKED`, and holds them for `SETTLE_LEASE_MS`. Oldest first: by the time each entered the list,
+ * then the signing time and the request id.
+ */
+export function claimReady(db: Db, height: number, now: number): Promise<SwapOrder[]> {
+  return step(db, "settle claim", async () => {
+    const { rows } = await db.query(READY, [height, now, now + SETTLE_LEASE_MS, SETTLE_BATCH]);
+    const key = (order: SwapOrder) => [order.settleSince ?? 0, order.signedAt, order.requestId] as const;
+    return (rows as Row[])
+      .map((row) => orderOf(row, now))
+      .sort((a, b) => {
+        const [x, y] = [key(a), key(b)];
+        return x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0);
+      });
+  });
+}
+
+/**
+ * Ends the hold of a settle pass on its orders. It never rejects; a hold that could not end lives until its lease ends.
+ */
+export function releaseSettle(db: Db, requestIds: string[]): Promise<void> {
+  if (requestIds.length === 0) return Promise.resolve();
+  return quietly(step(db, "settle release", () => db.query("UPDATE swap_orders SET settle_until = NULL WHERE request_id = ANY($1)", [requestIds])));
+}
+
+/**
+ * The live answers for a fee payer signature: a recovered answer, else a final result of any order with that signature
+ * (whatever its request id), and whether an open order (pending or on the settle list) holds the signature.
+ */
+export function storedAnswer(db: Db, signature: string, now: number): Promise<{ answer: Answer | undefined; held: boolean }> {
+  return step(db, "read", async () => {
+    const [row] = (
+      await db.query(
+        "SELECT (SELECT result FROM swap_answers WHERE signature = $1 AND expires_at > $2::bigint) AS recovered, " +
+          "(SELECT result FROM swap_orders WHERE payer_signature = $1 AND result_expires_at > $2::bigint AND result <> '\"expired\"'::jsonb LIMIT 1) AS final, " +
+          "EXISTS (SELECT 1 FROM swap_orders WHERE payer_signature = $1 AND phase IN ('pending', 'settling')) AS held",
+        [signature, now],
+      )
+    ).rows as { recovered: Answer | null; final: SwapResult | null; held: boolean }[];
+    return { answer: row.recovered ?? row.final ?? undefined, held: row.held };
+  });
+}
+
+/**
+ * Stores an answer of the recovery path under its signature for 10 minutes, while the live results and answers number
+ * fewer than 1000. It never rejects; a failure logs one line, and the next call reads the chain again.
+ */
+export function remember(db: Db, signature: string, answer: Answer, now: number): Promise<void> {
+  return quietly(step(db, "remember", () => db.query(REMEMBER, [signature, JSON.stringify(answer), now + RESULT_TTL_MS, now, RECOVERED_MAX])));
+}
+
+/**
+ * The number of pending orders, of orders on the settle list, and of live results and recovered answers, as of the
+ * last settle start.
+ */
+export async function swapStateSize(db: Db): Promise<{ pending: number; results: number; settling: number }> {
+  return step(db, "read", async () => {
+    const [row] = (
+      await db.query(
+        "SELECT count(*) FILTER (WHERE phase = 'pending')::int AS pending, " +
+          "(count(*) FILTER (WHERE result_expires_at IS NOT NULL) + (SELECT count(*) FROM swap_answers))::int AS results, " +
+          "count(*) FILTER (WHERE phase = 'settling')::int AS settling FROM swap_orders",
+      )
+    ).rows as { pending: number; results: number; settling: number }[];
+    return { pending: row.pending, results: row.results, settling: row.settling };
+  });
 }
