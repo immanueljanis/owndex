@@ -5,7 +5,7 @@ import { logoSrc } from "./brands.ts";
 import { Bubbles } from "./Bubbles.tsx";
 import { Change } from "./Change.tsx";
 
-const HEADLINE = ["Own", "what", "you"];
+const HEADLINE = ["Own", "the", "Brands"];
 
 const STEPS: ReadonlyArray<readonly [string, string, string]> = [
   ["01", "Point at any brand", "Open the camera and aim it at a can, a logo or an app on your screen."],
@@ -168,8 +168,13 @@ export function Hero({ live }: { live: Live }) {
                     </span>{" "}
                   </Fragment>
                 ))}
+              </span>
+              <span className="ln">
                 <span className="w" style={wordDelay(HEADLINE.length)}>
-                  <em>buy.</em>
+                  You
+                </span>{" "}
+                <span className="w" style={wordDelay(HEADLINE.length + 1)}>
+                  <em>{"Already\u00A0Buy"}</em>
                 </span>
               </span>
             </h1>
@@ -186,7 +191,7 @@ export function Hero({ live }: { live: Live }) {
               </a>
             </div>
             <div className="store-note" style={{ transitionDelay: "0.91s" }}>
-              No app to install. Start from $1.
+              Free to start. No download needed.
             </div>
           </div>
         </div>
