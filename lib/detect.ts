@@ -109,25 +109,38 @@ function clip(value: unknown): string | null {
 }
 
 /**
- * Checks the `report_detection` input against the tool schema, because DeepSeek does not enforce it. Returns null when
- * the input is not an object, a required field is missing, `brand`, `parentCompany`, `ticker` or `item` is not a
- * string or null, `itemPriceUsd` is not a number or null, or `confidence` is not a finite number. Extra fields are ignored.
+ * Reads the `report_detection` input field by field, because DeepSeek does not enforce the tool schema. A missing or
+ * wrongly typed `brand`, `parentCompany`, `ticker`, `item` or `itemPriceUsd` becomes null, and the other fields stay.
+ * `confidence` may be a number or a numeric string. Extra fields are ignored.
+ * The answer is refused (null) only when the input is not an object, when none of `brand`, `parentCompany` and
+ * `ticker` is text after cleaning, or when `confidence` is not a finite number. A refusal logs one line with the
+ * reason only, never model text: `detect: answer refused, <reason>`. The all-null answer for a photo without a brand
+ * is refused too, so it gives the same empty detection.
  * Text fields go through `cleanText`: invisible characters are removed, line breaks and control characters become one
  * space, and the text is trimmed and cut to 100 code points. Empty text becomes null. A negative price becomes null,
  * and the confidence is clamped to [0, 1], because the schema cannot express those limits.
  */
 function toDetection(value: unknown): Detection | null {
-  if (!isRecord(value)) return null;
-  const record = value;
-  const { itemPriceUsd: price, confidence } = record;
-  if (!TEXT_FIELDS.every((field) => record[field] === null || typeof record[field] === "string")) return null;
-  if (price !== null && typeof price !== "number") return null;
-  if (typeof confidence !== "number" || !Number.isFinite(confidence)) return null;
+  const record = isRecord(value) ? value : {};
+  const { itemPriceUsd: price, confidence: rawConfidence } = record;
+  const confidence = typeof rawConfidence === "number" ? rawConfidence : typeof rawConfidence === "string" && rawConfidence.trim() ? Number(rawConfidence) : NaN;
+  const [brand, parentCompany, ticker, item] = TEXT_FIELDS.map((field) => clip(record[field]));
+  const reason = !isRecord(value)
+    ? "input is not an object"
+    : !brand && !parentCompany && !ticker
+      ? "no brand, parent company or ticker"
+      : !Number.isFinite(confidence)
+        ? "confidence is not a finite number"
+        : null;
+  if (reason) {
+    console.error(`detect: answer refused, ${reason}`);
+    return null;
+  }
   return {
-    brand: clip(record.brand),
-    parentCompany: clip(record.parentCompany),
-    ticker: clip(record.ticker),
-    item: clip(record.item),
+    brand,
+    parentCompany,
+    ticker,
+    item,
     itemPriceUsd: typeof price === "number" && Number.isFinite(price) && price >= 0 ? price : null,
     confidence: Math.min(1, Math.max(0, confidence)),
   };
@@ -141,9 +154,9 @@ function toDetection(value: unknown): Detection | null {
  * Text in the photo can try to instruct the model (prompt injection). `toDetection` keeps only the six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
- * A stop other than `tool_use` (a refusal or `max_tokens` included), no `report_detection` block, or an input that
- * `toDetection` refuses gives the empty detection (all null, confidence 0) and logs the stop reason only. Text blocks
- * are never read. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
+ * A stop other than `tool_use` (a refusal or `max_tokens` included) or no `report_detection` block gives the empty
+ * detection (all null, confidence 0) and logs the stop reason only. An input that `toDetection` refuses gives the empty
+ * detection and logs the reason of the refusal. Text blocks are never read. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
  * Without `deps.client` the key comes from AI_API_KEY; a missing key throws CONFIG_MISSING before any request.
  * The client comes from `aiClient` in lib/ai.ts: no retry, because the `ai` budget in `handleDetect` counts one
@@ -184,8 +197,7 @@ export async function detectBrand(
     response.stop_reason === "tool_use"
       ? response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL)
       : undefined;
-  const detection = call ? toDetection(call.input) : null;
-  if (detection) return detection;
+  if (call) return toDetection(call.input) ?? EMPTY;
   console.error(`detect: no usable answer, stop_reason ${response.stop_reason}`);
   return EMPTY;
 }

@@ -142,45 +142,62 @@ test("detectBrand returns nulls and logs only the stop reason for an answer it c
     message("tool_use", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
     message("tool_use", []),
     message("tool_use", [report({ ...KO_ANSWER, brand: secret }, "other_tool")]),
-    answer({ ...KO_ANSWER, confidence: "high", brand: secret }),
-    answer({ ...KO_ANSWER, ticker: 5, brand: secret }),
-    answer({ ...KO_ANSWER, brand: { name: secret } }),
-    answer({ ...KO_ANSWER, itemPriceUsd: "1.50", brand: secret }),
-    answer({ ...KO_ANSWER, confidence: null, brand: secret }),
-    answer([secret]),
-    answer(null),
-    answer(secret),
-    answer(JSON.stringify(KO_ANSWER)),
   ];
   for (const reply of replies) {
     const { client } = fakeClient(reply);
     assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(reply));
   }
-  assert.equal(log.mock.callCount(), replies.length);
   assert.equal(log.mock.calls[2].arguments[0], "detect: no usable answer, stop_reason max_tokens");
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), replies.map((r) => [`detect: no usable answer, stop_reason ${r.stop_reason}`]));
-  for (const call of log.mock.calls) {
-    assert.match(call.arguments[0], /^detect: /);
-    assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
-  }
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
 });
 
-test("detectBrand returns nulls when the report_detection input lacks any required field", async (t) => {
+test("detectBrand refuses an input without a brand, parent company or ticker, or without a finite confidence, and logs the reason only", async (t) => {
   const log = t.mock.method(console, "error", () => {});
-  const fields = Object.keys(KO_ANSWER) as Array<keyof typeof KO_ANSWER>;
-  assert.equal(fields.length, 6);
-  for (const field of fields) {
-    const { [field]: _dropped, ...rest } = KO_ANSWER;
-    const { client } = fakeClient(answer(rest));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, field);
+  const secret = "SECRET-PHOTO-TEXT";
+  const cases: Array<[unknown, string]> = [
+    [{ ...KO_ANSWER, confidence: "high", brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: null, brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: " ", brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: Infinity, brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, confidence: [0.9], brand: secret }, "confidence is not a finite number"],
+    [{ ...KO_ANSWER, brand: null, parentCompany: " \n", ticker: 5, item: secret }, "no brand, parent company or ticker"],
+    [{ item: secret, itemPriceUsd: 2, confidence: 0.9 }, "no brand, parent company or ticker"],
+    [EMPTY, "no brand, parent company or ticker"],
+    [[secret], "input is not an object"],
+    [null, "input is not an object"],
+    [secret, "input is not an object"],
+    [JSON.stringify({ ...KO_ANSWER, brand: secret }), "input is not an object"],
+  ];
+  for (const [input] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
   }
-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), fields.map(() => ["detect: no usable answer, stop_reason tool_use"]));
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), cases.map(([, reason]) => [`detect: answer refused, ${reason}`]));
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
 });
 
-test("detectBrand accepts the all-null input for a photo without a brand and logs nothing", async (t) => {
+test("detectBrand turns a missing or wrongly typed field into null, field by field, and reads a numeric confidence string", async (t) => {
   const log = t.mock.method(console, "error", () => {});
-  const { client } = fakeClient(answer(EMPTY));
-  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY);
+  const drop = (field: keyof typeof KO_ANSWER) => Object.fromEntries(Object.entries(KO_ANSWER).filter(([key]) => key !== field));
+  const cases: Array<[unknown, Partial<Detection>]> = [
+    [drop("brand"), { brand: null }],
+    [drop("parentCompany"), { parentCompany: null }],
+    [drop("ticker"), { ticker: null }],
+    [drop("item"), { item: null }],
+    [drop("itemPriceUsd"), { itemPriceUsd: null }],
+    [{ ...KO_ANSWER, ticker: 5 }, { ticker: null }],
+    [{ ...KO_ANSWER, brand: { name: "Coca-Cola" } }, { brand: null }],
+    [{ ...KO_ANSWER, item: ["can"], parentCompany: true }, { item: null, parentCompany: null }],
+    [{ ...KO_ANSWER, itemPriceUsd: "1.50" }, { itemPriceUsd: null }],
+    [{ ...KO_ANSWER, brand: null, parentCompany: null }, { brand: null, parentCompany: null }],
+    [{ ...KO_ANSWER, confidence: "0.75" }, { confidence: 0.75 }],
+    [{ ...KO_ANSWER, confidence: " 1e-1 " }, { confidence: 0.1 }],
+  ];
+  for (const [input, change] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), { ...KO, ...change }, JSON.stringify(input));
+  }
   assert.equal(log.mock.callCount(), 0);
 });
 
