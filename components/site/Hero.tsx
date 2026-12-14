@@ -1,6 +1,7 @@
 import { Fragment, type CSSProperties } from "react";
 import { amount, usd } from "../../lib/client/format.ts";
 import { easeWord, type BrandCard, type Live } from "../../lib/client/landing.ts";
+import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import { logoSrc } from "./brands.ts";
 import { Bubbles } from "./Bubbles.tsx";
 import { Change } from "./Change.tsx";
@@ -71,7 +72,9 @@ function ReceiptPane({ ko }: { ko: BrandCard | null }) {
         </>
       ) : null}
       <div className="rc-line" />
-      <div className="rc-foot">Data by CoinGecko API</div>
+      <div className="rc-foot">
+        <CoinGeckoCredit />
+      </div>
     </div>
   );
 }

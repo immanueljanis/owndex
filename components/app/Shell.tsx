@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import { OwndexMark } from "../OwndexMark.tsx";
 
 type Tab = "scan" | "wall" | "wallet";
@@ -90,7 +91,9 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
       <div className="legal">
         Not investment advice. Stock tokens are issued by third parties.
         <br />
-        <b>Data by CoinGecko API</b>
+        <b>
+          <CoinGeckoCredit link />
+        </b>
       </div>
       <nav className="tabs" aria-label="App">
         {TABS.map((x) => (
