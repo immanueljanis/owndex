@@ -34,9 +34,16 @@ export function brandName(tokenName: string): string {
     .trim();
 }
 
-/** The ticker of a held token without its issuer suffix: `TSLAx` gives `TSLA`, `KOon` gives `KO`. */
-export function tickerOf(tokenSymbol: string): string {
-  return tokenSymbol.replace(/(?:x|on)$/, "").toUpperCase();
+/**
+ * The ticker of a held token without its issuer suffix, in capitals. The token name says which suffix to cut:
+ * `TSLAX` of `Tesla xStock` gives `TSLA`, and `SBUXON` of `Starbucks (Ondo Tokenized Stock)` gives `SBUX`.
+ */
+export function tickerOf(tokenSymbol: string, tokenName: string): string {
+  const upper = tokenSymbol.toUpperCase();
+  const letter = /\s([xrb])Stock$/i.exec(tokenName.trim())?.[1]?.toUpperCase();
+  if (letter && upper.length > 1 && upper.endsWith(letter)) return upper.slice(0, -1);
+  if (/\(Ondo\b/i.test(tokenName) && upper.length > 2 && upper.endsWith("ON")) return upper.slice(0, -2);
+  return upper;
 }
 
 function addNullable(a: number | null, b: number | null): number | null {
@@ -45,7 +52,7 @@ function addNullable(a: number | null, b: number | null): number | null {
 
 function ownedTile(h: Holding): Tile {
   const name = brandName(h.name);
-  return { id: h.rwaId, symbol: tickerOf(h.symbol), name, label: name, owned: true, shares: h.shares, valueUsd: h.valueUsd };
+  return { id: h.rwaId, symbol: tickerOf(h.symbol, h.name), name, label: name, owned: true, shares: h.shares, valueUsd: h.valueUsd };
 }
 
 function seenTile(s: Scan): Tile {

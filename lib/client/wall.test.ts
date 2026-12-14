@@ -124,7 +124,10 @@ test("brandName and tickerOf drop the issuer words", () => {
   assert.equal(brandName("3M xStock"), "3M");
   assert.equal(brandName("Starbucks (Ondo Tokenized Stock)"), "Starbucks");
   assert.equal(brandName("Coca-Cola"), "Coca-Cola");
-  assert.equal(tickerOf("TSLAx"), "TSLA");
-  assert.equal(tickerOf("KOon"), "KO");
-  assert.equal(tickerOf("ko"), "KO");
+  assert.equal(tickerOf("TSLAX", "Tesla xStock"), "TSLA");
+  assert.equal(tickerOf("TSLAx", "Tesla xStock"), "TSLA");
+  assert.equal(tickerOf("NFLXX", "Netflix xStock"), "NFLX");
+  assert.equal(tickerOf("SBUXON", "Starbucks (Ondo Tokenized Stock)"), "SBUX");
+  assert.equal(tickerOf("ko", "Coca-Cola"), "KO");
+  assert.equal(tickerOf("X", "X xStock"), "X");
 });

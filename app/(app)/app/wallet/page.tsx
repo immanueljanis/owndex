@@ -50,7 +50,7 @@ function CopyAddress({ address }: { address: string }) {
 
 function HoldingRow({ holding }: { holding: Holding }) {
   const name = brandName(holding.name);
-  const ticker = tickerOf(holding.symbol);
+  const ticker = tickerOf(holding.symbol, holding.name);
   const body = (
     <>
       <BrandLogo brand={name} symbol={ticker} />
