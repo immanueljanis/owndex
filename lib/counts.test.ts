@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { dayCounts, memoryDayCounts, pgDayCounts, resetDayCounts, type DayCounts } from "./counts.ts";
+import { addIn, dayCounts, giveBackIn, memoryDayCounts, pgDayCounts, resetDayCounts, takeIn, type DayCounts } from "./counts.ts";
 import { poolDb, type Db, type Sql } from "./db.ts";
 
 const DAY = "2026-12-14";
@@ -125,6 +125,35 @@ for (const { name, open, reopen } of stores) {
     });
   }
 }
+
+test("takeIn, giveBackIn and addIn change the counts only when the caller's transaction commits, and a refused takeIn changes no key", async () => {
+  await fresh(direct);
+  const store = pgDayCounts(direct);
+  assert.equal(await store.take(DAY, [["swap:w", 2]]), true);
+  const rows = async () => (await direct.query<{ key: string; count: number }>("SELECT key, count FROM daily_counts ORDER BY key")).rows;
+  const rolledBack = Symbol("roll back");
+  await assert.rejects(
+    direct.transaction(async (tx) => {
+      assert.equal(await takeIn(tx, DAY, [["swap:w", 2], ["swap:all", 9]]), true);
+      await addIn(tx, DAY, ["swap:w"]);
+      await giveBackIn(tx, DAY, ["swap:all"]);
+      throw rolledBack;
+    }),
+    (err) => err === rolledBack,
+  );
+  assert.deepEqual(await rows(), [{ key: "swap:w", count: 1 }]);
+  await direct.transaction(async (tx) => {
+    assert.equal(await takeIn(tx, DAY, [["swap:w", 2], ["swap:all", 9]]), true);
+    assert.equal(await takeIn(tx, DAY, [["swap:all", 9], ["swap:w", 2]]), false);
+    assert.equal(await takeIn(tx, DAY, [["swap:all", 0]]), false);
+  });
+  assert.deepEqual(await rows(), [{ key: "swap:all", count: 1 }, { key: "swap:w", count: 2 }]);
+  await direct.transaction(async (tx) => {
+    await giveBackIn(tx, DAY, ["swap:w", "swap:all", "swap:all"]);
+    await addIn(tx, DAY, ["swap:new"]);
+  });
+  assert.deepEqual(await rows(), [{ key: "swap:new", count: 1 }, { key: "swap:w", count: 1 }]);
+});
 
 test("the PostgreSQL store deletes a row when its give back reaches 0", async () => {
   await fresh(direct);
