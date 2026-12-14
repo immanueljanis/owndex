@@ -85,7 +85,7 @@ export async function ask(
   const { id, question } = toQuestion(input);
   requireEnv("ANTHROPIC_API_KEY");
   const { chart1y: _chart, ...promptBrand } = await (deps.getBrand ?? loadBrand)(id);
-  spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
+  await spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
   const client = deps.client ?? claudeClient(REQUEST_TIMEOUT_MS);
   const model = optionalEnv("ASK_MODEL") ?? DEFAULT_MODEL;
   const response = await client.beta.messages

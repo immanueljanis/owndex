@@ -223,8 +223,8 @@ test("getNews answers from 3 CoinGecko items with no Claude call, no key and no 
   });
   assert.equal(calls.length, 0);
   assert.equal(log.mock.callCount(), 0);
-  assert.doesNotThrow(() => enforceBudget("news", 1, DAY_MS));
-  assert.doesNotThrow(() => enforceBudget("ai", 1, DAY_MS));
+  await assert.doesNotReject(enforceBudget("news", 1, DAY_MS));
+  await assert.doesNotReject(enforceBudget("ai", 1, DAY_MS));
   t.mock.timers.tick(6 * 60 * 60 * 1000 - 1);
   assert.deepEqual(await getNews("coca-cola", deps(client, cg.cgGet)), answered);
   assert.equal(cg.calls.length, 2);
@@ -278,7 +278,7 @@ test("getNews returns the CoinGecko items when Claude is busy or fails, logs the
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
   const log = t.mock.method(console, "error", () => {});
   process.env.NEWS_DAILY_CAP = "1";
-  enforceBudget("news", 1, DAY_MS);
+  await enforceBudget("news", 1, DAY_MS);
   const cg = fakeCg({ "/news starbucks-xstock": [cgNews("Starbucks news", "https://a.example/sbux", 1)] });
   const { client, calls } = fakeClient(async () => {
     throw new Error("upstream body sk-ant-SECRET");
@@ -873,8 +873,8 @@ test("getNews checks the news budget before the ai budget, so a used-up news bud
   await getNews("coca-cola", deps(client));
   await assert.rejects(getNews("starbucks", deps(client)), { code: "BUSY" });
   assert.equal(calls.length, 1);
-  assert.doesNotThrow(() => enforceBudget("ai", 2, DAY_MS));
-  assert.throws(() => enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
+  await assert.doesNotReject(enforceBudget("ai", 2, DAY_MS));
+  await assert.rejects(enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
 });
 
 test("getNews stops at a used-up ai budget", async () => {
