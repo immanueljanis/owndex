@@ -92,15 +92,16 @@ test("isRawAmount accepts a whole token amount from 1 to the u64 maximum, with n
 
 test("mapLimited starts no new call after a call rejects", async () => {
   const started: number[] = [];
-  await assert.rejects(
-    mapLimited([1, 2, 3, 4, 5, 6, 7, 8], 2, async (n) => {
-      started.push(n);
-      await new Promise((resolve) => setTimeout(resolve, n === 2 ? 1 : 5));
-      if (n === 2) throw new Error("stop");
-      return n;
-    }),
-    /stop/,
-  );
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  let finishFirst = () => {};
+  const first = new Promise<void>((resolve) => (finishFirst = resolve));
+  const run = mapLimited([1, 2, 3, 4, 5, 6, 7, 8], 2, async (n) => {
+    started.push(n);
+    if (n === 1) await first;
+    if (n === 2) throw new Error("stop");
+    return n;
+  });
+  await assert.rejects(run, /stop/);
+  finishFirst();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(started, [1, 2]);
 });
