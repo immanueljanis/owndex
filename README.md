@@ -221,6 +221,8 @@ The default model of all three features is `deepseek-flash` (DeepSeek-V4.1-Flash
 | Input, cache miss | $0.15 | $0.30 |
 | Output | $0.60 | $1.20 |
 
+Web search has no price of its own. The DeepSeek pricing page (read 2026-12-14) says that the server-side web searches of a model call are not billed since 2026-11-18, 12:00 Beijing time. The results of the searches go into the model context and are billed as input tokens, so each news call costs more input tokens than its prompt. The separate Search API and Fetch API cost $0.75 per 1000 successful requests, but Owndex does not use them.
+
 The daily budgets (`AI_DAILY_CAP`, `NEWS_DAILY_CAP`, `ASK_DAILY_CAP`) count requests, not tokens.
 
 **Known limits.**

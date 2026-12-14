@@ -838,6 +838,12 @@ test("getNews merges the items of every report_news call, still at most 3, and l
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items, report calls 2"], ["news: kept 1 of 1 reported items, report calls 3"]]);
 });
 
+test("the news docs do not call the web searches paid, because DeepSeek bills only the tokens of their results", () => {
+  for (const file of ["../README.md", "./news.ts", "../server/routes/news.ts"]) {
+    assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /paid web search/i, file);
+  }
+});
+
 test("getNews caches a real report_news call with an empty list for 6 hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
   const { client, calls } = fakeClient(answer([result(URLS[0])], []), answer([result(URLS[0])], [why(URLS[0])]));

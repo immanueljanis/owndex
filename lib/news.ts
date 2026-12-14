@@ -297,8 +297,8 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
  * A failed CoinGecko read, or a model answer without a `report_news` call, also marks the answer partial, so the
  * failure does not stay for 6 hours.
- * A BUSY answer of the CoinGecko budget skips the model, because a call that spends paid web searches should not make up for a budget
- * that is used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
+ * A BUSY answer of the CoinGecko budget skips the model, because a model call should not make up for a budget that is
+ * used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
   const { items: fromCoinGecko, failed, busy } = await coinGeckoItems(entry.id, deps);
@@ -329,7 +329,9 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls nothing else.
  * Cost model: a cache miss makes up to 6 CoinGecko calls (2 per version coin id). With 3 CoinGecko items it makes no
  * model call, needs no AI_API_KEY and spends no `news` or `ai` unit. Otherwise it makes exactly one model call with up
- * to 3 paid web searches, and that call spends one `news` and one `ai` budget unit.
+ * to 3 web searches, and that call spends one `news` and one `ai` budget unit. The DeepSeek pricing page (read
+ * 2026-12-14) says that the server-side web searches of a model call are not billed since 2026-11-18, and that their
+ * results go into the model context and are billed as input tokens. So the searches cost the tokens of their results.
  * A full answer is cached for 6 hours per brand, also when a real `report_news` call has an empty list. An answer after
  * a model failure or a model answer without a `report_news` call, and any answer built while a CoinGecko read failed (a
  * coin id that CoinGecko does not know is no failure), is cached for 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
