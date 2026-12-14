@@ -53,7 +53,7 @@ export const RETRY_MS = 3000;
 export const MAX_TRIES = 40;
 
 export const WALLET_CHANGED = "Your wallet changed before you approved the order. No money moved. Try again.";
-export const NOT_SIGNED = "You did not approve the order in your wallet. No money moved.";
+export const NOT_SIGNED = "Your wallet did not sign. No money moved.";
 export const SIGNED_OUT = "You are signed out. Sign in, then try again. No money moved.";
 
 const REQUEST_ID = /^[0-9A-Za-z-]{1,100}$/;

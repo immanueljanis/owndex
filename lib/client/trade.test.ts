@@ -213,6 +213,7 @@ test("a refused signature leaves no kept requestId and sends nothing", async () 
   const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] }, { onSign: () => Promise.reject(new Error("User rejected the request")) });
   await createTrader(h.deps).start(BUY);
   assert.deepEqual(h.steps.at(-1), { kind: "error", message: NOT_SIGNED });
+  assert.equal(NOT_SIGNED, "Your wallet did not sign. No money moved.");
   assert.equal(h.store.map.size, 0);
   assert.equal(h.executes().length, 0);
 });
