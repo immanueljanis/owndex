@@ -161,7 +161,7 @@ test("detectBrand reads a report_detection block whatever the stop reason, excep
   assert.equal(log.mock.callCount(), 0);
 });
 
-test("detectBrand refuses an input without a brand, parent company or ticker, or without a finite confidence, and logs the reason only", async (t) => {
+test("detectBrand refuses an input that is not an object or has no finite confidence, and logs the reason only", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
   const cases: Array<[unknown, string]> = [
@@ -170,9 +170,6 @@ test("detectBrand refuses an input without a brand, parent company or ticker, or
     [{ ...KO_ANSWER, confidence: " ", brand: secret }, "confidence is not a finite number"],
     [{ ...KO_ANSWER, confidence: Infinity, brand: secret }, "confidence is not a finite number"],
     [{ ...KO_ANSWER, confidence: [0.9], brand: secret }, "confidence is not a finite number"],
-    [{ ...KO_ANSWER, brand: null, parentCompany: " \n", ticker: 5, item: secret }, "no brand, parent company or ticker"],
-    [{ item: secret, itemPriceUsd: 2, confidence: 0.9 }, "no brand, parent company or ticker"],
-    [EMPTY, "no brand, parent company or ticker"],
     [[secret], "input is not an object"],
     [null, "input is not an object"],
     [secret, "input is not an object"],
@@ -403,6 +400,29 @@ test("handleDetect spends the ai budget after validation and before the model ca
   await handleDetect(body(PNG), deps);
   await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
   assert.equal(calls.detect, 1);
+});
+
+test("detectBrand gives the empty detection and logs nothing for an answer without a brand, parent company or ticker", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const inputs = [EMPTY, { ...KO_ANSWER, brand: null, parentCompany: " \n", ticker: 5, item: "Cup" }, { item: "Cup", itemPriceUsd: 2, confidence: 0.9 }];
+  for (const input of inputs) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("handleDetect with an AI_BASE_URL that is not https throws CONFIG_MISSING and spends no budget", async (t) => {
+  t.after(() => delete process.env.AI_BASE_URL);
+  process.env.AI_DAILY_CAP = "1";
+  const { calls, deps } = handleDeps(KO);
+  process.env.AI_BASE_URL = "http://api.example.com/anthropic";
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
+  assert.equal(calls.detect, 0);
+  delete process.env.AI_BASE_URL;
+  assert.equal((await handleDetect(body(PNG), deps)).ticker, "KO");
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
 });
 
 test("handleDetect without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {

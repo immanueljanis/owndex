@@ -1,8 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { BrandData } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, requireAiConfig, spendAiBudget, type AiClient } from "./ai.ts";
+import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
 import { matchBrand, type RwaEntry } from "./rwa.ts";
@@ -112,10 +112,10 @@ function clip(value: unknown): string | null {
  * Reads the `report_detection` input field by field, because DeepSeek does not enforce the tool schema. A missing or
  * wrongly typed `brand`, `parentCompany`, `ticker`, `item` or `itemPriceUsd` becomes null, and the other fields stay.
  * `confidence` may be a number or a numeric string. Extra fields are ignored.
- * The answer is refused (null) only when the input is not an object, when none of `brand`, `parentCompany` and
- * `ticker` is text after cleaning, or when `confidence` is not a finite number. A refusal logs one line with the
- * reason only, never model text: `detect: answer refused, <reason>`. The all-null answer for a photo without a brand
- * is refused too, so it gives the same empty detection.
+ * The answer is refused (null) only when the input is not an object or when `confidence` is not a finite number. A
+ * refusal logs one line with the reason only, never model text: `detect: answer refused, <reason>`. An answer in which
+ * none of `brand`, `parentCompany` and `ticker` is text after cleaning is the normal answer for a photo without a
+ * brand: it gives `EMPTY` and logs nothing, because the camera sends many such frames.
  * Text fields go through `cleanText`: invisible characters are removed, line breaks and control characters become one
  * space, and the text is trimmed and cut to 100 code points. Empty text becomes null. A negative price becomes null,
  * and the confidence is clamped to [0, 1], because the schema cannot express those limits.
@@ -125,17 +125,12 @@ function toDetection(value: unknown): Detection | null {
   const { itemPriceUsd: price, confidence: rawConfidence } = record;
   const confidence = typeof rawConfidence === "number" ? rawConfidence : typeof rawConfidence === "string" && rawConfidence.trim() ? Number(rawConfidence) : NaN;
   const [brand, parentCompany, ticker, item] = TEXT_FIELDS.map((field) => clip(record[field]));
-  const reason = !isRecord(value)
-    ? "input is not an object"
-    : !brand && !parentCompany && !ticker
-      ? "no brand, parent company or ticker"
-      : !Number.isFinite(confidence)
-        ? "confidence is not a finite number"
-        : null;
+  const reason = !isRecord(value) ? "input is not an object" : !Number.isFinite(confidence) ? "confidence is not a finite number" : null;
   if (reason) {
     console.error(`detect: answer refused, ${reason}`);
     return null;
   }
+  if (!brand && !parentCompany && !ticker) return EMPTY;
   return {
     brand,
     parentCompany,
@@ -256,10 +251,11 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
 }
 
 /**
- * Handles one detect request body, in this order: validates the image, checks that AI_API_KEY is set,
- * spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up), asks `deps.detect`,
- * then matches the brand. An invalid body throws INVALID_INPUT and a missing key throws CONFIG_MISSING, both before any
- * budget or model call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
+ * Handles one detect request body, in this order: validates the image, checks the model configuration with
+ * `requireAiConfig`, spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up),
+ * asks `deps.detect`, then matches the brand. An invalid body throws INVALID_INPUT, and a missing key or a refused
+ * AI_BASE_URL throws CONFIG_MISSING, both before any budget or model call. The configuration check runs here even when
+ * `deps.detect` is a fake, so the order is the same in tests.
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
  * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
@@ -268,7 +264,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
-  requireEnv("AI_API_KEY");
+  requireAiConfig();
   await spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
