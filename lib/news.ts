@@ -120,19 +120,21 @@ function collectResults(content: Block[], results: Map<string, SearchResult>): v
 }
 
 /**
- * Builds the news items from the first `report_news` call. An item is kept only when its url is exactly the url of a
- * search result of this turn, uses https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date
- * come from the search result and the source from its hostname; only `whyItMatters` comes from the model. At most
- * `wanted` items are kept.
- * When it drops a reported item, or finds no `report_news` call with an `items` list, it logs one line with counts only:
- * `news: kept K of N reported items`.
+ * Builds the news items from the first `report_news` call, or returns null when the answer has no `report_news` call
+ * with an `items` list. An item is kept only when its url is exactly the url of a search result of this answer, uses
+ * https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the search result and
+ * the source from its hostname; only `whyItMatters` comes from the model. At most `wanted` items are kept.
+ * When it drops a reported item, it logs one line with counts only: `news: kept K of N reported items`.
  */
-function toItems(content: Block[], results: Map<string, SearchResult>, wanted: number, knownUrls: Set<string | null>): NewsItem[] {
+function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>): NewsItem[] | null {
   const call = content.find((block) => block.type === "tool_use" && block.name === REPORT_TOOL);
   const input = call?.type === "tool_use" ? (call.input as { items?: unknown }) : undefined;
-  const reported = Array.isArray(input?.items) ? input.items : null;
+  if (!Array.isArray(input?.items)) return null;
+  const reported: unknown[] = input.items;
+  const results = new Map<string, SearchResult>();
+  collectResults(content, results);
   const items: NewsItem[] = [];
-  for (const raw of reported ?? []) {
+  for (const raw of reported) {
     const { url, whyItMatters } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
     const result = typeof url === "string" ? results.get(url) : undefined;
     const source = result ? httpsHost(result.url) : null;
@@ -148,9 +150,7 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
     });
     if (items.length === wanted) break;
   }
-  if (reported === null || items.length < reported.length) {
-    console.error(`news: kept ${items.length} of ${reported?.length ?? 0} reported items`);
-  }
+  if (items.length < reported.length) console.error(`news: kept ${items.length} of ${reported.length} reported items`);
   return items;
 }
 
@@ -159,10 +159,11 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
  * Thinking is disabled, because the DeepSeek docs show web search with thinking disabled. `tool_choice` is left at
  * `auto`, which DeepSeek supports in both modes. A `report_news` call is read whatever the stop reason, except
  * `refusal` and `max_tokens` (its input can be cut), because an OpenAI-style layer can end a tool call with `end_turn`.
- * Any other stop without a `report_news` call gives no items and logs the stop reason only. DeepSeek does not document
- * `pause_turn`, so it gets no continuation. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
+ * Any stop without a `report_news` call with an `items` list is no answer: it returns null and logs the stop reason
+ * only, so the caller marks the result partial. A real call with an empty list returns an empty list. DeepSeek does not
+ * document `pause_turn`, so it gets no continuation. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
-async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
+async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[] | null> {
   requireEnv("AI_API_KEY");
   const client = injected ?? aiClient();
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
@@ -186,14 +187,9 @@ async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted
     console.error(`news: request failed, status ${errorStatus(err)}`);
     throw new AppError("UPSTREAM_ERROR", "News request failed");
   });
-  const cut = response.stop_reason === "refusal" || response.stop_reason === "max_tokens";
-  if (cut || !response.content.some((block) => block.type === "tool_use" && block.name === REPORT_TOOL)) {
-    console.error(`news: no usable answer, stop_reason ${response.stop_reason}`);
-    return [];
-  }
-  const results = new Map<string, SearchResult>();
-  collectResults(response.content, results);
-  return toItems(response.content, results, wanted, knownUrls);
+  const items = response.stop_reason === "refusal" || response.stop_reason === "max_tokens" ? null : toItems(response.content, wanted, knownUrls);
+  if (items === null) console.error(`news: no usable answer, stop_reason ${response.stop_reason}`);
+  return items;
 }
 
 /**
@@ -295,7 +291,8 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
  * for the missing count, without a link that a CoinGecko item already has. A model failure (CONFIG_MISSING, BUSY or
  * UPSTREAM_ERROR) with CoinGecko items returns those items, logs the error code, and marks the answer partial. Without
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
- * A failed CoinGecko read also marks the answer partial, so the failure does not stay for 6 hours.
+ * A failed CoinGecko read, or a model answer without a `report_news` call, also marks the answer partial, so the
+ * failure does not stay for 6 hours.
  * A BUSY answer of the CoinGecko budget skips the model, because a call that spends paid web searches should not make up for a budget
  * that is used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
  */
@@ -308,7 +305,9 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
     if (fromCoinGecko.length < MAX_ITEMS) console.error("news: web search skipped, CoinGecko BUSY");
   } else if (fromCoinGecko.length < MAX_ITEMS) {
     try {
-      web = await fetchNews(entry, deps.client, MAX_ITEMS - fromCoinGecko.length, new Set(fromCoinGecko.map((item) => item.url)));
+      const reply = await fetchNews(entry, deps.client, MAX_ITEMS - fromCoinGecko.length, new Set(fromCoinGecko.map((item) => item.url)));
+      web = reply ?? [];
+      partial ||= reply === null;
     } catch (err) {
       if (fromCoinGecko.length === 0 || !(err instanceof AppError)) throw err;
       console.error(`news: web search skipped, ${err.code}`);
@@ -327,9 +326,9 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * Cost model: a cache miss makes up to 6 CoinGecko calls (2 per version coin id). With 3 CoinGecko items it makes no
  * model call, needs no AI_API_KEY and spends no `news` or `ai` unit. Otherwise it makes exactly one model call with up
  * to 3 paid web searches, and that call spends one `news` and one `ai` budget unit.
- * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a model
- * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
- * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
+ * A full answer is cached for 6 hours per brand, also when a real `report_news` call has an empty list. An answer after
+ * a model failure or a model answer without a `report_news` call, and any answer built while a CoinGecko read failed (a
+ * coin id that CoinGecko does not know is no failure), is cached for 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
  * Web links come only from the web search results of the same turn, never from model text, so the model cannot invent a
  * link. Without `deps.client` the key comes from AI_API_KEY. The key is checked before any budget unit is spent,
  * also with a fake client, so a missing key throws CONFIG_MISSING and spends nothing.

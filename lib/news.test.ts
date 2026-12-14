@@ -758,8 +758,8 @@ test("getNews ignores a report that is not a list of url and reason pairs, anoth
   clearCache();
   assert.deepEqual(await getNews("coca-cola", deps(failed.client)), { items: [] });
   assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), [
-    "news: kept 0 of 0 reported items",
-    "news: kept 0 of 0 reported items",
+    "news: no usable answer, stop_reason tool_use",
+    "news: no usable answer, stop_reason tool_use",
     "news: kept 0 of 5 reported items",
     "news: no usable answer, stop_reason tool_use",
     "news: kept 0 of 1 reported items",
@@ -791,26 +791,46 @@ test("getNews makes one model call and reads the report_news call whatever the s
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: no usable answer, stop_reason pause_turn"]]);
 });
 
-test("getNews gives no items on a refusal or another stop without the report, and caches that answer", async (t) => {
+test("getNews gives no items on a refusal or another stop without the report, and caches that answer 10 minutes only", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PAGE-TEXT";
   const replies = [
     message("refusal", [...searched("srvtoolu_1", [result(URLS[0])]), report([why(URLS[0])])]),
     message("max_tokens", [...searched("srvtoolu_1", [result(URLS[0])]), report([why(URLS[0])])]),
     message("end_turn", [...searched("srvtoolu_1", [result(URLS[0])]), { type: "text", text: `${secret} ${URLS[0]}` }]),
+    message("tool_use", [...searched("srvtoolu_1", [result(URLS[0])]), { type: "tool_use", id: "toolu_1", name: "report_news", input: { list: [why(URLS[0])] } }]),
   ];
   for (const reply of replies) {
     clearCache();
-    const { client, calls } = fakeClient(reply);
+    const { client, calls } = fakeClient(reply, answer([result(URLS[0])], [why(URLS[0])]));
     assert.deepEqual(await getNews("coca-cola", deps(client)), { items: [] });
+    t.mock.timers.tick(10 * 60 * 1000 - 1);
     assert.deepEqual(await getNews("coca-cola", deps(client)), { items: [] });
     assert.equal(calls.length, 1);
+    t.mock.timers.tick(1);
+    assert.deepEqual((await getNews("coca-cola", deps(client))).items.map((item) => item.url), [URLS[0]]);
+    assert.equal(calls.length, 2);
   }
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [
     ["news: no usable answer, stop_reason refusal"],
     ["news: no usable answer, stop_reason max_tokens"],
     ["news: no usable answer, stop_reason end_turn"],
+    ["news: no usable answer, stop_reason tool_use"],
   ]);
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("getNews caches a real report_news call with an empty list for 6 hours", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
+  const { client, calls } = fakeClient(answer([result(URLS[0])], []), answer([result(URLS[0])], [why(URLS[0])]));
+  assert.deepEqual(await getNews("coca-cola", deps(client)), { items: [] });
+  t.mock.timers.tick(6 * 60 * 60 * 1000 - 1);
+  assert.deepEqual(await getNews("coca-cola", deps(client)), { items: [] });
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal((await getNews("coca-cola", deps(client))).items.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 test("getNews joins concurrent calls for one brand into one model call", async () => {
