@@ -218,6 +218,20 @@ test("ask passes a brand failure on and makes no model call", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("ask with an AI_BASE_URL that is not https throws CONFIG_MISSING, reads no brand and spends no budget", async () => {
+  process.env.ASK_DAILY_CAP = "1";
+  process.env.AI_BASE_URL = "http://api.example.com/anthropic";
+  const { client, calls } = fakeClient(said("Ok."));
+  const { deps, ids } = brandDeps(client);
+  await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
+  await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(ids, []);
+  delete process.env.AI_BASE_URL;
+  assert.equal((await ask(QUESTION, deps)).answer, "Ok.");
+  await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
+});
+
 test("ask without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
   process.env.ASK_DAILY_CAP = "1";
   delete process.env.AI_API_KEY;

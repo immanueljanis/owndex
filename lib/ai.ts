@@ -20,11 +20,17 @@ const DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic";
 const DEFAULT_AI_DAILY_CAP = 2000;
 const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 
-/**
- * The part of the SDK client that the model calls use: the non-beta Messages API only. Its parameter types have no
- * Anthropic-only fields such as `betas` or `fallbacks`, so the compiler refuses them.
- */
+/** The part of the SDK client that the model calls use: the non-beta Messages API only. */
 export type AiClient = Pick<Anthropic, "messages">;
+
+/**
+ * The request fields that a model call may send. The SDK parameter types also accept Anthropic-only fields such as
+ * `container`, `service_tier` or `speed`, so `createMessage` takes this narrower type and the compiler refuses them.
+ */
+export type MessageParams = Pick<
+  Anthropic.MessageCreateParamsNonStreaming,
+  "model" | "max_tokens" | "messages" | "system" | "tools" | "tool_choice" | "thinking" | "output_config"
+>;
 
 /**
  * The base URL of the model API: AI_BASE_URL, else the DeepSeek endpoint. It must use https, so the key never goes in
@@ -39,8 +45,16 @@ function baseUrl(): string {
 }
 
 /**
- * Builds the SDK client for one paid model call, with the key from AI_API_KEY (CONFIG_MISSING when unset) and the base
- * URL from `baseUrl`. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
+ * Checks the model configuration and returns it: the key from AI_API_KEY and the base URL from `baseUrl`. A missing
+ * key or a refused base URL throws CONFIG_MISSING. Detect, news and ask call it before they spend a budget unit, so a
+ * wrong configuration spends nothing.
+ */
+export function requireAiConfig(): { apiKey: string; baseURL: string } {
+  return { apiKey: requireEnv("AI_API_KEY"), baseURL: baseUrl() };
+}
+
+/**
+ * Builds the SDK client for one paid model call from `requireAiConfig`. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
  * the explicit key means the SDK reads no other credential from the environment.
  * The key goes in the `x-api-key` header, the one that DeepSeek documents. This SDK version sends `apiKey` as
  * `Authorization: Bearer`, so the default headers set `x-api-key` and remove `Authorization` (a null header is removed).
@@ -52,10 +66,10 @@ function baseUrl(): string {
  * which can hold a user photo. The timeout is set per request by `createMessage`.
  */
 export function aiClient(): Anthropic {
-  const apiKey = requireEnv("AI_API_KEY");
+  const { apiKey, baseURL } = requireAiConfig();
   return new Anthropic({
     apiKey,
-    baseURL: baseUrl(),
+    baseURL,
     defaultHeaders: { "x-api-key": apiKey, authorization: null },
     fetchOptions: { redirect: "error" },
     maxRetries: 0,
@@ -74,7 +88,7 @@ export function aiClient(): Anthropic {
  * `content` is a list of objects. Any other body throws an SDK `APIError` with status 200, so each caller maps it to
  * its own UPSTREAM_ERROR, like any other failed call, and logs status 200.
  */
-export async function createMessage(client: AiClient, params: Anthropic.MessageCreateParamsNonStreaming, timeoutMs: number): Promise<Anthropic.Message> {
+export async function createMessage(client: AiClient, params: MessageParams, timeoutMs: number): Promise<Anthropic.Message> {
   const message = await client.messages.create(params, { timeout: timeoutMs, signal: AbortSignal.timeout(timeoutMs) });
   const body: unknown = message;
   if (isRecord(body) && body.type === "message" && Array.isArray(body.content) && body.content.every(isRecord)) return message;
@@ -107,7 +121,7 @@ export function errorStatus(err: unknown): number | "none" {
  * `ai` budget (`AI_DAILY_CAP`, default 2000). A used-up route budget spends no `ai` unit, so one route cannot starve
  * the others, and a used-up `ai` budget spends no route unit. Both live in the day counts (`enforceDayBudgets`).
  * Either budget used up, or day counts that fail, throws BUSY. Brand detection has no route budget of its own and calls
- * it with no arguments, which spends the `ai` unit only. Call it after the key check and the input checks,
+ * it with no arguments, which spends the `ai` unit only. Call it after `requireAiConfig` and the input checks,
  * and before the SDK call, so a request that fails early spends nothing.
  */
 export function spendAiBudget(): Promise<void>;

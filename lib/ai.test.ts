@@ -10,11 +10,19 @@ const ERROR_BODY = { type: "error", error: { type: "overloaded_error", message: 
 const HI = { model: "deepseek-flash", max_tokens: 1, messages: [{ role: "user" as const, content: "Hi" }] };
 
 /**
- * True when the parameters of `createMessage` accept `Field`. The compiler checks the constant below, so a switch to
- * the beta parameter types, which accept `betas` and `fallbacks`, fails `tsc`.
+ * True when the parameters of `createMessage` accept `Field`. The compiler checks the constant below, so a request
+ * type that accepts the beta fields `betas` and `fallbacks`, or Anthropic-only fields such as `container`,
+ * `service_tier` and `speed`, fails `tsc`.
  */
 type Accepts<Field extends string> = Field extends keyof Parameters<typeof createMessage>[1] ? true : false;
-const ACCEPTED: [Accepts<"betas">, Accepts<"fallbacks">, Accepts<"thinking">] = [false, false, true];
+const ACCEPTED: [Accepts<"betas">, Accepts<"fallbacks">, Accepts<"container">, Accepts<"service_tier">, Accepts<"speed">, Accepts<"thinking">] = [
+  false,
+  false,
+  false,
+  false,
+  false,
+  true,
+];
 const saved = {
   TEST_ROUTE_CAP: process.env.TEST_ROUTE_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
@@ -123,7 +131,7 @@ test("aiClient refuses a redirect, so a server of another origin never gets the 
 });
 
 test("createMessage uses the non-beta Messages API with the timeout of the caller, and its parameters have no Anthropic-only fields", async () => {
-  assert.deepEqual(ACCEPTED, [false, false, true]);
+  assert.deepEqual(ACCEPTED, [false, false, false, false, false, true]);
   const seen: unknown[][] = [];
   const message = { type: "message", content: [] };
   const client = { messages: { create: async (...args: unknown[]) => (seen.push(args), message) } };

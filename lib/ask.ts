@@ -1,8 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { getBrand as loadBrand } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
-import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, requireAiConfig, spendAiBudget, type AiClient } from "./ai.ts";
+import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { isRecord } from "./parse.ts";
 
@@ -77,7 +77,8 @@ function toQuestion(input: unknown): { id: string; question: string } {
  * CoinGecko again.
  * Checks run in this order, and each failure stops before the next step: the body (INVALID_INPUT), `AI_API_KEY`
  * (CONFIG_MISSING), the brand (NOT_FOUND for an unknown id, so an unknown id makes no model call and spends no
- * budget), then the budgets (BUSY). The key is checked before any budget unit is spent, also with a fake client.
+ * budget), then the budgets (BUSY). `requireAiConfig` checks the key and AI_BASE_URL before any budget unit is spent, also
+ * with a fake client.
  * Only a reply that stops with `end_turn` gives an answer: it joins the text blocks and goes through `cleanText`
  * (at most 1200 code points, invisible characters removed, line breaks as spaces). A reply cut at `max_tokens` throws
  * UPSTREAM_ERROR and logs `ask: answer cut, stop_reason max_tokens`, because a cut answer would be read aloud and it is
@@ -89,7 +90,7 @@ export async function ask(
   deps: { client?: AiClient; getBrand?: typeof loadBrand } = {},
 ): Promise<{ answer: string; attribution: typeof ATTRIBUTION }> {
   const { id, question } = toQuestion(input);
-  requireEnv("AI_API_KEY");
+  requireAiConfig();
   const { chart1y: _chart, ...promptBrand } = await (deps.getBrand ?? loadBrand)(id);
   await spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
   const client = deps.client ?? aiClient();
