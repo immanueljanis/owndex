@@ -3,7 +3,8 @@ import type { ApiResult } from "./api.ts";
 
 /**
  * One news row of the brand page. `url` is null for a CoinGecko insight, which has no link, and for any link that is not
- * http or https. `date` is a short date for a CoinGecko item and the age text of the search for a web item.
+ * http or https. `date` is a short date for a CoinGecko item and the age text of the search for a web item. It is null when
+ * the item has no date, and the row then shows no date and no separator.
  */
 export type NewsRow = { title: string; url: string | null; source: string; date: string | null; why: string | null; web: boolean };
 

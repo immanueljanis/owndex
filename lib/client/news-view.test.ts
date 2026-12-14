@@ -30,6 +30,14 @@ test("news items become rows with a short date, a web mark and the CoinGecko cre
   });
 });
 
+test("an item without a date keeps its row and has no date", () => {
+  const view = newsView(ok({ items: [{ ...WEB, publishedAt: null }, { ...CG_NEWS, publishedAt: null }], attribution: "Data by CoinGecko API" }));
+  assert.deepEqual(view.kind === "items" && view.rows.map((r) => [r.title, r.date]), [
+    [WEB.title, null],
+    [CG_NEWS.title, null],
+  ]);
+});
+
 test("web items only carry no credit", () => {
   const view = newsView(ok({ items: [WEB] }));
   assert.equal(view.kind === "items" && view.credit, false);
