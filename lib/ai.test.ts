@@ -1,5 +1,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import { aiClient, cleanText, spendAiBudget } from "./ai.ts";
 
@@ -44,6 +46,28 @@ test("aiClient sends to AI_BASE_URL when it is set", () => {
   process.env.AI_API_KEY = "test-ai-key";
   process.env.AI_BASE_URL = "http://127.0.0.1:9/anthropic";
   assert.equal(aiClient(1000).baseURL, "http://127.0.0.1:9/anthropic");
+});
+
+test("aiClient sends the key in x-api-key and sends no Authorization header", async (t) => {
+  const seen: IncomingHttpHeaders[] = [];
+  const server = createServer((req, res) => {
+    seen.push(req.headers);
+    req.resume();
+    res.writeHead(500, { "content-type": "application/json" });
+    res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "fake upstream" } }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const request = aiClient(5000).beta.messages.create({ model: "deepseek-flash", max_tokens: 1, messages: [{ role: "user", content: "Hi" }] });
+  await assert.rejects(request, { status: 500 });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]["x-api-key"], "test-ai-key");
+  assert.ok(!("authorization" in seen[0]));
 });
 
 test("aiClient without AI_API_KEY throws CONFIG_MISSING", () => {
