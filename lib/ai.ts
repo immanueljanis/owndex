@@ -1,23 +1,39 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { intEnv, requireEnv } from "./env.ts";
+import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { enforceDayBudgets } from "./rate-limit.ts";
 
 /**
- * The model every Claude feature uses when its own model variable is not set.
+ * The model every AI feature uses when its own model variable is not set. DeepSeek docs: `deepseek-flash`
+ * (DeepSeek-V4.1-Flash, 1M context) is the only DeepSeek model that reads images; `deepseek-v4-pro` replaces an image
+ * with the text `[Unsupported Image]`, so brand detection needs `deepseek-flash`.
  */
-export const DEFAULT_MODEL = "claude-opus-5-5";
+export const DEFAULT_MODEL = "deepseek-flash";
+
+/**
+ * The Anthropic-format endpoint of DeepSeek. The SDK sends `/v1/messages` under it. DeepSeek docs: the `x-api-key`
+ * header works, and the `anthropic-version` and `anthropic-beta` headers are ignored.
+ */
+const DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic";
 
 const DEFAULT_AI_DAILY_CAP = 2000;
 
 /**
- * Builds the SDK client for one paid Claude feature, with the key from ANTHROPIC_API_KEY (CONFIG_MISSING when unset).
- * The client does not retry (`maxRetries: 0`), because the `ai` budget counts Claude calls: one budget unit pays for
+ * Builds the SDK client for one paid model call, with the key from AI_API_KEY (CONFIG_MISSING when unset) and the base
+ * URL from AI_BASE_URL, else the DeepSeek endpoint. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
+ * the explicit key means the SDK reads no other credential from the environment.
+ * The client does not retry (`maxRetries: 0`), because the `ai` budget counts model calls: one budget unit pays for
  * exactly one billed attempt, and a retry is a new request that spends a new unit.
  * The log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request body,
  * which can hold a user photo.
  */
 export function aiClient(timeoutMs: number): Anthropic {
-  return new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: timeoutMs, maxRetries: 0, logLevel: "warn" });
+  return new Anthropic({
+    apiKey: requireEnv("AI_API_KEY"),
+    baseURL: optionalEnv("AI_BASE_URL") ?? DEFAULT_BASE_URL,
+    timeout: timeoutMs,
+    maxRetries: 0,
+    logLevel: "warn",
+  });
 }
 
 /**
@@ -41,7 +57,7 @@ export function errorStatus(err: unknown): number | "none" {
 }
 
 /**
- * Spends the budget units of one paid Claude call in one step, all or nothing: one unit of the route budget `name`
+ * Spends the budget units of one paid model call in one step, all or nothing: one unit of the route budget `name`
  * (the cap comes from the environment variable `capEnvKey`, else `defaultCap`, per UTC day) and one unit of the shared
  * `ai` budget (`AI_DAILY_CAP`, default 2000). A used-up route budget spends no `ai` unit, so one route cannot starve
  * the others, and a used-up `ai` budget spends no route unit. Both live in the day counts (`enforceDayBudgets`).

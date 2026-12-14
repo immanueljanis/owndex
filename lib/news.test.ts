@@ -69,20 +69,20 @@ function cgNews(title: string, url: string, days: number, sourceName = "Tree New
 }
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  AI_API_KEY: process.env.AI_API_KEY,
   NEWS_MODEL: process.env.NEWS_MODEL,
   NEWS_DAILY_CAP: process.env.NEWS_DAILY_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
-  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  AI_BASE_URL: process.env.AI_BASE_URL,
 };
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   delete process.env.NEWS_MODEL;
   delete process.env.NEWS_DAILY_CAP;
   delete process.env.AI_DAILY_CAP;
-  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.AI_BASE_URL;
   clearCache();
   clearRateLimits();
 });
@@ -101,7 +101,7 @@ function message(stopReason: string, content: unknown[], container: { id: string
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "deepseek-flash",
     container,
     content,
     stop_reason: stopReason,
@@ -158,7 +158,7 @@ function fakeClient(...replies: unknown[]) {
 
 /**
  * The deps of `getNews` for a test: the fake client, the test RWA list and mint index, and a fake `cgGet` that by default
- * finds no CoinGecko item, so Claude is asked for all 3 items.
+ * finds no CoinGecko item, so the model is asked for all 3 items.
  */
 function deps(client: never, cg: ReturnType<typeof fakeCg>["cgGet"] = fakeCg().cgGet, index: Map<string, MintInfo> = INDEX) {
   return { client, loadRwaList: async () => LIST, loadMintIndex: async () => index, cgGet: cg };
@@ -183,7 +183,7 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.match(JSON.stringify(calls[0].messages[0].content), /up to 3 news items/);
   assert.equal(calls.length, 1);
   const params = calls[0];
-  assert.equal(params.model, "claude-opus-5-5");
+  assert.equal(params.model, "deepseek-flash");
   assert.ok(!("betas" in params));
   assert.ok(!("fallbacks" in params));
   assert.deepEqual(params.output_config, { effort: "low" });
@@ -201,10 +201,10 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.match(JSON.stringify(params.messages[0].content), /KO/);
 });
 
-test("getNews answers from 3 CoinGecko items with no Claude call, no key and no budget, and caches them 6 hours", async (t) => {
+test("getNews answers from 3 CoinGecko items with no model call, no key and no budget, and caches them 6 hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
   const log = t.mock.method(console, "error", () => {});
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   process.env.NEWS_DAILY_CAP = "1";
   process.env.AI_DAILY_CAP = "1";
   const cg = fakeCg({
@@ -233,7 +233,7 @@ test("getNews answers from 3 CoinGecko items with no Claude call, no key and no 
   assert.equal(cg.calls.length, 4);
 });
 
-test("getNews asks Claude only for the missing items and skips a link that CoinGecko already gave", async (t) => {
+test("getNews asks the model only for the missing items and skips a link that CoinGecko already gave", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const known = "https://www.kucoin.com/announcement/ko";
   const cg = fakeCg({ "/news coca-cola-xstock": [cgNews("Listing news", known, 1), cgNews("Listing news, second copy", known, 2)] });
@@ -253,10 +253,10 @@ test("getNews asks Claude only for the missing items and skips a link that CoinG
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 4 reported items"]]);
 });
 
-test("getNews returns the CoinGecko items without ANTHROPIC_API_KEY and caches them 10 minutes only", async (t) => {
+test("getNews returns the CoinGecko items without AI_API_KEY and caches them 10 minutes only", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
   const log = t.mock.method(console, "error", () => {});
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   const cg = fakeCg({ "/insights coca-cola-xstock": [insight("Only insight", 1)] });
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   const answered = await getNews("coca-cola", deps(client, cg.cgGet));
@@ -267,14 +267,14 @@ test("getNews returns the CoinGecko items without ANTHROPIC_API_KEY and caches t
   t.mock.timers.tick(10 * 60 * 1000 - 1);
   await getNews("coca-cola", deps(client, cg.cgGet));
   assert.equal(cg.calls.length, 2);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   t.mock.timers.tick(1);
   const filled = await getNews("coca-cola", deps(client, cg.cgGet));
   assert.deepEqual(filled.items.map((item) => item.from), ["coingecko", "web"]);
   assert.equal(cg.calls.length, 4);
 });
 
-test("getNews returns the CoinGecko items when Claude is busy or fails, logs the code, and caches them 10 minutes, not 6 hours", async (t) => {
+test("getNews returns the CoinGecko items when the model is busy or fails, logs the code, and caches them 10 minutes, not 6 hours", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
   const log = t.mock.method(console, "error", () => {});
   process.env.NEWS_DAILY_CAP = "1";
@@ -432,7 +432,7 @@ test("getNews skips a coin id that CoinGecko does not know and logs any other Co
   assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /SECRET/);
 });
 
-test("getNews logs a failed mint index and asks Claude for all 3 items", async (t) => {
+test("getNews logs a failed mint index and asks the model for all 3 items", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const cg = fakeCg();
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
@@ -524,7 +524,7 @@ test("getNews still caches an answer for 6 hours when CoinGecko only does not kn
   assert.equal(calls.length, 2);
 });
 
-test("getNews makes no Claude call when CoinGecko answers BUSY, and throws BUSY without CoinGecko items", async (t) => {
+test("getNews makes no model call when CoinGecko answers BUSY, and throws BUSY without CoinGecko items", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const busy = new AppError("BUSY", "Service is busy, try again later");
   const cg = fakeCg({ "/insights coca-cola-xstock": busy, "/news coca-cola-xstock": busy });
@@ -549,7 +549,7 @@ test("getNews makes no Claude call when CoinGecko answers BUSY, and throws BUSY 
   assert.equal(calls.length, 0);
 });
 
-test("getNews returns the CoinGecko items without a Claude call when another CoinGecko read answers BUSY, and caches them 10 minutes", async (t) => {
+test("getNews returns the CoinGecko items without a model call when another CoinGecko read answers BUSY, and caches them 10 minutes", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
   const log = t.mock.method(console, "error", () => {});
   const cg = fakeCg({
@@ -640,7 +640,7 @@ test("getNews caches per brand for 6 hours", async (t) => {
   assert.equal(calls.length, 3);
 });
 
-test("getNews rejects an id that is not in the RWA list with NOT_FOUND and never calls Claude", async () => {
+test("getNews rejects an id that is not in the RWA list with NOT_FOUND and never calls the model", async () => {
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   for (const id of ["no-such-brand", "", "__proto__", "Coca-Cola"]) {
     await assert.rejects(getNews(id, deps(client)), { code: "NOT_FOUND" }, id);
@@ -648,7 +648,7 @@ test("getNews rejects an id that is not in the RWA list with NOT_FOUND and never
   assert.equal(calls.length, 0);
 });
 
-test("getNews makes no Claude call when the RWA list fails to load", async () => {
+test("getNews makes no model call when the RWA list fails to load", async () => {
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   const failing = async (): Promise<RwaEntry[]> => {
     throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed");
@@ -824,7 +824,7 @@ test("getNews gives no items on a refusal or another stop without the report, an
   ]);
 });
 
-test("getNews joins concurrent calls for one brand into one Claude call", async () => {
+test("getNews joins concurrent calls for one brand into one model call", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -853,20 +853,20 @@ test("getNews maps a failed call to UPSTREAM_ERROR, never logs upstream text, an
   assert.equal(calls.length, 2);
 });
 
-test("getNews without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+test("getNews without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
   process.env.NEWS_DAILY_CAP = "1";
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   await assert.rejects(getNews("coca-cola", deps(client)), { code: "CONFIG_MISSING" });
   await assert.rejects(getNews("coca-cola", deps(client)), { code: "CONFIG_MISSING" });
   assert.equal(calls.length, 0);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   assert.equal((await getNews("coca-cola", deps(client))).items.length, 1);
   await assert.rejects(getNews("starbucks", deps(client)), { code: "BUSY" });
   assert.equal(calls.length, 1);
 });
 
-test("getNews checks the news budget before the ai budget, so a used-up news budget makes no Claude call and spends no ai unit", async () => {
+test("getNews checks the news budget before the ai budget, so a used-up news budget makes no model call and spends no ai unit", async () => {
   process.env.NEWS_DAILY_CAP = "1";
   process.env.AI_DAILY_CAP = "2";
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
@@ -886,16 +886,16 @@ test("getNews stops at a used-up ai budget", async () => {
 });
 
 test("getNews uses NEWS_MODEL and sends no betas and no fallbacks", async () => {
-  process.env.NEWS_MODEL = "claude-haiku-5-5";
+  process.env.NEWS_MODEL = "deepseek-v4-pro";
   const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
   await getNews("coca-cola", deps(client));
-  assert.equal(calls[0].model, "claude-haiku-5-5");
+  assert.equal(calls[0].model, "deepseek-v4-pro");
   assert.ok(!("betas" in calls[0]));
   assert.ok(!("fallbacks" in calls[0]));
 });
 
 /**
- * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL,
+ * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL,
  * so a route test runs the whole path without a network call or a billed request. Every request gets `reply` with status 200.
  */
 async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
@@ -914,7 +914,7 @@ async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
     server.closeAllConnections();
     server.close();
   });
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return requests;
 }
 
@@ -924,7 +924,7 @@ function newsRequest(id: string, headers: Record<string, string>) {
 
 /**
  * Replaces the global fetch for CoinGecko URLs only: the RWA list, one issuer for the mint index, and the given bodies
- * for other paths such as `/insights` (an empty list when not given). Every other URL, such as the local fake Claude API,
+ * for other paths such as `/insights` (an empty list when not given). Every other URL, such as the local fake DeepSeek API,
  * goes to the real fetch. Returns each CoinGecko path with its query.
  */
 function fakeCoinGeckoFetch(t: TestContext, bodies: Record<string, unknown>): string[] {
@@ -963,7 +963,7 @@ test("GET /api/news/[id] answers 200 with CoinGecko and web items through the re
   assert.match(JSON.stringify(requests[0].body.messages[0].content), /up to 2 news items/);
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
-  assert.equal(requests[0].body.model, "claude-opus-5-5");
+  assert.equal(requests[0].body.model, "deepseek-flash");
   assert.equal(requests[0].body.tools[1].name, "report_news");
   assert.equal((await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.50" })).status, 200);
   assert.equal(requests.length, 1);

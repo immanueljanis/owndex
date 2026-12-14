@@ -155,13 +155,13 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
 }
 
 /**
- * Asks Claude for `wanted` news items about one company: at most one request plus one `pause_turn` continuation, each after the key
+ * Asks the model for `wanted` news items about one company: at most one request plus one `pause_turn` continuation, each after the key
  * check and one budget unit. A continuation sends the paused assistant content back unchanged, with no new user text,
  * and the container of the paused turn when it has one. Any end other than `tool_use` gives no items and logs the stop
  * reason only. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
 async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
-  requireEnv("ANTHROPIC_API_KEY");
+  requireEnv("AI_API_KEY");
   const client = injected ?? aiClient(REQUEST_TIMEOUT_MS);
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
   const today = new Date().toISOString().slice(0, 10);
@@ -292,12 +292,12 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
 }
 
 /**
- * Builds the answer for one brand: CoinGecko items first, then, only when there are fewer than 3, web items from Claude
- * for the missing count, without a link that a CoinGecko item already has. A Claude failure (CONFIG_MISSING, BUSY or
+ * Builds the answer for one brand: CoinGecko items first, then, only when there are fewer than 3, web items from the model
+ * for the missing count, without a link that a CoinGecko item already has. A model failure (CONFIG_MISSING, BUSY or
  * UPSTREAM_ERROR) with CoinGecko items returns those items, logs the error code, and marks the answer partial. Without
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
  * A failed CoinGecko read also marks the answer partial, so the failure does not stay for 6 hours.
- * A BUSY answer of the CoinGecko budget skips Claude, because a call that spends paid web searches should not make up for a budget
+ * A BUSY answer of the CoinGecko budget skips the model, because a call that spends paid web searches should not make up for a budget
  * that is used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
@@ -321,20 +321,20 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
 }
 
 /**
- * Returns up to 3 recent news items about the company of an RWA list id. CoinGecko insights and news come first; Claude
- * web search fills only the slots that CoinGecko leaves free.
+ * Returns up to 3 recent news items about the company of an RWA list id. CoinGecko insights and news come first; the
+ * model web search fills only the slots that CoinGecko leaves free.
  * An id that is not in the cached RWA list throws NOT_FOUND before any other call, so cache keys come only from that list.
  * A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls nothing else.
  * Cost model: a cache miss makes up to 6 CoinGecko calls (2 per version coin id). With 3 CoinGecko items it makes no
- * Claude call, needs no ANTHROPIC_API_KEY and spends no `news` or `ai` unit. Otherwise it makes one Claude call with up to
+ * model call, needs no AI_API_KEY and spends no `news` or `ai` unit. Otherwise it makes one model call with up to
  * 3 paid web searches. A `pause_turn` adds at most one continuation call, and `max_uses` counts per call, so the worst
  * case is 2 calls and 6 searches. Each call spends one `news` and one `ai` budget unit. When the continuation finds a
  * budget used up, it throws BUSY and the paid first call is lost.
- * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a Claude
+ * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a model
  * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
  * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
  * Web links come only from the web search results of the same turn, never from model text, so the model cannot invent a
- * link. Without `deps.client` the key comes from ANTHROPIC_API_KEY. The key is checked before any budget unit is spent,
+ * link. Without `deps.client` the key comes from AI_API_KEY. The key is checked before any budget unit is spent,
  * also with a fake client, so a missing key throws CONFIG_MISSING and spends nothing.
  */
 export async function getNews(id: string, deps: NewsDeps = {}): Promise<NewsAnswer> {

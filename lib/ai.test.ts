@@ -1,23 +1,55 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
-import { cleanText, spendAiBudget } from "./ai.ts";
+import { aiClient, cleanText, spendAiBudget } from "./ai.ts";
 
 const DAY_MS = 86_400_000;
-const savedCaps = { TEST_ROUTE_CAP: process.env.TEST_ROUTE_CAP, AI_DAILY_CAP: process.env.AI_DAILY_CAP };
+const saved = {
+  TEST_ROUTE_CAP: process.env.TEST_ROUTE_CAP,
+  AI_DAILY_CAP: process.env.AI_DAILY_CAP,
+  AI_API_KEY: process.env.AI_API_KEY,
+  AI_BASE_URL: process.env.AI_BASE_URL,
+  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+};
 
 beforeEach(() => {
   delete process.env.TEST_ROUTE_CAP;
   delete process.env.AI_DAILY_CAP;
+  delete process.env.AI_API_KEY;
+  delete process.env.AI_BASE_URL;
+  delete process.env.ANTHROPIC_BASE_URL;
   clearRateLimits();
 });
 
 after(() => {
-  for (const [name, value] of Object.entries(savedCaps)) {
+  for (const [name, value] of Object.entries(saved)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
   clearRateLimits();
+});
+
+test("aiClient sends to the DeepSeek endpoint when AI_BASE_URL is unset or empty, whatever ANTHROPIC_BASE_URL holds", () => {
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
+  const client = aiClient(1000);
+  assert.equal(client.baseURL, "https://api.deepseek.com/anthropic");
+  assert.equal(client.apiKey, "test-ai-key");
+  assert.equal(client.maxRetries, 0);
+  process.env.AI_BASE_URL = "";
+  assert.equal(aiClient(1000).baseURL, "https://api.deepseek.com/anthropic");
+});
+
+test("aiClient sends to AI_BASE_URL when it is set", () => {
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = "http://127.0.0.1:9/anthropic";
+  assert.equal(aiClient(1000).baseURL, "http://127.0.0.1:9/anthropic");
+});
+
+test("aiClient without AI_API_KEY throws CONFIG_MISSING", () => {
+  assert.throws(() => aiClient(1000), { code: "CONFIG_MISSING", message: "Missing environment variable AI_API_KEY" });
+  process.env.AI_API_KEY = "";
+  assert.throws(() => aiClient(1000), { code: "CONFIG_MISSING" });
 });
 
 test("cleanText turns a run of control or line break characters into one space", () => {

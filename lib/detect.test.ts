@@ -25,19 +25,19 @@ const KO: Detection = KO_ANSWER;
 const rwaList = readFileSync(new URL("./__fixtures__/rwas-list.json", import.meta.url), "utf8");
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  AI_API_KEY: process.env.AI_API_KEY,
   DETECT_MODEL: process.env.DETECT_MODEL,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
-  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  AI_BASE_URL: process.env.AI_BASE_URL,
   ANTHROPIC_LOG: process.env.ANTHROPIC_LOG,
 };
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   delete process.env.DETECT_MODEL;
   delete process.env.AI_DAILY_CAP;
-  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.AI_BASE_URL;
   delete process.env.ANTHROPIC_LOG;
   clearCache();
   clearRateLimits();
@@ -56,7 +56,7 @@ function message(stopReason: string, content: unknown[]) {
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "deepseek-flash",
     content,
     stop_reason: stopReason,
     stop_details: stopReason === "refusal" ? { type: "refusal", category: null, explanation: null } : null,
@@ -90,7 +90,7 @@ test("detectBrand returns the structured fields", async () => {
   assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
   assert.equal(calls.length, 1);
   const params = calls[0];
-  assert.equal(params.model, "claude-opus-5-5");
+  assert.equal(params.model, "deepseek-flash");
   assert.ok(!("betas" in params));
   assert.ok(!("fallbacks" in params));
   assert.equal(params.output_config.effort, "low");
@@ -104,11 +104,11 @@ test("detectBrand returns the structured fields", async () => {
 });
 
 test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async () => {
-  process.env.DETECT_MODEL = "claude-haiku-5-5";
+  process.env.DETECT_MODEL = "deepseek-v4-pro";
   const { client, calls } = fakeClient(answer(KO_ANSWER));
   await detectBrand(PNG_IMAGE, { client });
-  await detectBrand(PNG_IMAGE, { client, model: "claude-sonnet-5-5" });
-  assert.deepEqual(calls.map((c) => c.model), ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  await detectBrand(PNG_IMAGE, { client, model: "deepseek-flash" });
+  assert.deepEqual(calls.map((c) => c.model), ["deepseek-v4-pro", "deepseek-flash"]);
 });
 
 test("detectBrand returns nulls on a refusal", async (t) => {
@@ -122,7 +122,7 @@ test("detectBrand reads the last text block after a fallback", async () => {
   const { client } = fakeClient(
     message("end_turn", [
       { type: "text", text: '{"brand":"Pep' },
-      { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-5" } },
+      { type: "fallback", from: { model: "deepseek-flash" }, to: { model: "deepseek-v4-pro" } },
       { type: "text", text: JSON.stringify(KO_ANSWER) },
     ]),
   );
@@ -192,18 +192,18 @@ test("detectBrand maps an SDK failure to UPSTREAM_ERROR and never logs the upstr
   assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /SECRET/);
 });
 
-test("detectBrand without ANTHROPIC_API_KEY throws CONFIG_MISSING before any request", async () => {
+test("detectBrand without AI_API_KEY throws CONFIG_MISSING before any request", async () => {
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "CONFIG_MISSING" });
 });
 
 /**
- * Fakes for handleDetect. It also sets a placeholder ANTHROPIC_API_KEY, because handleDetect checks the key before the
+ * Fakes for handleDetect. It also sets a placeholder AI_API_KEY, because handleDetect checks the key before the
  * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
  */
 /**
- * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL.
+ * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL.
  * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
- * No request leaves the machine, and no Claude call is billed.
+ * No request leaves the machine, and no model call is billed.
  */
 async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: () => number }> {
   let count = 0;
@@ -218,12 +218,12 @@ async function fakeApi(t: { after(fn: () => void): void }): Promise<{ requests: 
     server.closeAllConnections();
     server.close();
   });
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.AI_API_KEY = "test-ai-key";
   return { requests: () => count };
 }
 
-test("detectBrand makes one attempt per call, so one ai budget unit pays for one Claude request", async (t) => {
+test("detectBrand makes one attempt per call, so one ai budget unit pays for one model request", async (t) => {
   t.mock.method(console, "error", () => {});
   const api = await fakeApi(t);
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "UPSTREAM_ERROR" });
@@ -245,7 +245,7 @@ function handleDeps(
   brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
   list: () => Promise<RwaEntry[]> = () => loadRwaList({ fetch: async () => new Response(rwaList) }),
 ) {
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   const calls = { detect: 0, list: 0, brand: [] as string[] };
   const deps = {
     detect: async () => {
@@ -315,7 +315,7 @@ test("handleDetect rejects a body that is not a base64 image of the declared typ
   }
 });
 
-test("handleDetect spends the ai budget after validation and before the Claude call", async () => {
+test("handleDetect spends the ai budget after validation and before the model call", async () => {
   process.env.AI_DAILY_CAP = "1";
   const { calls, deps } = handleDeps(KO);
   await assert.rejects(handleDetect(body(PNG, "image/gif"), deps), { code: "INVALID_INPUT" });
@@ -324,14 +324,14 @@ test("handleDetect spends the ai budget after validation and before the Claude c
   assert.equal(calls.detect, 1);
 });
 
-test("handleDetect without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+test("handleDetect without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
   process.env.AI_DAILY_CAP = "1";
   const { calls, deps } = handleDeps(KO);
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
   await assert.rejects(handleDetect(body(PNG), deps), { code: "CONFIG_MISSING" });
   assert.equal(calls.detect, 0);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   assert.equal((await handleDetect(body(PNG), deps)).ticker, "KO");
   await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
 });

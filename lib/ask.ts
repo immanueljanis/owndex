@@ -64,12 +64,13 @@ function toQuestion(input: unknown): { id: string; question: string } {
  * text can close a prompt block.
  * It explains data only. The system prompt says `Never tell the user to buy or sell.` and says what to answer when the
  * user asks for advice. This is a prompt rule, not a filter on the answer.
- * Cost model: each call that passes all checks makes one Claude request with low effort and at most 2048 output tokens
- * (an Opus model counts its thinking tokens toward that limit). It spends one `ask` and one `ai` budget unit, with no
- * cache, so asking the same question twice costs two calls. The brand data comes from `getBrand`, whose 60 second cache
- * keeps a repeated question about one brand from calling CoinGecko again.
- * Checks run in this order, and each failure stops before the next step: the body (INVALID_INPUT), `ANTHROPIC_API_KEY`
- * (CONFIG_MISSING), the brand (NOT_FOUND for an unknown id, so an unknown id makes no Claude call and spends no
+ * Cost model: each call that passes all checks makes one model request (`ASK_MODEL`, else `deepseek-flash`) with low
+ * effort and at most 2048 output tokens. Thinking stays at the DeepSeek default, which the DeepSeek docs give as on.
+ * It spends one `ask` and one `ai` budget unit, with no cache, so asking the same question twice costs two calls. The
+ * brand data comes from `getBrand`, whose 60 second cache keeps a repeated question about one brand from calling
+ * CoinGecko again.
+ * Checks run in this order, and each failure stops before the next step: the body (INVALID_INPUT), `AI_API_KEY`
+ * (CONFIG_MISSING), the brand (NOT_FOUND for an unknown id, so an unknown id makes no model call and spends no
  * budget), then the budgets (BUSY). The key is checked before any budget unit is spent, also with a fake client.
  * Only a reply that stops with `end_turn` gives an answer: it joins the text blocks and goes through `cleanText`
  * (at most 1200 code points, invisible characters removed, line breaks as spaces). A refusal, a reply cut at
@@ -82,7 +83,7 @@ export async function ask(
   deps: { client?: Client; getBrand?: typeof loadBrand } = {},
 ): Promise<{ answer: string; attribution: typeof ATTRIBUTION }> {
   const { id, question } = toQuestion(input);
-  requireEnv("ANTHROPIC_API_KEY");
+  requireEnv("AI_API_KEY");
   const { chart1y: _chart, ...promptBrand } = await (deps.getBrand ?? loadBrand)(id);
   await spendAiBudget("ask", "ASK_DAILY_CAP", DEFAULT_ASK_DAILY_CAP);
   const client = deps.client ?? aiClient(REQUEST_TIMEOUT_MS);

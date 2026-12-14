@@ -42,20 +42,20 @@ function promptJson(brand: BrandData): string {
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
-  ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+  AI_API_KEY: process.env.AI_API_KEY,
   ASK_MODEL: process.env.ASK_MODEL,
   ASK_DAILY_CAP: process.env.ASK_DAILY_CAP,
   AI_DAILY_CAP: process.env.AI_DAILY_CAP,
-  ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL,
+  AI_BASE_URL: process.env.AI_BASE_URL,
 };
 
 beforeEach(() => {
   process.env.COINGECKO_API_KEY = "test-key-value";
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   delete process.env.ASK_MODEL;
   delete process.env.ASK_DAILY_CAP;
   delete process.env.AI_DAILY_CAP;
-  delete process.env.ANTHROPIC_BASE_URL;
+  delete process.env.AI_BASE_URL;
   clearCache();
   clearRateLimits();
 });
@@ -74,7 +74,7 @@ function message(stopReason: string, content: unknown[]) {
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
+    model: "deepseek-flash",
     container: null,
     content,
     stop_reason: stopReason,
@@ -133,7 +133,7 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   assert.deepEqual(ids, ["coca-cola"]);
   assert.equal(calls.length, 1);
   const params = calls[0];
-  assert.equal(params.model, "claude-opus-5-5");
+  assert.equal(params.model, "deepseek-flash");
   assert.deepEqual(params.output_config, { effort: "low" });
   assert.equal(params.max_tokens, 2048);
   for (const field of ["tools", "tool_choice", "thinking", "container", "betas", "fallbacks"]) assert.ok(!(field in params), field);
@@ -194,7 +194,7 @@ test("ask rejects an empty or long question and an input that is not an id with 
   assert.deepEqual(ids, []);
 });
 
-test("ask answers NOT_FOUND for an unknown id, makes no Claude call and spends no budget", async () => {
+test("ask answers NOT_FOUND for an unknown id, makes no model call and spends no budget", async () => {
   process.env.ASK_DAILY_CAP = "1";
   const { client, calls } = fakeClient(said("Ok."));
   const missing = brandDeps(client, async () => {
@@ -207,7 +207,7 @@ test("ask answers NOT_FOUND for an unknown id, makes no Claude call and spends n
   assert.equal(calls.length, 1);
 });
 
-test("ask passes a brand failure on and makes no Claude call", async () => {
+test("ask passes a brand failure on and makes no model call", async () => {
   const { client, calls } = fakeClient(said("Ok."));
   const { deps } = brandDeps(client, async () => {
     throw new AppError("UPSTREAM_ERROR", "CoinGecko request failed");
@@ -216,16 +216,16 @@ test("ask passes a brand failure on and makes no Claude call", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("ask without ANTHROPIC_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
+test("ask without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
   process.env.ASK_DAILY_CAP = "1";
-  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.AI_API_KEY;
   const { client, calls } = fakeClient(said("Ok."));
   const { deps, ids } = brandDeps(client);
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   await assert.rejects(ask(QUESTION, deps), { code: "CONFIG_MISSING" });
   assert.equal(calls.length, 0);
   assert.deepEqual(ids, []);
-  process.env.ANTHROPIC_API_KEY = "test-anthropic-key";
+  process.env.AI_API_KEY = "test-ai-key";
   assert.equal((await ask(QUESTION, deps)).answer, "Ok.");
   await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
   assert.equal(calls.length, 1);
@@ -305,10 +305,10 @@ test("ask cleans the answer: joins the text blocks, removes invisible characters
 });
 
 test("ask uses ASK_MODEL and sends no betas and no fallbacks", async () => {
-  process.env.ASK_MODEL = "claude-haiku-5-5";
+  process.env.ASK_MODEL = "deepseek-v4-pro";
   const { client, calls } = fakeClient(said("Ok."));
   await ask(QUESTION, brandDeps(client).deps);
-  assert.equal(calls[0].model, "claude-haiku-5-5");
+  assert.equal(calls[0].model, "deepseek-v4-pro");
   assert.ok(!("betas" in calls[0]));
   assert.ok(!("fallbacks" in calls[0]));
   assert.deepEqual(calls[0].output_config, { effort: "low" });
@@ -374,7 +374,7 @@ test("ask keeps the question out of the system prompt and sends no history", asy
 });
 
 /**
- * Starts a local HTTP server in place of the Claude API and points the real SDK client at it through ANTHROPIC_BASE_URL,
+ * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL,
  * so a route test runs the whole path without a network call or a billed request. Every request gets `reply` with status 200.
  */
 async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
@@ -393,7 +393,7 @@ async function fakeApi(t: { after(fn: () => void): void }, reply: unknown) {
     server.closeAllConnections();
     server.close();
   });
-  process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  process.env.AI_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return requests;
 }
 
@@ -438,7 +438,7 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "POST");
   assert.match(requests[0].url ?? "", /^\/v1\/messages/);
-  assert.equal(requests[0].body.model, "claude-opus-5-5");
+  assert.equal(requests[0].body.model, "deepseek-flash");
   assert.equal(requests[0].body.max_tokens, 2048);
   assert.ok(requests[0].body.system.includes("Never tell the user to buy or sell."));
   assert.ok(requests[0].body.messages[0].content.includes(promptJson(brand)));
@@ -447,7 +447,7 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.ok(requests[0].body.messages[0].content.includes(QUESTION.question));
 });
 
-test("POST /api/ask answers 404 for an unknown id and calls no Claude", async (t) => {
+test("POST /api/ask answers 404 for an unknown id and calls no model", async (t) => {
   await loadRwaList({ fetch: async () => new Response(rwaList) });
   const requests = await fakeApi(t, said("Ok."));
   const res = await POST(askRequest(JSON.stringify({ id: "no-such-brand", question: "Hi?" })));

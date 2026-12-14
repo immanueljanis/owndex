@@ -128,8 +128,8 @@ function toDetection(text: string): Detection | null {
 }
 
 /**
- * Asks Claude which brand a product photo shows, with its parent company, ticker, item and a typical US price.
- * The model is `deps.model`, else `DETECT_MODEL`, else `claude-opus-5-5`; effort is low and thinking is left at the model default.
+ * Asks the model which brand a product photo shows, with its parent company, ticker, item and a typical US price.
+ * The model is `deps.model`, else `DETECT_MODEL`, else `deepseek-flash`; effort is low and thinking is left at the model default.
  * The answer is constrained by a JSON schema (structured outputs).
  * Text in the photo can try to instruct the model (prompt injection). The schema limits the answer to six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
@@ -137,7 +137,7 @@ function toDetection(text: string): Detection | null {
  * A refusal, a stop other than `end_turn`, or an answer that is not schema JSON gives the empty detection (all null,
  * confidence 0) and logs the stop reason only. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
- * Without `deps.client` the key comes from ANTHROPIC_API_KEY; a missing key throws CONFIG_MISSING before any request.
+ * Without `deps.client` the key comes from AI_API_KEY; a missing key throws CONFIG_MISSING before any request.
  * The client comes from `aiClient` in lib/ai.ts: no retry, because the `ai` budget in `handleDetect` counts one
  * unit per billed attempt, and log level `warn`, because the SDK logs the request body, which holds the image, at `debug`.
  */
@@ -215,7 +215,7 @@ export function ownerOf(brand: string | null, parentCompany: string | null): str
 
 /**
  * Finds the RWA entry of a detection: null under confidence 0.5, else `matchBrand` with the ticker, the parent company
- * and the brand. A failure of the list or the match logs one fixed line and gives null, because the Claude call is
+ * and the brand. A failure of the list or the match logs one fixed line and gives null, because the model call is
  * already paid and its detection must still reach the client.
  */
 async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEntry | null> {
@@ -229,10 +229,10 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
 }
 
 /**
- * Handles one detect request body, in this order: validates the image, checks that ANTHROPIC_API_KEY is set,
+ * Handles one detect request body, in this order: validates the image, checks that AI_API_KEY is set,
  * spends one unit of the `ai` budget (`AI_DAILY_CAP` per UTC day, default 2000, BUSY when used up), asks `deps.detect`,
  * then matches the brand. An invalid body throws INVALID_INPUT and a missing key throws CONFIG_MISSING, both before any
- * budget or Claude call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
+ * budget or model call. The key check runs here even when `deps.detect` is a fake, so the order is the same in tests.
  * Under confidence 0.5 there is no match and no lookup. A failed list or match keeps the detection with no match.
  * On a match, `getBrand` gives `priceUsd` and `tradable` (true when any version is tradable); when `getBrand` fails
  * the match stays, with `tradable` and `priceUsd` null, and one fixed line `detect: brand lookup failed` is logged.
@@ -241,7 +241,7 @@ async function findEntry(detection: Detection, deps: DetectDeps): Promise<RwaEnt
  */
 export async function handleDetect(body: unknown, deps: DetectDeps): Promise<DetectResponse> {
   const image = toImage(body);
-  requireEnv("ANTHROPIC_API_KEY");
+  requireEnv("AI_API_KEY");
   await spendAiBudget();
   const detection = await deps.detect(image);
   const entry = await findEntry(detection, deps);
