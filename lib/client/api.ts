@@ -12,7 +12,7 @@ export const MESSAGES: Record<ErrorCode | "NETWORK", string> = {
   UNKNOWN_MINT: "This stock is not one Owndex can trade.",
   AMOUNT_TOO_SMALL: "That amount is below the smallest amount you can trade.",
   NO_ROUTE: "This stock cannot be bought or sold on Solana right now.",
-  SPONSOR_LIMIT: "You reached today's limit of free orders. Try again tomorrow.",
+  SPONSOR_LIMIT: "You reached the limit of free orders for now. After an order you did not approve, wait a few minutes. Else try again tomorrow.",
   RATE_LIMITED: "Too many tries in a short time. Wait a minute and try again.",
   GUARD_REJECTED: "We could not prepare this order safely. No money moved.",
   ORDER_NOT_FOUND: "This order is no longer known. No money moved.",
