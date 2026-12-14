@@ -2,6 +2,7 @@
 !app
 !lib
 !components
+!proxy.ts
 !public
 !package.json
 !package-lock.json
