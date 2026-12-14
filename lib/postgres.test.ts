@@ -383,6 +383,26 @@ test("many wallets that place orders on two replicas at the same time pass the c
   assert.deepEqual((await admin.query("SELECT count(*)::int AS n FROM swap_orders")).rows, [{ n: 25 }]);
 });
 
+test("two sweeps and the next order of a wallet that find one old placing row at the same time give its counts back once", options, async () => {
+  const replicas = [poolDb(newPool()), poolDb(newPool())];
+  const admin = await session();
+  await emptySwaps(admin);
+  await pendingOrder(replicas[0], "Swept", "swept-1");
+  await pendingOrder(replicas[0], "Swept", "swept-2");
+  assert.ok(typeof (await openPlacing(replicas[0], "Swept", RACE_NOW, NO_CAPS)) === "object");
+  const now = RACE_NOW + PLACING_TTL_MS;
+  await whileHeld<unknown>("swap:Swept", [
+    () => sweepPlacings(replicas[0], now),
+    () => sweepPlacings(replicas[1], now),
+    () => openPlacing(replicas[1], "Swept", now, { ...NO_CAPS, maxOpenOrders: 3 }),
+  ]);
+  assert.deepEqual([await countOf(admin, "swap:Swept"), await countOf(admin, "swap:all")], [3, 3]);
+  assert.deepEqual((await admin.query("SELECT phase, count(*)::int AS n FROM swap_orders GROUP BY phase ORDER BY phase")).rows, [
+    { phase: "pending", n: 2 },
+    { phase: "placing", n: 1 },
+  ]);
+});
+
 test("wallets that clear old placing rows of two days while settle passes sweep them never deadlock and give each count back once", options, async () => {
   const replicas = [poolDb(newPool()), poolDb(newPool())];
   const admin = await session();
