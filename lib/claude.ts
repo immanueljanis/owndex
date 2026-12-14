@@ -54,15 +54,16 @@ export function errorStatus(err: unknown): number | "none" {
  * Spends the budget units of one paid Claude call, in this order: one unit of the route budget `name` (the cap comes from
  * the environment variable `capEnvKey`, else `defaultCap`, per UTC day), then one unit of the shared `ai` budget
  * (`AI_DAILY_CAP`, default 2000). The route budget goes first, so once it is used up the route spends no `ai` unit and
- * cannot starve the other Claude routes. Either budget used up throws BUSY. Brand detection has no route budget of its
+ * cannot starve the other Claude routes. Both budgets live in the day counts (`enforceBudget`). Either budget used up,
+ * or day counts that fail, throws BUSY. Brand detection has no route budget of its
  * own and calls it with no arguments, which spends the `ai` unit only. Call it after the key check and the input checks,
  * and before the SDK call, so a request that fails early spends nothing.
  */
-export function spendAiBudget(): void;
-export function spendAiBudget(name: string, capEnvKey: string, defaultCap: number): void;
-export function spendAiBudget(name?: string, capEnvKey?: string, defaultCap?: number): void {
+export function spendAiBudget(): Promise<void>;
+export function spendAiBudget(name: string, capEnvKey: string, defaultCap: number): Promise<void>;
+export async function spendAiBudget(name?: string, capEnvKey?: string, defaultCap?: number): Promise<void> {
   if (name !== undefined && capEnvKey !== undefined && defaultCap !== undefined) {
-    enforceBudget(name, intEnv(capEnvKey, defaultCap), DAY_MS);
+    await enforceBudget(name, intEnv(capEnvKey, defaultCap), DAY_MS);
   }
-  enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
+  await enforceBudget("ai", intEnv("AI_DAILY_CAP", DEFAULT_AI_DAILY_CAP), DAY_MS);
 }

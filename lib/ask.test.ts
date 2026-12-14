@@ -241,8 +241,8 @@ test("ask checks the ask budget before the ai budget, so a used-up ask budget sp
   await ask(QUESTION, deps);
   await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
   assert.equal(calls.length, 1);
-  assert.doesNotThrow(() => enforceBudget("ai", 2, DAY_MS));
-  assert.throws(() => enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
+  await assert.doesNotReject(enforceBudget("ai", 2, DAY_MS));
+  await assert.rejects(enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
 });
 
 test("ask stops at a used-up ai budget and spends one ask unit and one ai unit per call", async () => {
@@ -253,8 +253,8 @@ test("ask stops at a used-up ai budget and spends one ask unit and one ai unit p
   await ask(QUESTION, deps);
   await assert.rejects(ask(QUESTION, deps), { code: "BUSY" });
   assert.equal(calls.length, 1);
-  assert.doesNotThrow(() => enforceBudget("ask", 3, DAY_MS));
-  assert.throws(() => enforceBudget("ask", 3, DAY_MS), { code: "BUSY" });
+  await assert.doesNotReject(enforceBudget("ask", 3, DAY_MS));
+  await assert.rejects(enforceBudget("ask", 3, DAY_MS), { code: "BUSY" });
 });
 
 test("ask answers the fixed sentence on a refusal, an empty answer and any stop other than end_turn", async (t) => {

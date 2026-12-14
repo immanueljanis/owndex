@@ -1,4 +1,5 @@
 import { isIPv6 } from "node:net";
+import { dayCounts, resetDayCounts, utcDay } from "./counts.ts";
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
@@ -35,8 +36,12 @@ export function rateLimitSize(): number {
   return windows.size;
 }
 
+/**
+ * Test hook: clears every per-key window and the memory day counts, which hold the daily budgets outside production.
+ */
 export function clearRateLimits(): void {
   windows.clear();
+  resetDayCounts();
 }
 
 /**
@@ -124,12 +129,18 @@ export function enforceUpstreamLimit(req: Request): void {
 
 /**
  * Caps the total calls of all clients to one paid upstream: `cap` calls per `windowMs` for the whole process.
- * Windows are aligned to the Unix epoch, so a window of one day (`DAY_MS`) resets at UTC midnight and one of 60000 ms at the start of each minute.
- * Throws BUSY, which a route maps to a 503 body through `toResponse`.
+ * A window of one day (`DAY_MS`) counts in the day counts (`dayCounts`: PostgreSQL in production, so a restart keeps
+ * the count) under the key `budget:<name>`, and resets at UTC midnight. Any other window counts in process memory and
+ * is aligned to the Unix epoch, so one of 60000 ms resets at the start of each minute.
+ * Throws BUSY, which a route maps to a 503 body through `toResponse`. Day counts that fail also throw BUSY, so a paid
+ * call never goes ahead without its budget unit. Without `DATABASE_URL` in production, a day budget throws
+ * CONFIG_MISSING.
  */
-export function enforceBudget(name: string, cap: number, windowMs: number): void {
+export async function enforceBudget(name: string, cap: number, windowMs: number): Promise<void> {
   const now = Date.now();
-  if (!rateLimit(`budget:${name}:${Math.floor(now / windowMs)}`, cap, windowMs, now)) {
-    throw new AppError("BUSY", "Service is busy, try again later");
-  }
+  const allowed =
+    windowMs === DAY_MS
+      ? await dayCounts().take(utcDay(now), [[`budget:${name}`, cap]])
+      : rateLimit(`budget:${name}:${Math.floor(now / windowMs)}`, cap, windowMs, now);
+  if (!allowed) throw new AppError("BUSY", "Service is busy, try again later");
 }

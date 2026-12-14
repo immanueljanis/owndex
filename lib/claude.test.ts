@@ -52,44 +52,44 @@ test("cleanText trims and cuts by code points", () => {
   assert.ok(cut.isWellFormed());
 });
 
-test("spendAiBudget spends the route unit first, then one ai unit", () => {
+test("spendAiBudget spends the route unit first, then one ai unit", async () => {
   process.env.TEST_ROUTE_CAP = "2";
   process.env.AI_DAILY_CAP = "3";
-  spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
-  spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
-  assert.throws(() => spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
-  assert.doesNotThrow(() => enforceBudget("ai", 3, DAY_MS));
-  assert.throws(() => enforceBudget("ai", 3, DAY_MS), { code: "BUSY" });
+  await spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
+  await spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
+  await assert.rejects(spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
+  await assert.doesNotReject(enforceBudget("ai", 3, DAY_MS));
+  await assert.rejects(enforceBudget("ai", 3, DAY_MS), { code: "BUSY" });
 });
 
-test("spendAiBudget with a used-up route budget spends no ai unit", () => {
+test("spendAiBudget with a used-up route budget spends no ai unit", async () => {
   process.env.TEST_ROUTE_CAP = "1";
   process.env.AI_DAILY_CAP = "2";
-  spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
-  assert.throws(() => spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
-  assert.doesNotThrow(() => enforceBudget("ai", 2, DAY_MS));
-  assert.throws(() => enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
+  await spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
+  await assert.rejects(spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
+  await assert.doesNotReject(enforceBudget("ai", 2, DAY_MS));
+  await assert.rejects(enforceBudget("ai", 2, DAY_MS), { code: "BUSY" });
 });
 
-test("spendAiBudget throws BUSY when the ai budget is used up, after it spent the route unit", () => {
+test("spendAiBudget throws BUSY when the ai budget is used up, after it spent the route unit", async () => {
   process.env.TEST_ROUTE_CAP = "5";
   process.env.AI_DAILY_CAP = "1";
-  spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
-  assert.throws(() => spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
-  for (let i = 0; i < 3; i++) assert.doesNotThrow(() => enforceBudget("test-route", 5, DAY_MS));
-  assert.throws(() => enforceBudget("test-route", 5, DAY_MS), { code: "BUSY" });
+  await spendAiBudget("test-route", "TEST_ROUTE_CAP", 9);
+  await assert.rejects(spendAiBudget("test-route", "TEST_ROUTE_CAP", 9), { code: "BUSY" });
+  for (let i = 0; i < 3; i++) await assert.doesNotReject(enforceBudget("test-route", 5, DAY_MS));
+  await assert.rejects(enforceBudget("test-route", 5, DAY_MS), { code: "BUSY" });
 });
 
-test("spendAiBudget uses the default route cap and the default ai cap of 2000 when the variables are unset", () => {
-  spendAiBudget("test-route", "TEST_ROUTE_CAP", 1);
-  assert.throws(() => spendAiBudget("test-route", "TEST_ROUTE_CAP", 1), { code: "BUSY" });
-  for (let i = 0; i < 1999; i++) assert.doesNotThrow(() => enforceBudget("ai", 2000, DAY_MS));
-  assert.throws(() => enforceBudget("ai", 2000, DAY_MS), { code: "BUSY" });
+test("spendAiBudget uses the default route cap and the default ai cap of 2000 when the variables are unset", async () => {
+  await spendAiBudget("test-route", "TEST_ROUTE_CAP", 1);
+  await assert.rejects(spendAiBudget("test-route", "TEST_ROUTE_CAP", 1), { code: "BUSY" });
+  for (let i = 0; i < 1999; i++) await assert.doesNotReject(enforceBudget("ai", 2000, DAY_MS));
+  await assert.rejects(enforceBudget("ai", 2000, DAY_MS), { code: "BUSY" });
 });
 
-test("spendAiBudget without a route spends only the ai unit", () => {
+test("spendAiBudget without a route spends only the ai unit", async () => {
   process.env.AI_DAILY_CAP = "2";
-  spendAiBudget();
-  spendAiBudget();
-  assert.throws(() => spendAiBudget(), { code: "BUSY" });
+  await spendAiBudget();
+  await spendAiBudget();
+  await assert.rejects(spendAiBudget(), { code: "BUSY" });
 });

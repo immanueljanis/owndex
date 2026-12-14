@@ -30,8 +30,8 @@ async function settle<T>(request: () => Promise<T>): Promise<Settled<T>> {
 }
 
 async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> {
-  enforceBudget("coingecko", intEnv("CG_MINUTE_CAP", DEFAULT_MINUTE_CAP), 60000);
-  enforceBudget("coingecko-day", intEnv("CG_DAILY_CAP", DEFAULT_DAILY_CAP), DAY_MS);
+  await enforceBudget("coingecko", intEnv("CG_MINUTE_CAP", DEFAULT_MINUTE_CAP), 60000);
+  await enforceBudget("coingecko-day", intEnv("CG_DAILY_CAP", DEFAULT_DAILY_CAP), DAY_MS);
   let res: Response;
   try {
     res = await doFetch(url, { headers: { "x-cg-pro-api-key": key }, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -59,9 +59,9 @@ async function request<T>(url: string, doFetch: Fetch, key: string): Promise<T> 
  * With `ttlMs`, an UPSTREAM_ERROR or a NOT_FOUND is cached for 10 seconds, so an outage does not send a request and spend a budget unit
  * for each caller. A BUSY answer is never cached. Without `ttlMs` nothing is cached, a failure included.
  * Each call that reaches the upstream (not a cache hit) spends one unit of the process-wide budget of `CG_MINUTE_CAP` calls per minute (default 400)
- * and one unit of the budget of `CG_DAILY_CAP` calls per UTC day (default 15000).
+ * and one unit of the budget of `CG_DAILY_CAP` calls per UTC day (default 15000), which the day counts keep (`enforceBudget`).
  * The minute budget is checked first, so a call that it refuses spends no daily unit.
- * When a budget is used up the call throws BUSY and sends nothing.
+ * When a budget is used up, or the day counts fail, the call throws BUSY and sends nothing.
  */
 export async function cgGet<T>(
   path: string,

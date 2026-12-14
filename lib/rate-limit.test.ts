@@ -1,6 +1,7 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { AppError, toResponse } from "./http.ts";
+import { dayCounts, resetDayCounts, utcDay } from "./counts.ts";
 import { DAY_MS } from "./parse.ts";
 import { clientIp, enforceBudget, enforceRateLimit, enforceUpstreamLimit, ipKey, rateLimit, rateLimitSize } from "./rate-limit.ts";
 
@@ -241,35 +242,49 @@ test("enforceUpstreamLimit refuses a cross-site request before it spends a unit"
   assert.equal(rateLimit("upstream-day:10.10.10.12", 1, DAY_MS, Date.now()), true);
 });
 
-test("enforceBudget throws BUSY after the cap", (t) => {
+test("enforceBudget throws BUSY after the cap", async (t) => {
   freezeTime(t);
-  enforceBudget("cap-a", 2, 60000);
-  enforceBudget("cap-a", 2, 60000);
-  assert.throws(() => enforceBudget("cap-a", 2, 60000), isBusy);
+  await enforceBudget("cap-a", 2, 60000);
+  await enforceBudget("cap-a", 2, 60000);
+  await assert.rejects(enforceBudget("cap-a", 2, 60000), isBusy);
 });
 
-test("enforceBudget keeps budgets apart from each other and from route limits", (t) => {
+test("enforceBudget keeps budgets apart from each other and from route limits", async (t) => {
   freezeTime(t);
-  enforceBudget("cap-b", 1, 60000);
-  assert.throws(() => enforceBudget("cap-b", 1, 60000), isBusy);
-  assert.doesNotThrow(() => enforceBudget("cap-c", 1, 60000));
+  await enforceBudget("cap-b", 1, 60000);
+  await assert.rejects(enforceBudget("cap-b", 1, 60000), isBusy);
+  await assert.doesNotReject(enforceBudget("cap-c", 1, 60000));
   assert.equal(rateLimit("cap-b:local", 1, 60000, Date.now()), true);
 });
 
-test("enforceBudget resets a daily budget at UTC midnight", (t) => {
+test("enforceBudget resets a daily budget at UTC midnight", async (t) => {
   const day = 86400000;
   freezeTime(t, Date.UTC(2026, 11, 11, 23, 59, 59));
-  enforceBudget("daily", 1, day);
-  assert.throws(() => enforceBudget("daily", 1, day), isBusy);
+  await enforceBudget("daily", 1, day);
+  await assert.rejects(enforceBudget("daily", 1, day), isBusy);
   t.mock.timers.setTime(Date.UTC(2026, 11, 12, 0, 0, 1));
-  assert.doesNotThrow(() => enforceBudget("daily", 1, day));
-  assert.throws(() => enforceBudget("daily", 1, day), isBusy);
+  await assert.doesNotReject(enforceBudget("daily", 1, day));
+  await assert.rejects(enforceBudget("daily", 1, day), isBusy);
 });
 
-test("enforceBudget resets a minute budget at the start of the next minute", (t) => {
+test("enforceBudget resets a minute budget at the start of the next minute", async (t) => {
   freezeTime(t, Date.UTC(2026, 11, 11, 12, 0, 59));
-  enforceBudget("minute", 1, 60000);
-  assert.throws(() => enforceBudget("minute", 1, 60000), isBusy);
+  await enforceBudget("minute", 1, 60000);
+  await assert.rejects(enforceBudget("minute", 1, 60000), isBusy);
   t.mock.timers.setTime(Date.UTC(2026, 11, 11, 12, 1, 0));
-  assert.doesNotThrow(() => enforceBudget("minute", 1, 60000));
+  await assert.doesNotReject(enforceBudget("minute", 1, 60000));
+});
+
+test("enforceBudget counts a day budget in the day counts under budget:<name>, and a minute budget in process memory", async (t) => {
+  freezeTime(t);
+  resetDayCounts();
+  const size = rateLimitSize();
+  await enforceBudget("stored", 1, DAY_MS);
+  await assert.rejects(enforceBudget("stored", 1, DAY_MS), isBusy);
+  assert.equal(rateLimitSize(), size);
+  assert.equal(await dayCounts().take(utcDay(Date.now()), [["budget:stored", 1]]), false);
+  resetDayCounts();
+  await assert.doesNotReject(enforceBudget("stored", 1, DAY_MS));
+  await enforceBudget("stored", 1, 60000);
+  assert.equal(rateLimitSize(), size + 1);
 });

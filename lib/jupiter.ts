@@ -166,7 +166,7 @@ export function quote(
   });
   const doFetch = deps.fetch ?? fetch;
   return cached(`jupiter-quote:${query}`, QUOTE_TTL_MS, async () => {
-    enforceBudget("jupiter-quote", intEnv("JUPITER_QUOTE_MINUTE_CAP", DEFAULT_QUOTE_MINUTE_CAP), 60000);
+    await enforceBudget("jupiter-quote", intEnv("JUPITER_QUOTE_MINUTE_CAP", DEFAULT_QUOTE_MINUTE_CAP), 60000);
     const reply = await call(`/order?${query}`, {}, doFetch);
     if (isNoRoute(reply)) return null;
     return toQuote(recordBody(reply));

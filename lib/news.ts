@@ -171,7 +171,7 @@ async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: 
   let container: string | undefined;
   const results = new Map<string, SearchResult>();
   for (let request = 1; ; request++) {
-    spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
+    await spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
     const response = await client.beta.messages
       .create({
         model,
