@@ -13,9 +13,9 @@ import { enforceRateLimit, enforceUpstreamLimit } from "../../lib/rate-limit.ts"
  */
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
   try {
-    enforceRateLimit(req, "news", 30);
-    enforceUpstreamLimit(req);
-    enforceRateLimit(req, "news-day", 60, DAY_MS);
+    await enforceRateLimit(req, "news", 30);
+    await enforceUpstreamLimit(req);
+    await enforceRateLimit(req, "news-day", 60, DAY_MS);
     const { id } = await ctx.params;
     return json(await getNews(id));
   } catch (err) {

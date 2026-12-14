@@ -10,7 +10,7 @@ import { enforceRateLimit } from "../../lib/rate-limit.ts";
  */
 export async function GET(req: Request): Promise<Response> {
   try {
-    enforceRateLimit(req, "landing");
+    await enforceRateLimit(req, "landing");
     return json({ cards: await loadLanding(), attribution: ATTRIBUTION });
   } catch (err) {
     return toResponse(err);

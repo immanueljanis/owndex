@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clearCache } from "./cache.ts";
 import { loadLanding } from "./landing.ts";
-import { clearRateLimits, rateLimit } from "./rate-limit.ts";
+import { clearRateLimits, rateWindows } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
 import { GET as landing } from "../server/routes/landing.ts";
 import { BRAND } from "../components/site/brands.ts";
@@ -140,8 +140,8 @@ test("landing gives null for a brand that is too slow and still gives the other 
 
 test("landing spends no unit of the shared upstream limit", async () => {
   for (let i = 0; i < 31; i++) assert.equal((await landing(from("203.0.113.21"))).status, 200);
-  assert.equal(rateLimit("upstream:203.0.113.21", 30, 60000, Date.now()), true);
-  assert.equal(rateLimit("upstream-day:203.0.113.21", 1000, 86400000, Date.now()), true);
+  assert.equal(await rateWindows().take("upstream:203.0.113.21", 30, 60000, Date.now()), true);
+  assert.equal(await rateWindows().take("upstream-day:203.0.113.21", 1000, 86400000, Date.now()), true);
 });
 
 test("landing answers 429 over its own limit of 120 a minute and spares another address", async () => {

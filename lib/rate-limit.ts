@@ -19,6 +19,7 @@ export type RateWindows = { take(key: string, limit: number, windowMs: number, n
  */
 export type MemoryRateWindows = RateWindows & { size(): number; clear(): void };
 
+const MAX_KEYS = 10000;
 const TAKE =
   "INSERT INTO rate_windows AS w (key, ends_at, count) VALUES ($1, $3, 1) ON CONFLICT (key) DO UPDATE SET " +
   "count = CASE WHEN w.ends_at <= $2 THEN 1 ELSE w.count + 1 END, ends_at = CASE WHEN w.ends_at <= $2 THEN EXCLUDED.ends_at ELSE w.ends_at END " +
@@ -101,44 +102,11 @@ export function rateWindows(): RateWindows {
   return shared;
 }
 
-const MAX_KEYS = 10000;
-
-const windows = new Map<string, { end: number; count: number }>();
-
-
 /**
- * Fixed-window counter per key, kept in process memory.
- * Returns true when the call is allowed, false when `limit` is used up.
- * Before a new key is added to a map of more than 10000 keys, every entry
- * whose window has ended is deleted, so spoofed keys cannot grow the map for ever.
- */
-export function rateLimit(key: string, limit: number, windowMs: number, now: number): boolean {
-  const entry = windows.get(key);
-  if (!entry || now >= entry.end) {
-    if (!entry && windows.size > MAX_KEYS) pruneExpired(now);
-    windows.set(key, { end: now + windowMs, count: 1 });
-    return true;
-  }
-  if (entry.count >= limit) return false;
-  entry.count++;
-  return true;
-}
-
-function pruneExpired(now: number): void {
-  for (const [key, entry] of windows) {
-    if (now >= entry.end) windows.delete(key);
-  }
-}
-
-export function rateLimitSize(): number {
-  return windows.size;
-}
-
-/**
- * Test hook: clears every per-key window and the memory day counts, which hold the daily budgets outside production.
+ * Test hook: empties the memory rate windows and the memory day counts, which hold the daily budgets outside production.
  */
 export function clearRateLimits(): void {
-  windows.clear();
+  memory.clear();
   resetDayCounts();
 }
 
@@ -210,13 +178,14 @@ export function enforceSameSite(req: Request): void {
 
 /**
  * Guards a public route. A cross-site browser request throws FORBIDDEN before it can spend any address limit.
- * Then it applies the per-address limit: `limit` calls per `windowMs` (default 120 per 60 seconds) for each route name and client address.
- * The counter key is always `route:key`, where the key comes from `ipKey`: the address for IPv4 and the /64 prefix for IPv6.
- * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
+ * Then it applies the per-address limit: `limit` calls per `windowMs` (default 120 per 60 seconds) for each route name and client address,
+ * in a window that starts at the first call. The counter key is always `route:key`, where the key comes from `ipKey`: the address for IPv4
+ * and the /64 prefix for IPv6. The count lives in `store` (`rateWindows()`: PostgreSQL in production, so all replicas share it).
+ * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`, and BUSY (503) when the store fails.
  */
-export function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000): void {
+export async function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000, store = rateWindows()): Promise<void> {
   enforceSameSite(req);
-  if (!rateLimit(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
+  if (!(await store.take(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now()))) throw new AppError("RATE_LIMITED", "Too many requests");
 }
 
 /**
@@ -225,26 +194,25 @@ export function enforceRateLimit(req: Request, route: string, limit = 120, windo
  * Without the day limit, one address that keeps to 30 calls per minute could use the whole daily CoinGecko budget in a few hours.
  * Call it after the own minute limit of the route and before the own day limit of the route.
  */
-export function enforceUpstreamLimit(req: Request): void {
-  enforceRateLimit(req, "upstream", 30);
-  enforceRateLimit(req, "upstream-day", 1000, DAY_MS);
+export async function enforceUpstreamLimit(req: Request, store = rateWindows()): Promise<void> {
+  await enforceRateLimit(req, "upstream", 30, 60000, store);
+  await enforceRateLimit(req, "upstream-day", 1000, DAY_MS, store);
 }
 
 /**
- * Caps the total calls of all clients to one paid upstream: `cap` calls per `windowMs` for the whole process.
- * A window of one day (`DAY_MS`) counts in the day counts (`dayCounts`: PostgreSQL in production, so a restart keeps
- * the count) under the key `budget:<name>`, and resets at UTC midnight. Any other window counts in process memory and
- * is aligned to the Unix epoch, so one of 60000 ms resets at the start of each minute.
- * Throws BUSY, which a route maps to a 503 body through `toResponse`. Day counts that fail also throw BUSY, so a paid
- * call never goes ahead without its budget unit. Without `DATABASE_URL` in production, a day budget throws
- * CONFIG_MISSING.
+ * Caps the total calls of all clients to one paid upstream: `cap` calls per `windowMs` for all replicas together.
+ * Every window counts in the database in production. A window of one day (`DAY_MS`) counts in the day counts
+ * (`dayCounts`, a logged table, so a database crash keeps it) under the key `budget:<name>`, shared with
+ * `enforceDayBudgets`, and resets at UTC midnight. Any other window counts in `store` (`rateWindows()`) under the key
+ * `budget:<name>:<windowMs>:<window number>`, aligned to the Unix epoch, so one of 60000 ms resets at the start of each
+ * minute, and two windows of one name never share a count.
+ * Throws BUSY, which a route maps to a 503 body through `toResponse`. A store that fails also throws BUSY, so a paid
+ * call never goes ahead without its budget unit. Without `DATABASE_URL` in production: CONFIG_MISSING.
  */
-export async function enforceBudget(name: string, cap: number, windowMs: number): Promise<void> {
+export async function enforceBudget(name: string, cap: number, windowMs: number, store = rateWindows()): Promise<void> {
   if (windowMs === DAY_MS) return enforceDayBudgets([[name, cap]]);
   const now = Date.now();
-  if (!rateLimit(`budget:${name}:${Math.floor(now / windowMs)}`, cap, windowMs, now)) {
-    throw new AppError("BUSY", "Service is busy, try again later");
-  }
+  if (!(await store.take(`budget:${name}:${windowMs}:${Math.floor(now / windowMs)}`, cap, windowMs, now))) throw busy();
 }
 
 /**
@@ -254,5 +222,5 @@ export async function enforceBudget(name: string, cap: number, windowMs: number)
  */
 export async function enforceDayBudgets(budgets: [name: string, cap: number][]): Promise<void> {
   const limits = budgets.map(([name, cap]): [string, number] => [`budget:${name}`, cap]);
-  if (!(await dayCounts().take(utcDay(Date.now()), limits))) throw new AppError("BUSY", "Service is busy, try again later");
+  if (!(await dayCounts().take(utcDay(Date.now()), limits))) throw busy();
 }

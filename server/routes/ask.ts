@@ -13,9 +13,9 @@ import { enforceRateLimit, enforceUpstreamLimit } from "../../lib/rate-limit.ts"
  */
 export async function POST(req: Request): Promise<Response> {
   try {
-    enforceRateLimit(req, "ask", 20);
-    enforceUpstreamLimit(req);
-    enforceRateLimit(req, "ask-day", 100, DAY_MS);
+    await enforceRateLimit(req, "ask", 20);
+    await enforceUpstreamLimit(req);
+    await enforceRateLimit(req, "ask-day", 100, DAY_MS);
     const body = await readJson(req, ASK_BODY_BYTES);
     return json(await ask(body));
   } catch (err) {
