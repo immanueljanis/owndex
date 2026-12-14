@@ -1,12 +1,110 @@
 import { isIPv6 } from "node:net";
-import { dayCounts, resetDayCounts, utcDay } from "./counts.ts";
+import { MAX_LIMIT, dayCounts, resetDayCounts, utcDay } from "./counts.ts";
+import { MISSING_TABLE, database, failureCode, schemaOnce, type Db } from "./db.ts";
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
 
+/**
+ * Fixed windows of calls per key, for the per-address limits and the minute budgets. `take(key, limit, windowMs, now)`
+ * counts one call at `now` (ms): a key with no window, or whose window ended (`now` at or past its end), opens a new
+ * window from `now` to `now + windowMs` with a count of 1, and the call passes. Inside a window the call passes and
+ * counts only while the count is below `limit`, so a refused call spends nothing. A limit above `MAX_LIMIT` counts as
+ * `MAX_LIMIT`. A store that fails throws BUSY (503), so a limit never lets a call through without its count.
+ */
+export type RateWindows = { take(key: string, limit: number, windowMs: number, now: number): Promise<boolean> };
+
+/**
+ * The memory store also tells how many keys it holds and can drop them all, for the tests.
+ */
+export type MemoryRateWindows = RateWindows & { size(): number; clear(): void };
+
+const TAKE =
+  "INSERT INTO rate_windows AS w (key, ends_at, count) VALUES ($1, $3, 1) ON CONFLICT (key) DO UPDATE SET " +
+  "count = CASE WHEN w.ends_at <= $2 THEN 1 ELSE w.count + 1 END, ends_at = CASE WHEN w.ends_at <= $2 THEN EXCLUDED.ends_at ELSE w.ends_at END " +
+  "WHERE w.ends_at <= $2 OR w.count < $4 RETURNING count";
+const CLEANUP = "DELETE FROM rate_windows WHERE ends_at <= $1";
+const CLEANUP_INTERVAL_MS = 60000;
+
+function busy(): AppError {
+  return new AppError("BUSY", "Service is busy, try again later");
+}
+
+/**
+ * The store of `npm run dev` and the tests: one map in process memory, lost on a restart. Before a new key is added to
+ * a map of more than 10000 keys, every window that ended is deleted, so spoofed keys cannot grow the map for ever.
+ */
+export function memoryRateWindows(): MemoryRateWindows {
+  const windows = new Map<string, { end: number; count: number }>();
+  return {
+    async take(key, limit, windowMs, now) {
+      const entry = windows.get(key);
+      if (!entry || now >= entry.end) {
+        if (!entry && windows.size > MAX_KEYS) for (const [stored, { end }] of windows) if (now >= end) windows.delete(stored);
+        windows.set(key, { end: now + windowMs, count: 1 });
+        return true;
+      }
+      if (entry.count >= limit) return false;
+      entry.count++;
+      return true;
+    },
+    size: () => windows.size,
+    clear: () => windows.clear(),
+  };
+}
+
+/**
+ * The PostgreSQL store, in the UNLOGGED table `rate_windows` of the schema steps (a database crash only resets the
+ * open windows). A check is one statement, `INSERT ... ON CONFLICT DO UPDATE ... WHERE ... RETURNING count`, which
+ * opens a new window, counts the call, or returns no row when the window is full. The row lock of the key holds for that
+ * one statement, so parallel checks of one key, from one replica or many, wait for each other and never pass the limit
+ * together. `now` comes from the clock of the replica that checks, so replicas share a window only as well as their
+ * clocks agree. Windows that ended are deleted from the check path at most once per minute (by `now`), without
+ * waiting; a failed delete logs one line. A failed check logs one line with the error code and throws BUSY, and a check
+ * that finds the table missing (SQLSTATE 42P01) makes the next one run the schema steps again.
+ */
+export function pgRateWindows(db: Db): RateWindows {
+  const schema = schemaOnce(db);
+  let cleanedAt = Number.NEGATIVE_INFINITY;
+  const cleanup = (now: number) => {
+    if (now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS) return;
+    cleanedAt = now;
+    db.query(CLEANUP, [now]).catch((err: unknown) => console.error(`rate: cleanup failed (${failureCode(err)})`));
+  };
+  return {
+    async take(key, limit, windowMs, now) {
+      try {
+        await schema.ready();
+        cleanup(now);
+        return (await db.query(TAKE, [key, now, now + windowMs, Math.min(limit, MAX_LIMIT)])).rows.length > 0;
+      } catch (err) {
+        if ((err as { code?: unknown }).code === MISSING_TABLE) schema.again();
+        console.error(`rate: take failed (${failureCode(err)})`);
+        throw busy();
+      }
+    },
+  };
+}
+
+const memory = memoryRateWindows();
+let shared: RateWindows | undefined;
+
+/**
+ * The rate windows of this process: the PostgreSQL store on the process database (`database()`), made at the first
+ * call, so every replica counts in the same windows, or one store in process memory when there is no database outside
+ * production. Without `DATABASE_URL` in production: CONFIG_MISSING.
+ */
+export function rateWindows(): RateWindows {
+  const db = database();
+  if (!db) return memory;
+  shared ??= pgRateWindows(db);
+  return shared;
+}
+
 const MAX_KEYS = 10000;
 
 const windows = new Map<string, { end: number; count: number }>();
+
 
 /**
  * Fixed-window counter per key, kept in process memory.

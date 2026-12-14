@@ -1,9 +1,158 @@
-import { test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { PGlite } from "@electric-sql/pglite";
+import { createPgConfig } from "@electric-sql/pglite/node-postgres";
+import pg from "pg";
 import { AppError, toResponse } from "./http.ts";
 import { dayCounts, resetDayCounts, utcDay } from "./counts.ts";
+import { poolDb, type Db } from "./db.ts";
 import { DAY_MS } from "./parse.ts";
-import { clientIp, enforceBudget, enforceRateLimit, enforceUpstreamLimit, ipKey, rateLimit, rateLimitSize } from "./rate-limit.ts";
+import {
+  clientIp,
+  enforceBudget,
+  enforceRateLimit,
+  enforceUpstreamLimit,
+  ipKey,
+  memoryRateWindows,
+  pgRateWindows,
+  rateLimit,
+  rateLimitSize,
+  type RateWindows,
+} from "./rate-limit.ts";
+
+const direct = new PGlite();
+const pooled = new PGlite();
+const pool = new pg.Pool(createPgConfig(pooled));
+
+after(async () => {
+  await pool.end();
+  await direct.close();
+  await pooled.close();
+});
+
+async function fresh(db: PGlite): Promise<void> {
+  await db.exec("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+}
+
+const stores: { name: string; open(): Promise<RateWindows>; reopen?(): RateWindows }[] = [
+  { name: "memory", open: async () => memoryRateWindows() },
+  {
+    name: "PostgreSQL on PGlite",
+    open: async () => {
+      await fresh(direct);
+      return pgRateWindows(direct);
+    },
+    reopen: () => pgRateWindows(direct),
+  },
+  {
+    name: "PostgreSQL on a pg.Pool",
+    open: async () => {
+      await fresh(pooled);
+      return pgRateWindows(poolDb(pool));
+    },
+    reopen: () => pgRateWindows(poolDb(pool)),
+  },
+];
+
+async function takes(store: RateWindows, key: string, limit: number, windowMs: number, times: number[]): Promise<boolean[]> {
+  const results: boolean[] = [];
+  for (const now of times) results.push(await store.take(key, limit, windowMs, now));
+  return results;
+}
+
+for (const { name, open, reopen } of stores) {
+  test(`${name}: take allows the limit and blocks the next call`, async () => {
+    const store = await open();
+    assert.deepEqual(await takes(store, "allow", 3, 1000, [100, 101, 102, 103]), [true, true, true, false]);
+  });
+
+  test(`${name}: take opens a new window at the end of the old one`, async () => {
+    const store = await open();
+    assert.deepEqual(await takes(store, "window", 1, 1000, [0, 999, 1000, 1500, 1999, 2000]), [true, false, true, false, false, true]);
+  });
+
+  test(`${name}: take keeps keys apart`, async () => {
+    const store = await open();
+    assert.deepEqual(await takes(store, "a", 1, 1000, [0, 1]), [true, false]);
+    assert.deepEqual(await takes(store, "b", 1, 1000, [1]), [true]);
+  });
+
+  test(`${name}: N+5 parallel takes of one key with limit N give exactly N`, async () => {
+    const store = await open();
+    const taken = await Promise.all(Array.from({ length: 15 }, () => store.take("parallel", 10, 60000, 0)));
+    assert.equal(taken.filter(Boolean).length, 10);
+  });
+
+  test(`${name}: a limit above the integer range works`, async () => {
+    const store = await open();
+    assert.deepEqual(await takes(store, "big", 10_000_000_000, 60000, [0, 1]), [true, true]);
+  });
+
+  if (reopen) {
+    test(`${name}: two stores on one database share one window, as two replicas do`, async () => {
+      const first = await open();
+      const second = reopen();
+      const results: boolean[] = [];
+      for (let i = 0; i < 4; i++) results.push(await (i % 2 ? second : first).take("shared", 3, 60000, 1000 + i));
+      assert.deepEqual(results, [true, true, true, false]);
+      assert.equal(await second.take("shared", 3, 60000, 60999), false);
+      assert.equal(await second.take("shared", 3, 60000, 61000), true);
+    });
+
+  }
+}
+
+test("the PostgreSQL table is UNLOGGED, and a check after the first is one statement with no transaction", async () => {
+  await fresh(direct);
+  const statements: string[] = [];
+  let transactions = 0;
+  const db: Db = {
+    query: (text, params) => (statements.push(text.split(" ")[0]), direct.query(text, params)),
+    transaction: (run) => (transactions++, direct.transaction(run)),
+  };
+  const store = pgRateWindows(db);
+  assert.equal(await store.take("k", 9, 60000, 0), true);
+  assert.deepEqual([statements, transactions], [["DELETE", "INSERT"], 1]);
+  statements.length = 0;
+  assert.equal(await store.take("k", 9, 60000, 1), true);
+  assert.deepEqual([statements, transactions], [["INSERT"], 1]);
+  const [table] = (await direct.query<{ relpersistence: string }>("SELECT relpersistence FROM pg_class WHERE relname = 'rate_windows'")).rows;
+  assert.equal(table.relpersistence, "u");
+});
+
+test("the PostgreSQL store deletes ended windows from the check path at most once per minute", async () => {
+  await fresh(direct);
+  const store = pgRateWindows(direct);
+  const keys = async () => (await direct.query<{ key: string }>("SELECT key FROM rate_windows ORDER BY key")).rows.map((row) => row.key);
+  await store.take("a", 9, 1000, 0);
+  await store.take("b", 9, 120000, 1);
+  await store.take("c", 9, 1000, 59999);
+  assert.deepEqual(await keys(), ["a", "b", "c"]);
+  await store.take("d", 9, 1000, 60000);
+  assert.deepEqual(await keys(), ["b", "c", "d"]);
+});
+
+test("a PostgreSQL store whose database fails throws BUSY and logs the error code only", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const err = Object.assign(new Error("connect ECONNREFUSED 10.0.0.5:5432"), { code: "ECONNREFUSED" });
+  const down: Db = {
+    query: () => Promise.reject(err),
+    transaction: () => Promise.reject(err),
+  };
+  await assert.rejects(pgRateWindows(down).take("k", 1, 60000, 0), { code: "BUSY", message: "Service is busy, try again later" });
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), ["rate: take failed (ECONNREFUSED)"]);
+});
+
+test("a check that finds its table missing, as on a new empty database, runs the schema steps again on the next call", async (t) => {
+  t.mock.method(console, "error", () => {});
+  await fresh(direct);
+  const store = pgRateWindows(direct);
+  assert.equal(await store.take("k", 1, 60000, 0), true);
+  await fresh(direct);
+  await assert.rejects(store.take("k", 1, 60000, 1), { code: "BUSY" });
+  assert.equal(await store.take("k", 1, 60000, 2), true);
+  assert.equal(await store.take("k", 1, 60000, 3), false);
+});
 
 test("rateLimit allows the limit and blocks the next call", () => {
   const results = [0, 1, 2, 3].map((i) => rateLimit("allow", 3, 1000, 100 + i));

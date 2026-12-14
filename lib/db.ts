@@ -97,6 +97,7 @@ export function poolDb(pool: pg.Pool): Db {
  */
 export const SCHEMA_STEPS: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))",
+  "CREATE UNLOGGED TABLE rate_windows (key text PRIMARY KEY, ends_at bigint NOT NULL, count integer NOT NULL)",
 ];
 
 /**
