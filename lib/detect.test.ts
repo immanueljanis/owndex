@@ -434,7 +434,7 @@ test("handleDetect keeps a paid detection when the brand match fails", async (t)
       priceUsd: null,
       kind: "no-stock",
       ownedBy: null,
-      attribution: "Data by CoinGecko",
+      attribution: "Data by CoinGecko API",
     });
     assert.equal(calls.detect, 1);
     assert.deepEqual(calls.brand, []);
@@ -455,7 +455,7 @@ test("handleDetect gives no match under confidence 0.5", async () => {
     priceUsd: null,
     kind: "no-stock",
     ownedBy: null,
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
   });
   assert.equal(calls.list, 0);
   assert.deepEqual(calls.brand, []);
@@ -471,7 +471,7 @@ test("handleDetect matches Coca-Cola with price and tradable", async () => {
     priceUsd: 61.25,
     kind: "buyable",
     ownedBy: null,
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
   });
   assert.deepEqual(calls.brand, ["coca-cola"]);
 });

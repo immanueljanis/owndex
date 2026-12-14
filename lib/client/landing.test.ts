@@ -16,7 +16,7 @@ function brand(over: Partial<BrandData["price"]> = {}, chart: Array<[number, num
     liquidity: { mint: null, reserveUsd: 250000, level: "easy" },
     people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: null },
     tradable: false,
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
   };
 }
 

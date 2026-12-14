@@ -4,6 +4,7 @@ import { useEffect, useReducer, useRef } from "react";
 import { bubbleReducer, cardKind, NO_BUBBLE, place, shownCard, type Float } from "../../lib/client/bubbles.ts";
 import { pct, usd } from "../../lib/client/format.ts";
 import type { BrandCard, Live } from "../../lib/client/landing.ts";
+import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import { BRAND, brandHref, logoSrc, type BrandKey } from "./brands.ts";
 import type { CssVars } from "./css.ts";
 import { Spark } from "./Spark.tsx";
@@ -55,7 +56,7 @@ function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard |
       <Spark values={card.series} width={200} height={42} color={up ? "#0B7A3E" : "#C0362C"} id={`fg-${f.slug}`} strokeWidth={1.8} />
       <span className="fc-f">
         <span>Past year</span>
-        <span>Data by CoinGecko</span>
+        <CoinGeckoCredit />
       </span>
       {cardKind(card) === "unsold" ? (
         <>

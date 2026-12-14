@@ -55,7 +55,7 @@ test("landing returns a card for every landing brand from CoinGecko only, with n
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   const body = await res.json();
-  assert.equal(body.attribution, "Data by CoinGecko");
+  assert.equal(body.attribution, "Data by CoinGecko API");
   assert.deepEqual(Object.keys(body.cards).sort(), ["aapl", "googl", "ko", "mcd", "meta", "nflx", "nke", "nvda", "sbux", "spot", "tsla"]);
   assert.equal(body.cards.ko.id, "coca-cola");
   assert.ok(body.cards.ko.price > 0);

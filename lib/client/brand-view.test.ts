@@ -19,7 +19,7 @@ function brand(over: Partial<BrandData> = {}): BrandData {
     liquidity: { mint: "m", reserveUsd: 106928, level: "easy" },
     people: { holders: 7278, holders7dAgo: 7351, perpsVolume24hUsd: 2200000, perpsOpenInterestUsd: 9000000 },
     tradable: true,
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
     ...over,
   };
 }
@@ -34,7 +34,7 @@ function pick(issuer: string, shares: number): BestPick {
 }
 
 function result(over: Partial<BestResult> = {}): BestResult {
-  return { usd: 5, best: pick("xStocks", 0.0519), others: [], saveUsd: null, refPriceUsd: 96.37, attribution: "Data by CoinGecko", ...over };
+  return { usd: 5, best: pick("xStocks", 0.0519), others: [], saveUsd: null, refPriceUsd: 96.37, attribution: "Data by CoinGecko API", ...over };
 }
 
 test("changes show 24 hours, 7 days and 1 year with arrows", () => {

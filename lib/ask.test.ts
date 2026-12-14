@@ -29,7 +29,7 @@ const BRAND: BrandData = {
   liquidity: { mint: null, reserveUsd: 0, level: "none" },
   people: { holders: 1234, holders7dAgo: 1200, perpsVolume24hUsd: null, perpsOpenInterestUsd: null },
   tradable: false,
-  attribution: "Data by CoinGecko",
+  attribution: "Data by CoinGecko API",
 };
 /**
  * The brand data as the prompt holds it: the whole `BrandData` JSON without the raw 1 year chart.
@@ -128,7 +128,7 @@ test("ask sends the brand data, the question and the no-advice rule, and answers
   const { deps, ids } = brandDeps(client);
   assert.deepEqual(await ask(QUESTION, deps), {
     answer: "The price is 81.42 dollars. It rose 0.5 percent today.",
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
   });
   assert.deepEqual(ids, ["coca-cola"]);
   assert.equal(calls.length, 1);
@@ -447,7 +447,7 @@ test("POST /api/ask answers 200 with the answer and the attribution through the 
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(await res.json(), {
     answer: "Coca-Cola trades near 80 dollars. It is a large drink company.",
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
   });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].method, "POST");
