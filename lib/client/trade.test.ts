@@ -357,7 +357,7 @@ test("a resume waits for a run that is stopping, then settles the kept swap", as
   assert.equal(h.store.map.size, 0);
 });
 
-test("a start while a resume of the same trader waits for the lock says that another order runs and orders nothing", async () => {
+test("a start while a resume of the same trader waits for the lock says that another order runs and orders nothing; a stop of the waiting resume says nothing", async () => {
   let called!: () => void;
   const calling = new Promise<void>((resolve) => (called = resolve));
   const locks = lockManager();
@@ -376,6 +376,8 @@ test("a start while a resume of the same trader waits for the lock says that ano
   trader.stop();
   otherTrader.stop();
   await Promise.all([waiting, otherRun]);
+  assert.deepEqual(h.steps, [{ kind: "error", message: BUSY_ELSEWHERE }]);
+  assert.equal(h.executes().length, 0);
 });
 
 test("a double tap sends one order", async () => {
