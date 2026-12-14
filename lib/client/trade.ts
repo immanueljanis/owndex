@@ -35,15 +35,22 @@ export type TradeStep =
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+/** The part of `navigator.locks` that the flow uses. */
+export type Locks = {
+  request<T>(name: string, options: { ifAvailable?: boolean; signal?: AbortSignal }, callback: (lock: object | null) => Promise<T>): Promise<T>;
+};
+
 /**
  * What the trade flow needs from the page. `wallet()` returns the wallet as it is now, so the flow sees a change while it waits.
- * `store` is `localStorage`, or null when the browser has none. `post` must stop its request when `signal` aborts.
+ * `store` is `localStorage`, or null when the browser has none. `locks` is `navigator.locks`, or null when the browser has none.
+ * `post` must stop its request when `signal` aborts.
  * `timeout(ms)` is a signal that aborts after `ms`, as `AbortSignal.timeout`. `sleep` must end early when `signal` aborts.
  */
 export type TradeDeps = {
   post<T>(path: string, body: unknown, signal: AbortSignal): Promise<ApiResult<T>>;
   wallet(): Pick<WalletState, "address" | "signTransaction">;
   store: Store | null;
+  locks: Locks | null;
   timeout(ms: number): AbortSignal;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   onStep(step: TradeStep): void;
@@ -55,7 +62,10 @@ type Run = TradeDeps & { signal: AbortSignal };
 /** The answer of `/api/swap/execute` that the client reads. `signature` is the transaction id. */
 type SwapResult = { status: "Success" | "Failed"; signature: string };
 
-export const PENDING_KEY = "owndex-swap-v1";
+/** The kept swap of a wallet lives under this key followed by the wallet address, so each wallet has its own entry. */
+export const PENDING_KEY = "owndex-swap-v1:";
+/** The name of the browser-wide lock: one swap flow at a time in all tabs of this site. */
+export const LOCK_NAME = "owndex-swap";
 export const RETRY_MS = 3000;
 export const MAX_TRIES = 40;
 /** The longest wait for `/api/swap/order`. */
@@ -66,6 +76,7 @@ export const EXECUTE_TIMEOUT_MS = 50000;
 export const WALLET_CHANGED = "Your wallet changed before you approved the order. No money moved. Try again.";
 export const NOT_SIGNED = "Your wallet did not sign. No money moved.";
 export const SIGNED_OUT = "You are signed out. Sign in, then try again. No money moved.";
+export const BUSY_ELSEWHERE = "Another order is running in Owndex, maybe in another tab. Wait for it to finish, then try again. No money moved.";
 export const UNFINISHED = "We could not finish this order. Check your wallet before you buy or sell again.";
 export const NOT_SENT = "Another order from your wallet is still running, so we did not send this one. No money moved.";
 
@@ -110,26 +121,34 @@ function isPending(x: unknown): x is PendingSwap {
   );
 }
 
-/** The kept swap, or null. A broken entry reads as none. */
-export function readPending(store: Store | null): PendingSwap | null {
+/** The kept swap of `wallet`, or null. A broken entry, or an entry of another wallet, reads as none. */
+export function readPending(store: Store | null, wallet: string | null): PendingSwap | null {
+  if (!wallet) return null;
   try {
-    const parsed: unknown = JSON.parse(store?.getItem(PENDING_KEY) ?? "null");
-    return isPending(parsed) ? parsed : null;
+    const parsed: unknown = JSON.parse(store?.getItem(PENDING_KEY + wallet) ?? "null");
+    return isPending(parsed) && parsed.wallet === wallet ? parsed : null;
   } catch {
     return null;
   }
 }
 
-/** Keeps a signed swap. A full or blocked storage keeps nothing: the flow still runs, only a reload cannot resume it. */
-function keep(store: Store | null, swap: PendingSwap): void {
+/**
+ * Keeps a signed swap and returns the swap that is kept now. A kept swap with another `requestId` is never overwritten: it is
+ * returned instead, so the flow settles that one and never sends the new one. A full or blocked storage keeps nothing.
+ */
+function keep(store: Store | null, swap: PendingSwap): PendingSwap | null {
+  const kept = readPending(store, swap.wallet);
+  if (kept) return kept;
   try {
-    store?.setItem(PENDING_KEY, JSON.stringify(swap));
+    store?.setItem(PENDING_KEY + swap.wallet, JSON.stringify(swap));
   } catch {}
+  return readPending(store, swap.wallet);
 }
 
-function drop(store: Store | null): void {
+/** Deletes the kept swap of the wallet of `swap`, but only when it is this swap: another flow may have kept a newer one. */
+function drop(store: Store | null, swap: PendingSwap): void {
   try {
-    store?.removeItem(PENDING_KEY);
+    if (readPending(store, swap.wallet)?.requestId === swap.requestId) store?.removeItem(PENDING_KEY + swap.wallet);
   } catch {}
 }
 
@@ -162,13 +181,13 @@ async function settle(swap: PendingSwap, run: Run): Promise<void> {
     const r = await run.post<SwapResult>("/api/swap/execute", body, requestSignal(run, EXECUTE_TIMEOUT_MS));
     if (run.signal.aborted) return;
     if (r.ok && isResult(r.data)) {
-      drop(run.store);
+      drop(run.store, swap);
       run.onStep({ kind: "done", ok: r.data.status === "Success", signature: r.data.signature, swap: label });
       return;
     }
     const final = r.ok ? undefined : FINAL[r.error.code];
     if (final) {
-      drop(run.store);
+      drop(run.store, swap);
       run.onStep({ kind: "ended", message: final, swap: label });
       return;
     }
@@ -180,16 +199,12 @@ async function settle(swap: PendingSwap, run: Run): Promise<void> {
 }
 
 /**
- * Orders, asks the wallet to sign, keeps the signed swap, then settles it. The wallet must stay the same from the order to
- * the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing, and so does a
- * stop while the wallet signs.
+ * Orders for `wallet`, asks the wallet to sign, keeps the signed swap, then settles it. The wallet must stay the same from the
+ * order to the signature: a change stops the flow before anything is kept or sent. A refused signature keeps nothing, and so does
+ * a stop while the wallet signs. When another flow kept a swap of this wallet in the meantime, the new swap is never sent and
+ * the kept one is settled instead.
  */
-async function place(input: TradeInput, run: Run): Promise<void> {
-  const wallet = run.wallet().address;
-  if (!wallet) {
-    run.onStep({ kind: "error", message: SIGNED_OUT });
-    return;
-  }
+async function place(input: TradeInput, wallet: string, run: Run): Promise<void> {
   run.onStep({ kind: "ordering" });
   const body = { wallet, side: input.side, mint: input.mint, amount: input.amount };
   const order = await run.post<SignedOrder>("/api/swap/order", body, requestSignal(run, ORDER_TIMEOUT_MS));
@@ -216,46 +231,77 @@ async function place(input: TradeInput, run: Run): Promise<void> {
     return;
   }
   const swap: PendingSwap = { ...labelOf(input), requestId: order.data.requestId, signedTransaction: toBase64(signed), wallet };
-  keep(run.store, swap);
-  await settle(swap, run);
+  await settle(keep(run.store, swap) ?? swap, run);
 }
 
 /**
- * The trade flow of one page. Only one run at a time: a call while a run is going does nothing, so a double tap sends one order.
- * `start` settles a kept swap first and never orders while one is kept. `resume` settles a kept swap, as after a reload.
- * Each returns false when it did not run. `stop` ends the run now: its request is aborted, it says nothing more, and a kept
- * swap stays kept for a later resume. A stopped run does not block the next one.
+ * Runs `body` while this site holds the browser-wide lock `LOCK_NAME`, so two tabs never order or settle at the same time.
+ * With `wait` false it takes the lock only when it is free and returns false when it is not. With `wait` true it waits for the
+ * lock until `signal` aborts, so a run that is just stopping, or a run in another tab, delays a resume but does not cancel it.
+ * Without `navigator.locks` it runs at once, and only the lock of the trader guards the flow, in this tab.
+ */
+async function exclusive(locks: Locks | null, wait: boolean, signal: AbortSignal, body: () => Promise<void>): Promise<boolean> {
+  if (!locks) {
+    await body();
+    return true;
+  }
+  return locks.request(LOCK_NAME, wait ? { signal } : { ifAvailable: true }, async (lock) => {
+    if (!lock) return false;
+    await body();
+    return true;
+  });
+}
+
+/**
+ * The trade flow of one page. Only one run at a time in the whole browser: a second call of this trader while a run is going does
+ * nothing, so a double tap sends one order, and a `start` while another tab holds the lock shows `BUSY_ELSEWHERE` and orders nothing.
+ * Both act only on the kept swap of the signed-in wallet. `start` settles that kept swap first and never orders while one is kept.
+ * `resume` waits for the lock and settles that kept swap, as after a reload. Each returns false when it did not run. `stop` ends
+ * the run now: its request is aborted, it says nothing more, and a kept swap stays kept for a later resume. A stopped run does not
+ * block the next one.
  */
 export function createTrader(deps: TradeDeps): { start(input: TradeInput): Promise<boolean>; resume(): Promise<boolean>; stop(): void } {
-  let current: AbortController | null = null;
-  const guarded = async (body: (run: Run) => Promise<void>): Promise<boolean> => {
-    if (current && !current.signal.aborted) return false;
+  let current: { controller: AbortController; kind: "start" | "resume" } | null = null;
+  const guarded = async (kind: "start" | "resume", body: (run: Run) => Promise<void>): Promise<boolean> => {
+    if (current && !current.controller.signal.aborted) {
+      if (kind === "start" && current.kind === "resume") deps.onStep({ kind: "error", message: BUSY_ELSEWHERE });
+      return false;
+    }
     const controller = new AbortController();
-    current = controller;
+    current = { controller, kind };
     const { signal } = controller;
     const run: Run = { ...deps, signal, onStep: (step) => signal.aborted || deps.onStep(step) };
     try {
-      await body(run);
+      const ran = await exclusive(deps.locks, kind === "resume", signal, () => body(run));
+      if (!ran) run.onStep({ kind: "error", message: BUSY_ELSEWHERE });
+      return ran;
     } catch {
       run.onStep({ kind: "error", message: MESSAGES.INTERNAL });
+      return true;
     } finally {
-      if (current === controller) current = null;
+      if (current?.controller === controller) current = null;
     }
-    return true;
   };
   return {
     start: (input) =>
-      guarded((run) => {
-        const kept = readPending(run.store);
-        return kept ? settle(kept, run) : place(input, run);
+      guarded("start", async (run) => {
+        const wallet = run.wallet().address;
+        if (!wallet) return run.onStep({ kind: "error", message: SIGNED_OUT });
+        const kept = readPending(run.store, wallet);
+        await (kept ? settle(kept, run) : place(input, wallet, run));
       }),
     resume: () =>
-      guarded(async (run) => {
-        const kept = readPending(run.store);
+      guarded("resume", async (run) => {
+        const kept = readPending(run.store, run.wallet().address);
         if (kept) await settle(kept, run);
       }),
-    stop: () => current?.abort(),
+    stop: () => current?.controller.abort(),
   };
+}
+
+/** `navigator.locks`, or null when the browser has none. */
+export function browserLocks(): Locks | null {
+  return typeof navigator !== "undefined" && navigator.locks ? navigator.locks : null;
 }
 
 /** `localStorage`, or null when the browser has none or blocks it. */

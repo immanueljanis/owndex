@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { STATUS } from "../http.ts";
 import { MESSAGES, post } from "./api.ts";
 import {
+  BUSY_ELSEWHERE,
   EXECUTE_TIMEOUT_MS,
   MAX_TRIES,
   NOT_SENT,
@@ -18,6 +19,7 @@ import {
   readPending,
   sellAmount,
   sellPlan,
+  type Locks,
   type PendingSwap,
   type Store,
   type TradeInput,
@@ -68,7 +70,9 @@ function memoryStore(): Store & { map: Map<string, string> } {
  * `keptAtExecute` holds the kept requestId at the time of each execute call. `timeouts` holds the wait of each request, and
  * `timers` the controller of each such wait, to make it expire. A request whose signal is already aborted fails as a real fetch does.
  */
-function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: { onOrder?(w: Wallet): void; onSign?(w: Wallet): Promise<Uint8Array> } = {}) {
+type Options = { onOrder?(w: Wallet): void; onSign?(w: Wallet): Promise<Uint8Array>; onExecute?(): void; store?: ReturnType<typeof memoryStore>; locks?: Locks };
+
+function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: Options = {}) {
   const calls: Array<{ path: string; body: Record<string, string> }> = [];
   const steps: TradeStep[] = [];
   const sleeps: number[] = [];
@@ -76,7 +80,7 @@ function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: { onOr
   const keptAtExecute: Array<string | undefined> = [];
   const timeouts: number[] = [];
   const timers: AbortController[] = [];
-  const store = memoryStore();
+  const store = opts.store ?? memoryStore();
   const wallet: Wallet = {
     address: WALLET,
     signTransaction: async (tx: Uint8Array) => {
@@ -88,10 +92,11 @@ function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: { onOr
   const fetcher = (async (path: string, init?: RequestInit) => {
     const route = path === "/api/swap/order" ? "order" : "execute";
     calls.push({ path, body: JSON.parse(String(init?.body)) });
-    if (route === "execute") keptAtExecute.push(readPending(store)?.requestId);
+    if (route === "execute") keptAtExecute.push(readPending(store, WALLET)?.requestId);
     const list = answers[route] ?? [];
     const answer = list[Math.min(counts[route]++, list.length - 1)];
     if (route === "order") opts.onOrder?.(wallet);
+    if (route === "execute") opts.onExecute?.();
     if (init?.signal?.aborted) throw init.signal.reason;
     return answer(init ?? {});
   }) as typeof fetch;
@@ -99,6 +104,7 @@ function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: { onOr
     post: <T>(path: string, body: unknown, signal: AbortSignal) => post<T>(path, body, fetcher, signal),
     wallet: () => wallet,
     store,
+    locks: opts.locks ?? null,
     timeout: (ms: number) => {
       const timer = new AbortController();
       timeouts.push(ms);
@@ -113,6 +119,36 @@ function harness(answers: { order?: Answer[]; execute?: Answer[] }, opts: { onOr
 }
 
 const keptSwap: PendingSwap = { side: "buy", brand: "Coca-Cola", symbol: "KO", requestId: "req-kept", signedTransaction: SIGNED_B64, wallet: WALLET };
+
+const KEY = PENDING_KEY + WALLET;
+
+/**
+ * A lock manager like `navigator.locks` for one lock name: a request with `ifAvailable` gets null while the lock is held, any
+ * other request waits for it until its `signal` aborts.
+ */
+function lockManager(): Locks {
+  let held: Promise<void> | null = null;
+  return {
+    async request(_name, options, callback) {
+      while (held) {
+        if (options.ifAvailable) return callback(null);
+        const busy: Promise<void> = held;
+        await new Promise<void>((resolve, reject) => {
+          void busy.then(resolve);
+          options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+        });
+      }
+      let release!: () => void;
+      held = new Promise<void>((resolve) => (release = resolve));
+      try {
+        return await callback({});
+      } finally {
+        held = null;
+        release();
+      }
+    },
+  };
+}
 
 test("a buy orders, signs the order bytes, executes the signed bytes and ends with the signature", async () => {
   const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] });
@@ -138,7 +174,7 @@ test("a landed swap that failed on chain ends as done, not ok, and drops the kep
 
 test("a reload resumes execute with the kept requestId and sends no order", async () => {
   const h = harness({ execute: [json(200, { ...LANDED, requestId: "req-kept" })] });
-  h.store.setItem(PENDING_KEY, JSON.stringify(keptSwap));
+  h.store.setItem(KEY, JSON.stringify(keptSwap));
   assert.equal(await createTrader(h.deps).resume(), true);
   assert.equal(h.orders().length, 0);
   assert.deepEqual(h.executes().map((c) => c.body), [{ requestId: "req-kept", signedTransaction: SIGNED_B64 }]);
@@ -147,7 +183,7 @@ test("a reload resumes execute with the kept requestId and sends no order", asyn
 
 test("a new buy while a swap is kept settles the kept swap and never orders", async () => {
   const h = harness({ order: [json(200, ORDER)], execute: [json(200, { ...LANDED, requestId: "req-kept" })] });
-  h.store.setItem(PENDING_KEY, JSON.stringify(keptSwap));
+  h.store.setItem(KEY, JSON.stringify(keptSwap));
   await createTrader(h.deps).start(BUY);
   assert.equal(h.orders().length, 0);
   assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-kept"]);
@@ -187,7 +223,133 @@ test("an outcome still unknown after every try ends in unknown and keeps the swa
   assert.equal(h.executes().length, MAX_TRIES);
   assert.equal(h.orders().length, 1);
   assert.deepEqual(h.steps.at(-1), { kind: "unknown", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" } });
-  assert.equal(readPending(h.store)?.requestId, "req-1");
+  assert.equal(readPending(h.store, WALLET)?.requestId, "req-1");
+});
+
+test("two traders on one store and one browser lock: the second start orders nothing and says that another order runs", async () => {
+  const store = memoryStore();
+  const locks = lockManager();
+  const a = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] }, { store, locks });
+  const b = harness({ order: [json(200, { ...ORDER, requestId: "req-b" })], execute: [json(200, LANDED)] }, { store, locks });
+  const [ranA, ranB] = await Promise.all([createTrader(a.deps).start(BUY), createTrader(b.deps).start(BUY)]);
+  assert.deepEqual([ranA, ranB], [true, false]);
+  assert.equal(a.orders().length, 1);
+  assert.equal(b.calls.length, 0);
+  assert.deepEqual(b.steps, [{ kind: "error", message: BUSY_ELSEWHERE }]);
+  assert.equal(a.steps.at(-1)?.kind, "done");
+  assert.equal(store.map.size, 0);
+});
+
+test("without a browser lock, a second flow never overwrites the kept swap: it never sends its own swap and settles the kept one", async () => {
+  const store = memoryStore();
+  const a = harness({ order: [json(200, ORDER)], execute: [fail("OUTCOME_UNKNOWN", 409), json(200, LANDED)] }, { store });
+  const b = harness({ order: [json(200, { ...ORDER, requestId: "req-b" })], execute: [json(200, LANDED)] }, { store });
+  await Promise.all([createTrader(a.deps).start(BUY), createTrader(b.deps).start(BUY)]);
+  assert.equal(b.signed.length, 1);
+  assert.deepEqual(b.executes().map((c) => c.body.requestId), ["req-1"]);
+  assert.deepEqual(a.executes().map((c) => c.body.requestId), ["req-1", "req-1"]);
+  assert.deepEqual(b.keptAtExecute, ["req-1"]);
+  assert.equal(store.map.size, 0);
+});
+
+test("a settled swap drops only its own entry: a newer kept swap of the wallet stays", async () => {
+  const store = memoryStore();
+  const newer = { ...keptSwap, requestId: "req-newer" };
+  const h = harness(
+    { execute: [json(200, { ...LANDED, requestId: "req-kept" })] },
+    {
+      store,
+      onExecute: () => store.setItem(KEY, JSON.stringify(newer)),
+    },
+  );
+  store.setItem(KEY, JSON.stringify(keptSwap));
+  await createTrader(h.deps).resume();
+  assert.equal(h.steps.at(-1)?.kind, "done");
+  assert.deepEqual(readPending(store, WALLET), newer);
+});
+
+test("a final error drops only its own entry: a newer kept swap of the wallet stays", async () => {
+  const store = memoryStore();
+  const newer = { ...keptSwap, requestId: "req-newer" };
+  const h = harness({ execute: [fail("SWAP_PENDING", 409)] }, { store, onExecute: () => store.setItem(KEY, JSON.stringify(newer)) });
+  store.setItem(KEY, JSON.stringify(keptSwap));
+  await createTrader(h.deps).resume();
+  assert.equal(h.steps.at(-1)?.kind, "ended");
+  assert.deepEqual(readPending(store, WALLET), newer);
+});
+
+test("resume and start act only on the kept swap of the signed-in wallet; another wallet's swap is left alone and not shown", async () => {
+  const theirs = { ...keptSwap, wallet: OTHER, requestId: "req-theirs" };
+  const h = harness({ order: [json(200, ORDER)], execute: [json(200, LANDED)] });
+  h.store.setItem(PENDING_KEY + OTHER, JSON.stringify(theirs));
+  const trader = createTrader(h.deps);
+  assert.equal(await trader.resume(), true);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.steps, []);
+  await trader.start(BUY);
+  assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-1"]);
+  assert.deepEqual(readPending(h.store, OTHER), theirs);
+  h.wallet.address = null;
+  await trader.resume();
+  assert.equal(h.executes().length, 1);
+});
+
+test("a kept entry that lacks a field, or has a field of the wrong type, reads as none", () => {
+  const store = memoryStore();
+  store.setItem(KEY, JSON.stringify(keptSwap));
+  assert.deepEqual(readPending(store, WALLET), keptSwap);
+  for (const field of ["wallet", "brand", "symbol", "signedTransaction", "requestId", "side"] as const) {
+    const { [field]: _, ...without } = keptSwap;
+    store.setItem(KEY, JSON.stringify(without));
+    assert.equal(readPending(store, WALLET), null, `no ${field}`);
+    store.setItem(KEY, JSON.stringify({ ...keptSwap, [field]: 7 }));
+    assert.equal(readPending(store, WALLET), null, `${field} as a number`);
+  }
+  store.setItem(KEY, JSON.stringify({ ...keptSwap, side: "hold" }));
+  assert.equal(readPending(store, WALLET), null);
+});
+
+test("an entry of another wallet under this wallet's key reads as none", () => {
+  const store = memoryStore();
+  store.setItem(KEY, JSON.stringify({ ...keptSwap, wallet: OTHER }));
+  assert.equal(readPending(store, WALLET), null);
+});
+
+test("a resume waits for a run that is stopping, then settles the kept swap", async () => {
+  let called!: () => void;
+  const calling = new Promise<void>((resolve) => (called = resolve));
+  const h = harness({ execute: [hang(() => called()), json(200, { ...LANDED, requestId: "req-kept" })] }, { locks: lockManager() });
+  h.store.setItem(KEY, JSON.stringify(keptSwap));
+  const trader = createTrader(h.deps);
+  const first = trader.resume();
+  await calling;
+  trader.stop();
+  assert.equal(await trader.resume(), true);
+  await first;
+  assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-kept", "req-kept"]);
+  assert.equal(h.steps.at(-1)?.kind, "done");
+  assert.equal(h.store.map.size, 0);
+});
+
+test("a start while a resume of the same trader waits for the lock says that another order runs and orders nothing", async () => {
+  let called!: () => void;
+  const calling = new Promise<void>((resolve) => (called = resolve));
+  const locks = lockManager();
+  const store = memoryStore();
+  const other = harness({ execute: [hang(() => called())] }, { store, locks });
+  const h = harness({ order: [json(200, ORDER)] }, { store, locks });
+  store.setItem(KEY, JSON.stringify(keptSwap));
+  const otherTrader = createTrader(other.deps);
+  const otherRun = otherTrader.resume();
+  await calling;
+  const trader = createTrader(h.deps);
+  const waiting = trader.resume();
+  assert.equal(await trader.start(BUY), false);
+  assert.deepEqual(h.steps, [{ kind: "error", message: BUSY_ELSEWHERE }]);
+  assert.equal(h.orders().length, 0);
+  trader.stop();
+  otherTrader.stop();
+  await Promise.all([waiting, otherRun]);
 });
 
 test("a double tap sends one order", async () => {
@@ -269,9 +431,9 @@ test("every error code of execute is final, stops the loop or is retried, as pin
   for (const code of codes) {
     const first = code === "NETWORK" ? offline : fail(code, STATUS[code as keyof typeof STATUS]);
     const h = harness({ execute: [first, json(200, { ...LANDED, requestId: "req-kept" })] });
-    h.store.setItem(PENDING_KEY, JSON.stringify(keptSwap));
+    h.store.setItem(KEY, JSON.stringify(keptSwap));
     await createTrader(h.deps).resume();
-    const seen = h.executes().length === 2 ? "retry" : readPending(h.store) ? "stop" : "final";
+    const seen = h.executes().length === 2 ? "retry" : readPending(h.store, WALLET) ? "stop" : "final";
     const pinned = FINAL_CODES.includes(code) ? "final" : STOP_CODES.includes(code) ? "stop" : "retry";
     assert.equal(seen, pinned, code);
     if (pinned === "stop") assert.deepEqual(h.steps.at(-1), { kind: "unknown", swap: { side: "buy", brand: "Coca-Cola", symbol: "KO" } }, code);
@@ -329,7 +491,7 @@ test("stop aborts the running execute, says nothing more, keeps the swap and let
   assert.equal(h.steps.length, seen);
   assert.equal(h.executes().length, 1);
   assert.equal(h.sleeps.length, 0);
-  assert.equal(readPending(h.store)?.requestId, "req-1");
+  assert.equal(readPending(h.store, WALLET)?.requestId, "req-1");
   assert.equal(await trader.resume(), true);
   assert.deepEqual(h.executes().map((c) => c.body.requestId), ["req-1", "req-1"]);
   assert.equal(h.steps.at(-1)?.kind, "done");
@@ -355,12 +517,14 @@ test("a stop while the wallet signs keeps nothing and sends nothing", async () =
 
 test("a broken kept entry reads as none", () => {
   const store = memoryStore();
-  assert.equal(readPending(store), null);
-  store.setItem(PENDING_KEY, "{not json");
-  assert.equal(readPending(store), null);
-  store.setItem(PENDING_KEY, JSON.stringify({ ...keptSwap, requestId: "bad id!" }));
-  assert.equal(readPending(store), null);
-  assert.equal(readPending(null), null);
+  assert.equal(readPending(store, WALLET), null);
+  store.setItem(KEY, "{not json");
+  assert.equal(readPending(store, WALLET), null);
+  store.setItem(KEY, JSON.stringify({ ...keptSwap, requestId: "bad id!" }));
+  assert.equal(readPending(store, WALLET), null);
+  assert.equal(readPending(null, WALLET), null);
+  store.setItem(KEY, JSON.stringify(keptSwap));
+  assert.equal(readPending(store, null), null);
 });
 
 test("a sell sends the raw units of the part, rounded down, and all of it for 100%", () => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BestResult } from "../../../lib/best.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { post } from "../../../lib/client/api.ts";
-import { browserStore, buyPlan, createTrader, readPending, sellPlan, type TradePlan, type TradeStep } from "../../../lib/client/trade.ts";
+import { browserLocks, browserStore, buyPlan, createTrader, readPending, sellPlan, type TradePlan, type TradeStep } from "../../../lib/client/trade.ts";
 import { useWallet } from "../../../lib/client/wallet.tsx";
 
 /**
@@ -45,8 +45,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * The buy and sell flow of a brand page. A signed-out user is asked to sign in. A signed-in user gets the confirm sheet, then the
- * order, the wallet signature and the execute calls of `createTrader`. On mount it resumes a swap that a reload left, and while
- * one is kept a new buy or sell shows that swap instead of a new order. An unmount stops the run. `onTraded` runs when a swap lands.
+ * order, the wallet signature and the execute calls of `createTrader`. Once the wallet is ready, it resumes the swap that a reload
+ * left for the signed-in wallet, and while one is kept a new buy or sell shows that swap instead of a new order. A swap of another
+ * wallet is left alone and not shown. A sign-out, a wallet change or an unmount stops the run and hides the sheet; the kept swap
+ * stays for later. `onTraded` runs when a swap lands.
  */
 export function useTrade(brand: { name: string; symbol: string }, onTraded: () => void): Trade {
   const wallet = useWallet();
@@ -56,11 +58,13 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   });
   const [plan, setPlan] = useState<TradePlan | null>(null);
   const [step, setStep] = useState<TradeStep | null>(null);
+  const [store] = useState(browserStore);
   const [trader] = useState(() =>
     createTrader({
       post: (path, body, signal) => post(path, body, fetch, signal),
       wallet: () => live.current.wallet,
-      store: browserStore(),
+      store,
+      locks: browserLocks(),
       timeout: (ms) => AbortSignal.timeout(ms),
       sleep,
       onStep: (next) => {
@@ -70,9 +74,13 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
     }),
   );
   useEffect(() => {
-    void trader.resume();
-    return () => trader.stop();
-  }, [trader]);
+    if (wallet.ready && wallet.address) void trader.resume();
+    return () => {
+      trader.stop();
+      setPlan(null);
+      setStep(null);
+    };
+  }, [trader, wallet.ready, wallet.address]);
 
   const signedIn = wallet.address !== null;
   const running = step?.kind === "ordering" || step?.kind === "signing" || step?.kind === "sending";
@@ -83,7 +91,7 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
       return;
     }
     if (running) return;
-    const kept = readPending(browserStore());
+    const kept = readPending(store, wallet.address);
     setPlan(kept ? null : next);
     setStep(kept ? { kind: "unknown", swap: kept } : next ? null : { kind: "error", message: fallback });
   };
