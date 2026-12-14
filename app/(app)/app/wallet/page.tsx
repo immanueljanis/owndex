@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
+import { SignInButton } from "../../../../components/app/SignInButton.tsx";
 import { amount, shortAddress, usd } from "../../../../lib/client/format.ts";
 import { useWallet } from "../../../../lib/client/wallet.tsx";
 import { useWalletView, type WalletViewState } from "../../../../lib/client/wallet-view.ts";
@@ -113,9 +114,7 @@ export default function WalletPage() {
         </span>
         <h1>Your wallet</h1>
         <p className="sub">Sign in only to buy, sell and see what you own. You can scan and read answers without it.</p>
-        <button className="btn" onClick={wallet.signIn}>
-          Sign in
-        </button>
+        <SignInButton className="btn">Sign in</SignInButton>
       </section>
     );
   }

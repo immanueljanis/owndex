@@ -6,7 +6,7 @@ import { browserLocks, browserStore, buyPlan, createTrader, orderOf, readPending
 import { useWallet } from "../../../lib/client/wallet.tsx";
 
 /**
- * What the order panel and the trade sheet use. `usd` is the checked decimal text of an amount inside the buy limits that
+ * What the order panel and the trade sheet use. `canSignIn` is false when the app has no sign-in service. `usd` is the checked decimal text of an amount inside the buy limits that
  * `/api/brand/{id}` sends, and `best` is the answer for that same amount, with a best pick, which arrived at `quotedAt`. `fraction`
  * is the `fraction` of one of the `sellOptions` of `holding`. `plan` is the order on the confirm sheet and `step` is where its flow is; the sheet shows while
  * either one is set. `running` is true while a request or the wallet runs: Confirm does nothing. `closable` is false while the
@@ -14,6 +14,7 @@ import { useWallet } from "../../../lib/client/wallet.tsx";
  */
 export type Trade = {
   signedIn: boolean;
+  canSignIn: boolean;
   onBuy(usd: string, best: BestResult, quotedAt: number): void;
   onSell(fraction: number, holding: Holding): void;
   plan: TradePlan | null;
@@ -101,6 +102,7 @@ export function useTrade(brand: { name: string; symbol: string }, onTraded: () =
   };
   return {
     signedIn,
+    canSignIn: wallet.canSignIn,
     onBuy: (usd, best, quotedAt) => open(buyPlan(usd, best, brand, quotedAt), NO_PRICE),
     onSell: (fraction, holding) => open(sellPlan(fraction, holding, brand, Date.now()), SELL_TOO_SMALL),
     plan,

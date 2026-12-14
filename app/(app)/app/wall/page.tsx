@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
+import { SignInButton } from "../../../../components/app/SignInButton.tsx";
 import { ShareWall } from "../../../../components/app/wall/ShareWall.tsx";
 import { amount, usd } from "../../../../lib/client/format.ts";
 import { useScans } from "../../../../lib/client/scans.ts";
@@ -81,7 +82,7 @@ function Failed({ message, onRetry }: { message: string; onRetry(): void }) {
   );
 }
 
-function Empty({ signedIn, onSignIn }: { signedIn: boolean; onSignIn(): void }) {
+function Empty({ signedIn }: { signedIn: boolean }) {
   return (
     <section className="fade wall-empty">
       <span className="lg xl" aria-hidden="true">
@@ -96,11 +97,7 @@ function Empty({ signedIn, onSignIn }: { signedIn: boolean; onSignIn(): void }) 
       <Link className="btn" href="/app">
         Scan a brand
       </Link>
-      {!signedIn && (
-        <button className="btn line" onClick={onSignIn}>
-          Sign in
-        </button>
-      )}
+      {!signedIn && <SignInButton className="btn line">Sign in</SignInButton>}
     </section>
   );
 }
@@ -117,7 +114,7 @@ export default function WallPage() {
   const signedIn = wallet.address !== null;
   const wall = buildWall(scans, state.status === "ready" ? state.wallet : null);
   const kind = wallKind(signedIn, wall);
-  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} onSignIn={wallet.signIn} />;
+  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} />;
 
   return (
     <section className="fade">
@@ -134,7 +131,7 @@ export default function WallPage() {
       {kind === "signed-out" && (
         <div className="wh-sign wall-sign">
           <span>You are not signed in, so we cannot tell which of these you own.</span>
-          <button onClick={wallet.signIn}>Sign in to see what you own</button>
+          <SignInButton>Sign in to see what you own</SignInButton>
         </div>
       )}
       {signedIn && (
