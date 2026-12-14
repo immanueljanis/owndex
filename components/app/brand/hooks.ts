@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import type { BestResult } from "../../../lib/best.ts";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import type { WalletView, Holding } from "../../../lib/wallet.ts";
 import { api, type ApiError } from "../../../lib/client/api.ts";
 import { holdingFor } from "../../../lib/client/order-view.ts";
 
-export type BrandState = { status: "loading" } | { status: "ok"; brand: BrandData } | { status: "error"; error: ApiError };
+export type BrandState = { status: "loading" } | { status: "ok"; brand: BrandResponse } | { status: "error"; error: ApiError };
 
 const LOADING: BrandState = { status: "loading" };
 
@@ -15,7 +15,7 @@ export function useBrand(id: string): { state: BrandState; retry(): void } {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    api<BrandData>(`/api/brand/${encodeURIComponent(id)}`).then((r) => {
+    api<BrandResponse>(`/api/brand/${encodeURIComponent(id)}`).then((r) => {
       if (live) setState(r.ok ? { status: "ok", brand: r.data } : { status: "error", error: r.error });
     });
     return () => {

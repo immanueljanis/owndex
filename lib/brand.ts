@@ -44,6 +44,28 @@ export type BrandData = {
   attribution: typeof ATTRIBUTION;
 };
 
+/**
+ * The figures behind the five answers of the brand page. They hold numbers, times in milliseconds and flags only, so the client
+ * only words them.
+ * `change`: the 24 hour, 7 day and year changes in percent. A change with no finite value is null. `year.sinceTs` is null for a
+ * full year. For a chart shorter than one year it is the time of the first chart point, and `year.pct` is the change since then.
+ * `ifBought`: what `stakeUsd` put in at `sinceTs` (null means one year ago) is worth now (`valueUsd`), and `up` when that is at
+ * least the stake. It is null when the chart gives no start price above 0 or no finite price now.
+ * `easy`: the liquidity level from 0 (nothing to trade) to 3 (easy), and the USD ready to trade on Solana. A brand that no version
+ * can trade is level 0 whatever its pool. `reserveUsd` is null at level 0.
+ * `people`: the holders on Solana, the change in holders over 7 days, and the 24 hour perps volume in USD. `holdersChange7d` is
+ * null without a holder or without a count 7 days back. `perpsVolume24hUsd` is null unless it is above 0.
+ */
+export type BrandAnswers = {
+  change: { day: number | null; week: number | null; year: { pct: number; sinceTs: number | null } | null };
+  ifBought: { stakeUsd: number; valueUsd: number; up: boolean; sinceTs: number | null } | null;
+  easy: { level: 0 | 1 | 2 | 3; reserveUsd: number | null };
+  people: { holders: number | null; holdersChange7d: number | null; perpsVolume24hUsd: number | null };
+};
+
+/** The body of `GET /api/brand/{id}`: the brand data and the figures of its five answers. */
+export type BrandResponse = BrandData & { answers: BrandAnswers };
+
 type Chart = Array<[number, number]>;
 type Raw = Record<string, any>;
 type Listed = { coinId: string; issuer: string; mint: string };
@@ -52,6 +74,8 @@ const BRAND_TTL_MS = 60 * 1000;
 const PROBE_TTL_MS = 60 * 1000;
 const FAILED_PROBE_TTL_MS = 10 * 1000;
 const QUOTE_PROBE_AMOUNT = 1000000n;
+const STAKE_USD = 10;
+const EASY_LEVEL = { easy: 3, ok: 2, hard: 1, none: 0 } as const;
 
 /**
  * Maps the USD reserve of a pool to the Owndex liquidity level.
@@ -272,4 +296,55 @@ export async function getBrandMarket(id: string, deps: Partial<Omit<BrandDeps, "
   const resolved = { fetch: deps.fetch, now: deps.now ?? Date.now, loadRwaList: deps.loadRwaList ?? loadRwaEntries };
   const brand = await cached(`brand:${id}`, BRAND_TTL_MS, () => loadBrand(id, resolved));
   return { ...brand, versions: brand.versions.map((v) => ({ ...v })) };
+}
+
+function finite(n: number | null): number | null {
+  return n !== null && Number.isFinite(n) ? n : null;
+}
+
+/**
+ * The year change: the 1 year change when it exists, else, for a chart shorter than one year, the change since its first point.
+ */
+function yearChange(brand: Pick<BrandData, "price" | "ifBought">): BrandAnswers["change"]["year"] {
+  const pct = finite(brand.price.change1yPct);
+  if (pct !== null) return { pct, sinceTs: null };
+  const from = brand.ifBought;
+  if (from && from.sinceFirstPoint && from.fromUsd > 0 && Number.isFinite(from.nowUsd)) {
+    return { pct: (from.nowUsd / from.fromUsd - 1) * 100, sinceTs: from.fromTs };
+  }
+  return null;
+}
+
+function ifBoughtAnswer(from: IfBought | null): BrandAnswers["ifBought"] {
+  if (!from || !(from.fromUsd > 0) || !Number.isFinite(from.nowUsd) || from.nowUsd < 0) return null;
+  const valueUsd = (STAKE_USD * from.nowUsd) / from.fromUsd;
+  return { stakeUsd: STAKE_USD, valueUsd, up: valueUsd >= STAKE_USD, sinceTs: from.sinceFirstPoint ? from.fromTs : null };
+}
+
+function peopleAnswer(people: BrandData["people"]): BrandAnswers["people"] {
+  const holders = finite(people.holders);
+  const before = finite(people.holders7dAgo);
+  const volume = people.perpsVolume24hUsd;
+  return {
+    holders,
+    holdersChange7d: holders !== null && holders > 0 && before !== null ? holders - before : null,
+    perpsVolume24hUsd: volume !== null && volume > 0 ? volume : null,
+  };
+}
+
+/** Computes the figures of the five answers from the data of a brand. See {@link BrandAnswers} for each rule. */
+export function brandAnswers(brand: BrandData): BrandAnswers {
+  const level = brand.tradable ? EASY_LEVEL[brand.liquidity.level] : 0;
+  const reserveUsd = brand.liquidity.reserveUsd;
+  return {
+    change: { day: finite(brand.price.change24hPct), week: finite(brand.price.change7dPct), year: yearChange(brand) },
+    ifBought: ifBoughtAnswer(brand.ifBought),
+    easy: { level, reserveUsd: level > 0 && reserveUsd > 0 ? reserveUsd : null },
+    people: peopleAnswer(brand.people),
+  };
+}
+
+/** The body of `GET /api/brand/{id}`: the brand as `getBrand` gives it, with its answers. */
+export function brandResponse(brand: BrandData): BrandResponse {
+  return { ...brand, answers: brandAnswers(brand) };
 }

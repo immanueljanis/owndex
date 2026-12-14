@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import type { ApiError } from "../../../lib/client/api.ts";
 import { checkAmount } from "../../../lib/client/order-view.ts";
 import { pct, usd } from "../../../lib/client/format.ts";
@@ -48,7 +48,7 @@ function Problem({ error, retry }: { error: ApiError; retry(): void }) {
   );
 }
 
-function Loaded({ brand }: { brand: BrandData }) {
+function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
   const best = useBest(brand.id, brand.tradable, checkAmount(text).usd);

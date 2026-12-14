@@ -74,7 +74,7 @@ The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each 
 | Method | Path | Returns | Limit per IP |
 | --- | --- | --- | --- |
 | GET | `/api/search?q=` | Up to 8 tokenized stocks and ETFs whose name or symbol matches `q` (1 to 60 characters). | 120 per minute |
-| GET | `/api/brand/{id}` | The data of one brand. It holds the price and changes, the 1 year chart, the "if you bought" figure and every Solana version with its pool size. It also holds the liquidity level, holders, perps volume and a `tradable` flag. Jupiter decides `tradable`. | Shared limits only |
+| GET | `/api/brand/{id}` | The data of one brand. It holds the price and changes, the 1 year chart, the "if you bought" figure and every Solana version with its pool size. It also holds the liquidity level, holders, perps volume and a `tradable` flag. Jupiter decides `tradable`. `answers` holds the figures of the five answers of the brand page. See [Computed fields](#computed-fields). | Shared limits only |
 | GET | `/api/landing` | One card per landing brand: `{ cards: { ko, aapl, mcd, nflx, sbux, meta, spot, nke, tsla, googl, nvda }, attribution }`. Each card holds the id, name, symbol, price, 24 hour and 1 year change, a 52-point 1 year line and the liquidity level. A brand that fails, has no price or takes longer than 3.5 seconds is `null`. It reads CoinGecko only, with no Jupiter quote. Each card is kept on its own for 5 minutes, or for 30 seconds when it is `null`. | 120 per minute |
 | GET | `/api/best/{id}?usd=` | The Solana version that gives the most shares for `usd`, the other versions and the saving. `usd` is a plain decimal from 1 to 10000 with at most 6 decimals, the same rule as the buy amount of a swap order. Text such as `1e1`, `0x10` or `.5` gives `INVALID_INPUT`, and the server checks it before any upstream call. | Shared limits only |
 | GET | `/api/wallet/{address}` | The tokenized stocks of a Solana wallet with value and profit or loss, the total in USD and the USDC balance. Each holding has `uiAmount`, `rawAmount`, `decimals` and `shares`. `uiAmount` counts tokens (`rawAmount / 10^decimals`), not shares. `rawAmount` is the whole number of token units as text. It is a snapshot from the CoinGecko indexer, up to 30 seconds old (the cache time of this route) plus the lag of the indexer, so it can differ from the live balance. For an exact "Sell 100%", the client reads the balance of the token account from its own wallet RPC and sends that as `amount`. A sell order that sends a stale `rawAmount` can fail or leave a small rest. `shares` is `rawAmount / 10^decimals` times the scaled UI multiplier of the mint, with the decimals read from the mint on chain, not the float balance of CoinGecko. It is `null` when the mint read fails or the decimals of the mint differ from `decimals`. | 30 per minute |
@@ -85,6 +85,21 @@ The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each 
 | POST | `/api/swap/execute` | The result of the swap after the server sends the signed transaction to Jupiter. Body: `{ requestId, signedTransaction }`. | 120 per minute |
 
 Every success body is the data object. Every body that holds CoinGecko data has `"attribution": "Data by CoinGecko"`.
+
+### Computed fields
+
+The server computes every number and rule that a screen shows. The web client only formats and words these fields.
+
+`answers` of `/api/brand/{id}` holds numbers, times in milliseconds and flags only:
+
+| Field | Type | Rule |
+| --- | --- | --- |
+| `answers.change.day` | number or null | The 24 hour change in percent. Null when it is not a finite number. |
+| `answers.change.week` | number or null | The 7 day change in percent. Null when it is not a finite number. |
+| `answers.change.year` | `{ pct, sinceTs }` or null | The 1 year change in percent, with `sinceTs: null`. A chart shorter than one year gives the change since its first point, and `sinceTs` is the time of that point. Null when neither exists. |
+| `answers.ifBought` | `{ stakeUsd, valueUsd, up, sinceTs }` or null | What `stakeUsd` (10 USD) put in one year ago (`sinceTs: null`) or at the first chart point (`sinceTs`) is worth now. `up` is true when `valueUsd` is at least `stakeUsd`. Null when the chart has no start price above 0 or no finite price now. |
+| `answers.easy` | `{ level, reserveUsd }` | `level` is 3 (easy), 2 (ok), 1 (hard) or 0 (nothing to trade). A brand that no version can trade is level 0 whatever its pool. `reserveUsd` is the USD in the most liquid pool, and null at level 0. |
+| `answers.people` | `{ holders, holdersChange7d, perpsVolume24hUsd }` | `holders` is the holder count on Solana or null. `holdersChange7d` is the change over 7 days, null without a holder or without a count 7 days back. `perpsVolume24hUsd` is null unless it is above 0. |
 
 Every error has the same body:
 

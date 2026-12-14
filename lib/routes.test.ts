@@ -1,6 +1,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { brandAnswers } from "./brand.ts";
 import { clearCache } from "./cache.ts";
 import { DAY_MS } from "./parse.ts";
 import { clearRateLimits, rateLimit } from "./rate-limit.ts";
@@ -234,4 +235,14 @@ test("search, brand and best send Cache-Control: no-store on a 200 answer too", 
     assert.equal(res.headers.get("cache-control"), "no-store");
     assert.equal((await res.json()).attribution, "Data by CoinGecko");
   }
+});
+
+test("brand sends the answers computed from the brand data of the same body", async () => {
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => answerFor(input)) as typeof fetch;
+  const res = await brand(get("/api/brand/coca-cola", from("203.0.113.14")), paramsOf({ id: "coca-cola" }));
+  const { answers, ...data } = await res.json();
+  assert.equal(res.status, 200);
+  assert.deepEqual(answers, brandAnswers(data));
+  assert.equal(answers.easy.level, 3);
+  assert.equal(answers.ifBought?.stakeUsd, 10);
 });

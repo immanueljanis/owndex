@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
 import { SELL_FRACTIONS, checkAmount, cleanAmount, sellPlan } from "../../../lib/client/order-view.ts";
@@ -10,7 +10,7 @@ import { useTrade } from "./useTrade.ts";
 
 const QUICK_AMOUNTS = [1, 5, 10];
 
-type Props = { brand: BrandData; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
+type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
 
 function Fee() {
   return (
@@ -88,7 +88,7 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   );
 }
 
-function SellForm({ brand, holding }: { brand: BrandData; holding: Holding }) {
+function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }) {
   const trade = useTrade();
   const [fraction, setFraction] = useState<number>(1);
   const plan = sellPlan(holding, fraction);
