@@ -227,7 +227,7 @@ The daily budgets (`AI_DAILY_CAP`, `NEWS_DAILY_CAP`, `ASK_DAILY_CAP`) count requ
 
 - DeepSeek does not enforce structured output. It does not support `output_config.format`, and it does not enforce the `input_schema` of a client tool. Thus the server checks the shape of each tool input itself: `toDetection` in `lib/detect.ts` and `toItems` in `lib/news.ts`. A stop other than `tool_use`, a missing tool call, a missing field or a field of the wrong type gives the empty detection (all fields null, confidence 0). A news item of the wrong shape is dropped.
 - News web search depends on the DeepSeek support of `web_search_20250305`. The DeepSeek docs show that tool with thinking disabled and as the only tool of the request. News also declares the client tool `report_news`, and the docs do not show a server tool and a client tool in one request. When DeepSeek refuses the request or ends it without the `report_news` call, news gives the CoinGecko items only, or answers `UPSTREAM_ERROR` or an empty list without them.
-- DeepSeek does not document the `pause_turn` stop reason. The news code keeps its one continuation for an endpoint that sends it.
+- DeepSeek does not document the `pause_turn` stop reason. News makes one model call per uncached brand and sends no continuation. A stop without a `report_news` call gives no web items.
 
 ## How Solana is used
 
@@ -341,7 +341,7 @@ The API has one route table, `server/app.ts`. The API service serves it with `se
    2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret and no `DATABASE_URL`.
    3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
 6. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
-7. The web service waits up to 300 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two model requests of up to 90 seconds each, after its CoinGecko reads and budget checks.
+7. The web service waits up to 300 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news sends one model request of up to 90 seconds, after its CoinGecko reads and budget checks.
 8. The API server stops no running request: it has no socket idle timeout. Its `requestTimeout` of 200 seconds limits only the time to receive a request. It never closes an idle keep-alive connection (`keepAliveTimeout` is 0). The web proxy keeps idle sockets in a pool with no time limit, so an idle close by the API could meet a request that the proxy sends on that socket. The pool keeps at most 64 idle sockets per web replica.
 9. On SIGTERM or SIGINT, the API server stops taking connections and lets each running request finish for up to 8 seconds, inside Docker's default stop timeout of 10 seconds. Then it closes the connections that are left and exits. It does not close the PostgreSQL pool: the process exit ends its connections. An error that no code catches is logged with its name only, and the process keeps running, as it did under `next start`.
 10. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.

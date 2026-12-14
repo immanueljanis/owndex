@@ -41,7 +41,6 @@ const MAX_COIN_IDS = 3;
 const MAX_RELATED_COINS = 3;
 const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
 const DEFAULT_NEWS_DAILY_CAP = 200;
-const MAX_REQUESTS = 2;
 const MAX_ITEMS = 3;
 const MAX_TEXT_LENGTH = 200;
 const MAX_URL_LENGTH = 2048;
@@ -156,52 +155,45 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
 }
 
 /**
- * Asks the model for `wanted` news items about one company: at most one request plus one `pause_turn` continuation, each after the key
- * check and one budget unit. A continuation sends the paused assistant content back unchanged, with no new user text,
- * and the container of the paused turn when it has one. DeepSeek does not document `pause_turn` (its documented stop
- * reasons are `end_turn`, `max_tokens`, `refusal` and `tool_use`), so the continuation stays only for an endpoint that
- * sends it. Thinking is disabled, because the DeepSeek docs show web search with thinking disabled. `tool_choice` is
- * left at `auto`, which DeepSeek supports in both modes. Any end other than `tool_use` gives no items and logs the stop
- * reason only. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
+ * Asks the model for `wanted` news items about one company in one request, after the key check and one budget unit.
+ * Thinking is disabled, because the DeepSeek docs show web search with thinking disabled. `tool_choice` is left at
+ * `auto`, which DeepSeek supports in both modes. A `report_news` call is read whatever the stop reason, except
+ * `refusal` and `max_tokens` (its input can be cut), because an OpenAI-style layer can end a tool call with `end_turn`.
+ * Any other stop without a `report_news` call gives no items and logs the stop reason only. DeepSeek does not document
+ * `pause_turn`, so it gets no continuation. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
 async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
   requireEnv("AI_API_KEY");
   const client = injected ?? aiClient();
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
   const today = new Date().toISOString().slice(0, 10);
-  let messages: Anthropic.MessageParam[] = [
-    { role: "user", content: `Find up to ${wanted} news ${wanted === 1 ? "item" : "items"} from the last 30 days about ${entry.name} (stock ticker ${entry.symbol}). Today is ${today}.` },
-  ];
-  let container: string | undefined;
-  const results = new Map<string, SearchResult>();
-  for (let request = 1; ; request++) {
-    await spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
-    const response = await createMessage(
-      client,
-      {
-        model,
-        max_tokens: MAX_TOKENS,
-        ...(container ? { container } : {}),
-        thinking: { type: "disabled" },
-        output_config: { effort: "low" },
-        system: PROMPT,
-        tools: TOOLS,
-        messages,
-      },
-      REQUEST_TIMEOUT_MS,
-    ).catch((err: unknown) => {
-      console.error(`news: request failed, status ${errorStatus(err)}`);
-      throw new AppError("UPSTREAM_ERROR", "News request failed");
-    });
-    collectResults(response.content, results);
-    if (response.stop_reason === "tool_use") return toItems(response.content, results, wanted, knownUrls);
-    if (response.stop_reason !== "pause_turn" || request === MAX_REQUESTS) {
-      console.error(`news: no usable answer, stop_reason ${response.stop_reason}`);
-      return [];
-    }
-    messages = [...messages, { role: "assistant", content: response.content }];
-    container = response.container?.id ?? container;
+  await spendAiBudget("news", "NEWS_DAILY_CAP", DEFAULT_NEWS_DAILY_CAP);
+  const response = await createMessage(
+    client,
+    {
+      model,
+      max_tokens: MAX_TOKENS,
+      thinking: { type: "disabled" },
+      output_config: { effort: "low" },
+      system: PROMPT,
+      tools: TOOLS,
+      messages: [
+        { role: "user", content: `Find up to ${wanted} news ${wanted === 1 ? "item" : "items"} from the last 30 days about ${entry.name} (stock ticker ${entry.symbol}). Today is ${today}.` },
+      ],
+    },
+    REQUEST_TIMEOUT_MS,
+  ).catch((err: unknown) => {
+    console.error(`news: request failed, status ${errorStatus(err)}`);
+    throw new AppError("UPSTREAM_ERROR", "News request failed");
+  });
+  const cut = response.stop_reason === "refusal" || response.stop_reason === "max_tokens";
+  if (cut || !response.content.some((block) => block.type === "tool_use" && block.name === REPORT_TOOL)) {
+    console.error(`news: no usable answer, stop_reason ${response.stop_reason}`);
+    return [];
   }
+  const results = new Map<string, SearchResult>();
+  collectResults(response.content, results);
+  return toItems(response.content, results, wanted, knownUrls);
 }
 
 /**
@@ -333,10 +325,8 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * An id that is not in the cached RWA list throws NOT_FOUND before any other call, so cache keys come only from that list.
  * A failed RWA list load throws its error (for example UPSTREAM_ERROR) and calls nothing else.
  * Cost model: a cache miss makes up to 6 CoinGecko calls (2 per version coin id). With 3 CoinGecko items it makes no
- * model call, needs no AI_API_KEY and spends no `news` or `ai` unit. Otherwise it makes one model call with up to
- * 3 paid web searches. A `pause_turn` adds at most one continuation call, and `max_uses` counts per call, so the worst
- * case is 2 calls and 6 searches. Each call spends one `news` and one `ai` budget unit. When the continuation finds a
- * budget used up, it throws BUSY and the paid first call is lost.
+ * model call, needs no AI_API_KEY and spends no `news` or `ai` unit. Otherwise it makes exactly one model call with up
+ * to 3 paid web searches, and that call spends one `news` and one `ai` budget unit.
  * A full answer, an empty list included, is cached for 6 hours per brand. An answer with CoinGecko items after a model
  * failure, and any answer built while a CoinGecko read failed (a coin id that CoinGecko does not know is no failure), is cached for
  * 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.

@@ -96,13 +96,13 @@ after(() => {
   clearRateLimits();
 });
 
-function message(stopReason: string, content: unknown[], container: { id: string } | null = null) {
+function message(stopReason: string, content: unknown[]) {
   return {
     id: "msg_test",
     type: "message",
     role: "assistant",
     model: "deepseek-flash",
-    container,
+    container: null,
     content,
     stop_reason: stopReason,
     stop_details: stopReason === "refusal" ? { type: "refusal", category: null, explanation: null } : null,
@@ -761,7 +761,7 @@ test("getNews ignores a report that is not a list of url and reason pairs, anoth
     "news: kept 0 of 0 reported items",
     "news: kept 0 of 0 reported items",
     "news: kept 0 of 5 reported items",
-    "news: kept 0 of 0 reported items",
+    "news: no usable answer, stop_reason tool_use",
     "news: kept 0 of 1 reported items",
   ]);
 });
@@ -775,30 +775,19 @@ test("getNews logs nothing when it keeps every reported item or the report is em
   assert.equal(log.mock.callCount(), 0);
 });
 
-test("getNews continues a pause_turn once, unchanged, and keeps results from both responses", async (t) => {
+test("getNews makes one model call and reads the report_news call whatever the stop reason, except refusal and max_tokens", async (t) => {
   const log = t.mock.method(console, "error", () => {});
-  process.env.NEWS_DAILY_CAP = "2";
-  const paused = message("pause_turn", searched("srvtoolu_1", [result(URLS[0])]), { id: "container_1" });
-  const done = message("tool_use", [...searched("srvtoolu_2", [result(URLS[1])]), report([why(URLS[1]), why(URLS[0]), why(URLS[2])])]);
-  const { client, calls } = fakeClient(paused, done);
-  const { items } = await getNews("coca-cola", deps(client));
-  assert.deepEqual(items.map((item) => item.url), [URLS[1], URLS[0]]);
-  assert.equal(calls.length, 2);
-  assert.ok(!("container" in calls[0]));
-  assert.equal(calls[1].container, "container_1");
-  assert.equal(calls[0].messages.length, 1);
-  assert.deepEqual(calls[1].messages, [calls[0].messages[0], { role: "assistant", content: paused.content }]);
-  assert.deepEqual({ ...calls[1], messages: [], container: null }, { ...calls[0], messages: [], container: null });
-  await assert.rejects(getNews("starbucks", deps(fakeClient(done).client)), { code: "BUSY" });
-  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 2 of 3 reported items"]]);
-});
-
-test("getNews gives no items after a second pause_turn", async (t) => {
-  const log = t.mock.method(console, "error", () => {});
-  const paused = message("pause_turn", searched("srvtoolu_1", [result(URLS[0])]));
-  const { client, calls } = fakeClient(paused, paused, answer([result(URLS[0])], [why(URLS[0])]));
-  assert.deepEqual(await getNews("coca-cola", deps(client)), { items: [] });
-  assert.equal(calls.length, 2);
+  for (const stop of ["tool_use", "end_turn", "stop_sequence", "pause_turn"]) {
+    clearCache();
+    const { client, calls } = fakeClient(message(stop, [...searched("srvtoolu_1", [result(URLS[0])]), report([why(URLS[0])])]), answer([result(URLS[1])], [why(URLS[1])]));
+    assert.deepEqual((await getNews("coca-cola", deps(client))).items.map((item) => item.url), [URLS[0]], stop);
+    assert.equal(calls.length, 1, stop);
+    assert.ok(!("container" in calls[0]), stop);
+  }
+  clearCache();
+  const paused = fakeClient(message("pause_turn", searched("srvtoolu_1", [result(URLS[0])])), answer([result(URLS[0])], [why(URLS[0])]));
+  assert.deepEqual((await getNews("coca-cola", deps(paused.client))).items, []);
+  assert.equal(paused.calls.length, 1);
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: no usable answer, stop_reason pause_turn"]]);
 });
 
