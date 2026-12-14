@@ -55,7 +55,7 @@ function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard |
       <Spark values={card.series} width={200} height={42} color={up ? "#0B7A3E" : "#C0362C"} id={`fg-${f.slug}`} strokeWidth={1.8} />
       <span className="fc-f">
         <span>Past year</span>
-        <span>Data by CoinGecko</span>
+        <span>Data by CoinGecko API</span>
       </span>
       {cardKind(card) === "unsold" ? (
         <>

@@ -146,7 +146,7 @@ test("getBrand marks Coca-Cola tradable", async () => {
   assert.equal(brand.symbol, "KO");
   assert.match(brand.image ?? "", /^https:\/\/coin-images\.coingecko\.com\//);
   assert.equal(brand.tradable, true);
-  assert.equal(brand.attribution, "Data by CoinGecko");
+  assert.equal(brand.attribution, "Data by CoinGecko API");
   assert.deepEqual(brand.liquidity, { mint: KOX_MINT, reserveUsd: reserve, level: liquidityLevel(reserve) });
   assert.deepEqual(
     brand.versions.map((v) => [v.mint, v.tradable]),
@@ -568,7 +568,7 @@ function brandData(over: Partial<BrandData> = {}): BrandData {
     liquidity: { mint: "m", reserveUsd: 106928, level: "easy" },
     people: { holders: 7278, holders7dAgo: 7351, perpsVolume24hUsd: 2200000, perpsOpenInterestUsd: 9000000 },
     tradable: true,
-    attribution: "Data by CoinGecko",
+    attribution: "Data by CoinGecko API",
     ...over,
   };
 }

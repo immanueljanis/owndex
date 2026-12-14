@@ -9,7 +9,7 @@ function find(name: string) {
 }
 
 function good(body: object): Reply {
-  return { status: 200, cacheControl: "no-store", body: { ...body, attribution: "Data by CoinGecko" } };
+  return { status: 200, cacheControl: "no-store", body: { ...body, attribution: "Data by CoinGecko API" } };
 }
 
 const SEARCH_OK = { results: [{ id: "coca-cola" }, { id: "coca-cola-hbc" }] };
@@ -51,7 +51,7 @@ test("judge reports a Cache-Control value that is not no-store, or a missing one
 test("judge reports a missing or wrong attribution", () => {
   for (const attribution of [undefined, "Data by someone"]) {
     const reply: Reply = { status: 200, cacheControl: "no-store", body: { ...SEARCH_OK, attribution } };
-    assert.deepEqual(judge(find("search"), reply), ['attribution is not "Data by CoinGecko"']);
+    assert.deepEqual(judge(find("search"), reply), ['attribution is not "Data by CoinGecko API"']);
   }
 });
 
@@ -102,7 +102,7 @@ const PASSING: Record<string, object> = {
 const HOST = "http://smoke-host.test";
 
 function reply200(name: string, body: object = PASSING[name]): Response {
-  return new Response(JSON.stringify({ ...body, attribution: "Data by CoinGecko" }), {
+  return new Response(JSON.stringify({ ...body, attribution: "Data by CoinGecko API" }), {
     status: 200,
     headers: { "cache-control": "no-store" },
   });

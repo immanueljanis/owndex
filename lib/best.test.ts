@@ -61,7 +61,7 @@ test("pickBest uses the ui multiplier", async () => {
   assert.deepEqual(result.others.map((p) => p.mint), [MINT_B]);
   near(result.others[0].shares, 1.1);
   assert.equal(result.usd, 100);
-  assert.equal(result.attribution, "Data by CoinGecko");
+  assert.equal(result.attribution, "Data by CoinGecko API");
 });
 
 test("pickBest computes saveUsd from the reference price", async () => {

@@ -233,7 +233,7 @@ test("search, brand and best send Cache-Control: no-store on a 200 answer too", 
   for (const res of await Promise.all(calls)) {
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.equal((await res.json()).attribution, "Data by CoinGecko");
+    assert.equal((await res.json()).attribution, "Data by CoinGecko API");
   }
 });
 

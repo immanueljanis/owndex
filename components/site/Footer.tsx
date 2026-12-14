@@ -42,7 +42,7 @@ export function Footer() {
       <div className="ft2-bot">
         <span>© 2026 Owndex</span>
         <span>Not investment advice. Stock tokens are issued by third parties.</span>
-        <span className="ft2-cg">Data by CoinGecko</span>
+        <span className="ft2-cg">Data by CoinGecko API</span>
       </div>
       <div className="ft2-word" aria-hidden="true">
         Owndex
