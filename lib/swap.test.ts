@@ -2180,12 +2180,142 @@ test("a settle pass keeps an order younger than 90 seconds in the list on a fals
 });
 
 /**
+ * A second instance of the swap module on the same database, as a second API replica or a restarted process: it has
+ * its own process state (the runs in flight, the settle pass of the process and the process start) and shares every
+ * table. Each name gives a new instance.
+ */
+async function replica(name: string): Promise<typeof import("./swap.ts")> {
+  return import(`./swap.ts?replica=${name}`);
+}
+
+/**
+ * A run that two replicas send twice waits for an answer that never comes, so these tests end with a timeout failure
+ * instead of a wait without end.
+ */
+const REPLICA_TEST = { timeout: 20000 };
+
+/**
  * Waits one event loop turn at a time, 100 turns at most, until `done` holds.
  */
 async function until(done: () => boolean): Promise<void> {
   for (let turn = 0; turn < 100 && !done(); turn++) await new Promise((resolve) => setImmediate(resolve));
   assert.ok(done());
 }
+
+test("two replicas that execute one order send it to Jupiter once, and the replica without the claim answers OUTCOME_UNKNOWN", REPLICA_TEST, async () => {
+  const other = await replica("double-execute");
+  const sent: string[] = [];
+  let release: (result: ExecuteResult) => void = () => {};
+  const { deps } = fake({
+    execute: (p) => {
+      sent.push(p.requestId);
+      return new Promise<ExecuteResult>((resolve) => {
+        release = resolve;
+      });
+    },
+  });
+  const a = await ordered(deps);
+  const input = { requestId: a.requestId, signedTransaction: a.signed };
+  const first = executeOrder(input, deps);
+  await until(() => sent.length === 1);
+  await assert.rejects(other.executeOrder(input, deps), UNKNOWN);
+  release(SUCCESS);
+  assert.deepEqual(await first, success(a.requestId, a.signature));
+  assert.deepEqual(await other.executeOrder(input, deps), success(a.requestId, a.signature));
+  assert.deepEqual(sent, [a.requestId]);
+});
+
+test("two replicas racing a double execute of one order send it once", REPLICA_TEST, async () => {
+  const other = await replica("double-race");
+  const { deps, calls } = fake();
+  for (let round = 0; round < 5; round++) {
+    const a = await ordered(deps, Keypair.generate());
+    const input = { requestId: a.requestId, signedTransaction: a.signed };
+    const settled = await Promise.allSettled([executeOrder(input, deps), other.executeOrder(input, deps)]);
+    for (const outcome of settled) {
+      if (outcome.status === "fulfilled") assert.deepEqual(outcome.value, success(a.requestId, a.signature));
+      else assert.equal(outcome.reason.code, UNKNOWN.code);
+    }
+    assert.ok(settled.some((outcome) => outcome.status === "fulfilled"));
+    assert.equal(calls.execute.length, round + 1);
+  }
+});
+
+test("the open-order limit holds across two replicas that place orders of one wallet at the same time", REPLICA_TEST, async () => {
+  const other = await replica("open-limit");
+  const { deps, calls } = fake({ maxOpenOrders: 2 });
+  const settled = await Promise.allSettled([createOrder(buy(), deps), other.createOrder(buy(), deps), createOrder(buy(), deps), other.createOrder(buy(), deps)]);
+  assert.deepEqual(settled.map((s) => (s.status === "fulfilled" ? "ok" : s.reason.message)).sort(), ["ok", "ok", OPEN_LIMIT.message, OPEN_LIMIT.message].sort());
+  assert.equal(calls.getOrder.length, 2);
+  assert.deepEqual(await state(), { caps: 2, pending: 2, results: 0, settling: 0 });
+});
+
+test("a restart keeps the open orders and their cap slots, and the settle pass of the new process decides them from the chain", REPLICA_TEST, async () => {
+  let now = NOW;
+  const landed = new Set<string>();
+  const { deps, calls } = fake({
+    now: () => now,
+    dailyCap: 1,
+    getBlockHeight: async () => LAST_VALID + 1,
+    getSignatureStatus: async (signature) => (landed.has(signature) ? { landed: true, err: null } : null),
+  });
+  const other = Keypair.generate();
+  const a = await ordered(deps);
+  const b = await ordered(deps, other);
+  const restarted = await replica("restart");
+  await assert.rejects(restarted.createOrder(buy(), deps), { code: "SPONSOR_LIMIT" });
+  assert.deepEqual(await state(), { caps: 3, pending: 2, results: 0, settling: 0 });
+  landed.add(b.signature);
+  now += 120000;
+  await restarted.settleOrders(deps);
+  assert.deepEqual(await state(), { caps: 2, pending: 0, results: 2, settling: 0 });
+  await assert.rejects(restarted.executeOrder({ requestId: a.requestId, signedTransaction: a.signed }, deps), { code: "ORDER_EXPIRED" });
+  assert.deepEqual(await restarted.executeOrder({ requestId: b.requestId, signedTransaction: b.signed }, deps), success(b.requestId, b.signature));
+  await restarted.createOrder(buy(), deps);
+  await assert.rejects(restarted.createOrder(buy("5", other.publicKey.toBase58()), deps), { code: "SPONSOR_LIMIT" });
+  assert.equal(calls.execute.length, 0);
+});
+
+test("a crash between the claim and the send leaves an order that blocks its wallet until the settle pass of a new process decides it", REPLICA_TEST, async () => {
+  let now = NOW;
+  let readHeight: () => Promise<number> = () => new Promise<number>(() => {});
+  const { deps, calls } = fake({ now: () => now, dailyCap: 1, getBlockHeight: () => readHeight() });
+  const crashed = await replica("crashed");
+  const a = await crashed.createOrder(buy(), deps);
+  const input = { requestId: a.requestId, signedTransaction: userSigned(a.transaction) };
+  void crashed.executeOrder(input, deps);
+  await until(() => calls.status.length === 1);
+  const restarted = await replica("after-crash");
+  readHeight = async () => LAST_VALID + 1;
+  await assert.rejects(restarted.executeOrder(input, deps), UNKNOWN);
+  await assert.rejects(restarted.createOrder(buy(), deps), PENDING);
+  assert.equal(calls.status.length, 1);
+  now += 120000;
+  await restarted.settleOrders(deps);
+  assert.deepEqual(await state(), { caps: 0, pending: 0, results: 1, settling: 0 });
+  await assert.rejects(restarted.executeOrder(input, deps), { code: "ORDER_EXPIRED" });
+  await restarted.createOrder(buy(), deps);
+  assert.equal(calls.execute.length, 0);
+});
+
+test("the claim of a process that stopped ends with its lease after 3 minutes, and then another replica runs the order", REPLICA_TEST, async () => {
+  let now = NOW;
+  let readHeight: () => Promise<number> = () => new Promise<number>(() => {});
+  const { deps, calls } = fake({ now: () => now, getBlockHeight: () => readHeight() });
+  const stopped = await replica("stopped");
+  const a = await stopped.createOrder(buy(), deps);
+  const input = { requestId: a.requestId, signedTransaction: userSigned(a.transaction) };
+  void stopped.executeOrder(input, deps);
+  await until(() => calls.status.length === 1);
+  const other = await replica("after-stop");
+  readHeight = async () => LAST_VALID - 10;
+  now += 179999;
+  await assert.rejects(other.executeOrder(input, deps), UNKNOWN);
+  assert.equal(calls.execute.length, 0);
+  now += 1;
+  assert.deepEqual(await other.executeOrder(input, deps), success(a.requestId, a.signature));
+  assert.equal(calls.execute.length, 1);
+});
 
 const RPC_URL = "https://rpc.example.test/";
 
