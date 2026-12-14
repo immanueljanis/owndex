@@ -82,7 +82,8 @@ function Failed({ message, onRetry }: { message: string; onRetry(): void }) {
   );
 }
 
-function Empty({ signedIn }: { signedIn: boolean }) {
+/** The wall without a tile. `note` explains why the sign-in cannot open now, or is null when it can. */
+function Empty({ signedIn, note }: { signedIn: boolean; note: string | null }) {
   return (
     <section className="fade wall-empty">
       <span className="lg xl" aria-hidden="true">
@@ -92,7 +93,7 @@ function Empty({ signedIn }: { signedIn: boolean }) {
       <p className="sub">
         {signedIn
           ? "You do not own a brand yet. Scan something you buy. Every brand starts from $1."
-          : "Scan something you buy and it shows up here. Sign in to see the brands you own."}
+          : `Scan something you buy and it shows up here. ${note ?? "Sign in to see the brands you own."}`}
       </p>
       <Link className="btn" href="/app">
         Scan a brand
@@ -117,7 +118,7 @@ export default function WallPage() {
   const signedIn = wallet.address !== null;
   const wall = buildWall(scans, state.status === "ready" ? state.wallet : null);
   const kind = wallKind(signedIn, wall);
-  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} />;
+  if (wall.tiles.length === 0) return <Empty signedIn={signedIn} note={signInControl(wallet).note} />;
 
   return (
     <section className="fade">

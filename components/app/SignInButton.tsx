@@ -24,13 +24,14 @@ export type SignInControl = { label: string | null; note: string | null; run: ((
 
 /**
  * The sign-in control for the wallet state. While sign-in loads, it waits.
- * With an issue it shows the issue and its action, or says that the app reads without sign-in when there is no action.
+ * With an issue it shows its action, with the last failed action or else the issue as the note.
+ * When the issue has no action, it says that the app reads without sign-in.
  */
 export function signInControl(wallet: WalletState): SignInControl {
   if (!wallet.ready) return { label: "Loading sign-in…", note: null, run: null };
   if (!wallet.issue) return { label: null, note: null, run: wallet.canSignIn ? wallet.signIn : null };
   const { message, action } = ISSUE_TEXT[wallet.issue];
-  return action ? { label: action, note: message, run: wallet.retry } : { label: message, note: "You can read every answer. Buying needs sign-in.", run: null };
+  return action ? { label: action, note: wallet.error ?? message, run: wallet.retry } : { label: message, note: "You can read every answer. Buying needs sign-in.", run: null };
 }
 
 /**
