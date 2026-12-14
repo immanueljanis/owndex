@@ -1,7 +1,7 @@
-import { ATTRIBUTION } from "../../../lib/cg.ts";
-import { AppError, json, toResponse } from "../../../lib/http.ts";
-import { enforceRateLimit } from "../../../lib/rate-limit.ts";
-import { loadRwaList, searchRwa } from "../../../lib/rwa.ts";
+import { ATTRIBUTION } from "../../lib/cg.ts";
+import { AppError, json, toResponse } from "../../lib/http.ts";
+import { enforceRateLimit } from "../../lib/rate-limit.ts";
+import { loadRwaList, searchRwa } from "../../lib/rwa.ts";
 
 const MAX_QUERY_LENGTH = 60;
 const MAX_RESULTS = 8;

@@ -1,7 +1,7 @@
-import { ask, ASK_BODY_BYTES } from "../../../lib/ask.ts";
-import { json, readJson, toResponse } from "../../../lib/http.ts";
-import { DAY_MS } from "../../../lib/parse.ts";
-import { enforceRateLimit, enforceUpstreamLimit } from "../../../lib/rate-limit.ts";
+import { ask, ASK_BODY_BYTES } from "../../lib/ask.ts";
+import { json, readJson, toResponse } from "../../lib/http.ts";
+import { DAY_MS } from "../../lib/parse.ts";
+import { enforceRateLimit, enforceUpstreamLimit } from "../../lib/rate-limit.ts";
 
 /**
  * Body: `{ id, question }`, at most 4096 bytes. Each address may call it 20 times per minute and 100 times per day,

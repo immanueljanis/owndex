@@ -7,7 +7,7 @@ import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
 import { DETECT_BODY_BYTES, detectBrand, handleDetect, ownerOf, type Detection } from "./detect.ts";
-import { POST } from "../app/api/detect/route.ts";
+import { POST } from "../server/routes/detect.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d", "hex").toString("base64");
 const JPEG = Buffer.from("ffd8ffe000104a4649460001", "hex").toString("base64");

@@ -1,9 +1,9 @@
-import { getBest } from "../../../../lib/best.ts";
-import { getBrand } from "../../../../lib/brand.ts";
-import { json, toResponse } from "../../../../lib/http.ts";
-import { quote } from "../../../../lib/jupiter.ts";
-import { enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
-import { getMintInfo } from "../../../../lib/solana.ts";
+import { getBest } from "../../lib/best.ts";
+import { getBrand } from "../../lib/brand.ts";
+import { json, toResponse } from "../../lib/http.ts";
+import { quote } from "../../lib/jupiter.ts";
+import { enforceUpstreamLimit } from "../../lib/rate-limit.ts";
+import { getMintInfo } from "../../lib/solana.ts";
 
 /**
  * Query: `usd`, a plain decimal of 1 to 10000 with at most 6 decimals. `getBest` checks it before any upstream call.

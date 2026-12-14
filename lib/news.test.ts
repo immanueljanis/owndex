@@ -9,7 +9,7 @@ import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import type { MintInfo } from "./mint-index.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
 import { getNews } from "./news.ts";
-import { GET } from "../app/api/news/[id]/route.ts";
+import { GET } from "../server/routes/news.ts";
 
 const DAY_MS = 86_400_000;
 const LIST: RwaEntry[] = [

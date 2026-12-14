@@ -1,6 +1,6 @@
-import { brandResponse, getBrand } from "../../../../lib/brand.ts";
-import { json, toResponse } from "../../../../lib/http.ts";
-import { enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
+import { brandResponse, getBrand } from "../../lib/brand.ts";
+import { json, toResponse } from "../../lib/http.ts";
+import { enforceUpstreamLimit } from "../../lib/rate-limit.ts";
 
 /**
  * The brand data with the figures of its five answers (`brandResponse`).
