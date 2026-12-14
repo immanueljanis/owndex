@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { PGlite } from "@electric-sql/pglite";
 import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { EventEmitter } from "node:events";
-import { POOL_OPTIONS, dayCounts, memoryDayCounts, pgDayCounts, poolDb, resetDayCounts, type DayCounts, type Db, type Sql } from "./counts.ts";
+import { dayCounts, memoryDayCounts, pgDayCounts, resetDayCounts, type DayCounts } from "./counts.ts";
+import { poolDb, type Db, type Sql } from "./db.ts";
 
 const DAY = "2026-12-14";
 const NEXT_DAY = "2026-12-15";
@@ -177,31 +177,6 @@ test("a failed take logs a fixed word for a pool timeout, a lost connection and 
   );
 });
 
-test("the pool has a client-side query timeout, keep-alive and an idle-in-transaction limit", () => {
-  assert.equal(POOL_OPTIONS.query_timeout, 5000);
-  assert.equal(POOL_OPTIONS.statement_timeout, 5000);
-  assert.equal(POOL_OPTIONS.keepAlive, true);
-  assert.equal(POOL_OPTIONS.idle_in_transaction_session_timeout, 5000);
-  assert.equal(POOL_OPTIONS.connectionTimeoutMillis, 5000);
-});
-
-test("poolDb logs an error of a checked-out client, destroys it and removes its listener on release", async (t) => {
-  const log = t.mock.method(console, "error", () => {});
-  const released: unknown[] = [];
-  const lost = new Error("Connection terminated unexpectedly");
-  const client = Object.assign(new EventEmitter(), {
-    query: async () => ({ rows: [] }),
-    release: (err?: unknown) => released.push(err),
-  });
-  const db = poolDb({ connect: async () => client } as unknown as pg.Pool);
-  await db.transaction(async () => {
-    client.emit("error", lost);
-  });
-  assert.equal(client.listenerCount("error"), 0);
-  assert.deepEqual(released, [lost]);
-  assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), ["counts: connection failed (connection-lost)"]);
-});
-
 /**
  * A database that records the key of each statement and answers like an empty table: the take statement returns a row.
  */
@@ -294,28 +269,6 @@ test("the PostgreSQL store deletes rows more than 2 days old, at most once per h
   t.mock.timers.setTime(Date.UTC(2026, 11, 14, 13));
   await store.take(DAY, [["k", 9]]);
   assert.deepEqual(await days(), ["2026-12-12", DAY]);
-});
-
-test("poolDb destroys a client whose ROLLBACK fails and rethrows the first error", async () => {
-  const released: unknown[] = [];
-  const rollbackError = new Error("rollback failed");
-  const client = Object.assign(new EventEmitter(), {
-    query: async (text: string) => {
-      if (text === "ROLLBACK") throw rollbackError;
-      return { rows: [] };
-    },
-    release: (err?: unknown) => released.push(err),
-  });
-  const db = poolDb({ connect: async () => client } as unknown as pg.Pool);
-  const first = new Error("statement failed");
-  await assert.rejects(
-    db.transaction(async () => {
-      throw first;
-    }),
-    first,
-  );
-  assert.equal(await db.transaction(async () => "done"), "done");
-  assert.deepEqual(released, [rollbackError, undefined]);
 });
 
 /**

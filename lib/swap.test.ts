@@ -4,7 +4,8 @@ import { createPrivateKey, createPublicKey, randomUUID, sign, verify } from "nod
 import { Keypair, PublicKey, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { PGlite } from "@electric-sql/pglite";
-import { memoryDayCounts, pgDayCounts, type Db, type MemoryDayCounts } from "./counts.ts";
+import { memoryDayCounts, pgDayCounts, type MemoryDayCounts } from "./counts.ts";
+import type { Db } from "./db.ts";
 import { AppError } from "./http.ts";
 import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
