@@ -10,6 +10,7 @@ import { useWallet, type WalletIssue, type WalletState } from "../../lib/client/
 export const ISSUE_TEXT: Record<WalletIssue, { message: string; action: string | null; signedIn: boolean }> = {
   "not-set-up": { message: "Sign-in is not set up", action: null, signedIn: false },
   unavailable: { message: "Sign-in is unavailable right now.", action: "Retry sign-in", signedIn: false },
+  "no-wallet": { message: "Your wallet could not be made.", action: "Try again", signedIn: true },
   "phantom-other": { message: "Phantom is on another account. Switch back or sign in again.", action: "Sign in again", signedIn: true },
   "phantom-off": { message: "Phantom is not connected. Unlock it, or sign in again.", action: "Sign in again", signedIn: true },
   "wallet-loading": { message: "Your wallet has not loaded yet.", action: "Reload", signedIn: true },

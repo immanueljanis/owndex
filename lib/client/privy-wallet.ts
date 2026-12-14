@@ -22,6 +22,7 @@ export type SolanaWallet = { address: string; standardWallet: { name: string }; 
  * What the Privy SDK knows at one moment. `ready` is true when the SDK and its Solana wallet list are both loaded.
  * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed,
  * or when it was not ready after `READY_TIMEOUT_MS`. `accounts` are linked to the user. `wallets` are connected in this browser now.
+ * `walletFailed` is true when the app tried to make a Solana wallet for this user and the SDK refused.
  */
 export type PrivySnapshot<W extends SolanaWallet> = {
   ready: boolean;
@@ -29,17 +30,20 @@ export type PrivySnapshot<W extends SolanaWallet> = {
   authenticated: boolean;
   accounts: LinkedAccount[];
   wallets: W[];
+  walletFailed: boolean;
 };
 
 /**
  * The Privy calls behind the wallet actions. `current` gives the latest snapshot, also to a state that was made from an older one.
  * `login` opens the sign-in once the SDK is ready and the user is signed out, so it also works right after `logout`.
+ * `createWallet` asks the SDK for an embedded Solana wallet, and a refusal sets `walletFailed`.
  * `fund` and `exportKey` open Privy modals and reject when the user closes them. `reload` reloads the page.
  */
 export type PrivyActions<W extends SolanaWallet> = {
   current(): PrivySnapshot<W>;
   login(): void;
   logout(): Promise<void>;
+  createWallet(): void;
   sign(wallet: W, tx: Uint8Array): Promise<Uint8Array>;
   fund(address: string): Promise<unknown>;
   exportKey(address: string): Promise<void>;
@@ -157,6 +161,11 @@ function pick<W extends SolanaWallet>(snap: PrivySnapshot<W>): Picked<W> {
   return signer ? { kind: "wallet", address: embedded.address, via: "google", signer } : { kind: "issue", issue: "wallet-loading" };
 }
 
+/** Whether the user is signed in on a ready SDK and the current sign-in has no Solana wallet, so the app must make one. */
+export function needsWallet<W extends SolanaWallet>(snap: PrivySnapshot<W>): boolean {
+  return pick(snap).kind === "none";
+}
+
 /** The signature slots of a serialized transaction, keyed by the address of each required signer, or null when the bytes are not a transaction. */
 function signatureSlots(tx: Uint8Array): Readonly<Record<string, Uint8Array | null>> | null {
   try {
@@ -186,7 +195,8 @@ async function signFor<W extends SolanaWallet>(act: PrivyActions<W>, address: st
 /**
  * Maps the Privy state to the `WalletState` of the app.
  * A failed SDK gives the unavailable state. While the SDK loads, sign-in waits.
- * A signed-in user without a Solana wallet yet is not ready, because Privy is still making the embedded wallet.
+ * A signed-in user without a Solana wallet yet is not ready, because a wallet is being made. When that failed, the issue is `no-wallet`,
+ * sign-out works, and `retry` asks for the wallet again.
  * A wallet that cannot sign now gives its issue and no address. `retry` reloads the page for `wallet-loading`, and else signs out and opens the sign-in.
  * `signTransaction` signs with the connected wallet of the active address only and never sends the transaction.
  * `fund` and `exportWallet` ignore a closed modal. `exportWallet` does nothing for Phantom, which keeps its own key.
@@ -197,7 +207,7 @@ export function toWalletState<W extends SolanaWallet>(snap: PrivySnapshot<W>, ac
   const picked = pick(snap);
   if (picked.kind === "out") return { ...OUT, canSignIn: true, signIn: act.login };
   const signOut = () => void act.logout().catch(nothing);
-  if (picked.kind === "none") return { ...LOADING, signOut };
+  if (picked.kind === "none") return snap.walletFailed ? { ...OUT, issue: "no-wallet", signOut, retry: act.createWallet } : { ...LOADING, signOut };
   if (picked.kind === "issue") {
     const signInAgain = () => void act.logout().then(act.login, nothing);
     return { ...OUT, issue: picked.issue, signOut, retry: picked.issue === "wallet-loading" ? act.reload : signInAgain };

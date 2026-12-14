@@ -1,24 +1,24 @@
 "use client";
 
-import { PrivyProvider, usePrivy, useDepositFunds, type PrivyClientConfig } from "@privy-io/react-auth";
-import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { READY_TIMEOUT_MS, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
+import { PrivyProvider, useDepositFunds, useModalStatus, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
+import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { READY_TIMEOUT_MS, needsWallet, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
 import type { WalletState } from "../../lib/client/wallet.tsx";
 
 const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /**
- * Sign-in with Google (Privy makes an embedded Solana wallet for users without a wallet) or with Phantom.
- * No Ethereum wallet is made. The Privy-hosted Solana RPC serves the signing screen of the embedded wallet,
+ * Sign-in with Google or with Phantom. Privy makes an embedded Solana wallet at sign-in for every user without one, also when the user
+ * has another wallet (`all-users`). No Ethereum wallet is made. The Privy-hosted Solana RPC serves the signing screen of the embedded wallet,
  * so the app sends no RPC URL to the browser. It is a function, so the Solana wallet connectors start only when the Privy branch mounts.
  */
 function privyConfig(): PrivyClientConfig {
   return {
     loginMethods: ["google", "wallet"],
     appearance: { theme: "light", accentColor: "#0A5FE0", walletChainType: "solana-only", walletList: ["phantom"], landingHeader: "Sign in to Owndex" },
-    embeddedWallets: { ethereum: { createOnLogin: "off" }, solana: { createOnLogin: "users-without-wallets" } },
+    embeddedWallets: { ethereum: { createOnLogin: "off" }, solana: { createOnLogin: "all-users" } },
     externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },
     plugins: [defaultSolanaRpcsPlugin()],
   };
@@ -30,16 +30,29 @@ type Props = { appId: string; onState(state: WalletState): void };
  * Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable.
  * `latest` holds the newest snapshot, so a `signTransaction` from an older state checks the wallet of now.
  * A sign-in request waits in `loginWanted` until the SDK is ready and the user is signed out, so "sign in again" works after the sign-out ends.
+ * When a signed-in user has no Solana wallet and no Privy screen is open, it asks the SDK for one, once per user. A refusal gives the `no-wallet` issue.
  */
 function Bridge({ onState }: Pick<Props, "onState">) {
   const { ready, error, authenticated, user, login, logout } = usePrivy();
   const solana = useWallets();
+  const { isOpen } = useModalStatus();
+  const { createWallet } = useCreateWallet();
   const { signTransaction } = useSignTransaction();
   const { exportWallet } = useExportWallet();
   const { depositFunds } = useDepositFunds();
   const sdkReady = ready && solana.ready;
   const [late, setLate] = useState(false);
   const [loginWanted, setLoginWanted] = useState(false);
+  const [creation, setCreation] = useState<{ user: string; failed: boolean } | null>(null);
+  const userId = user?.id ?? null;
+  const tried = creation !== null && creation.user === userId;
+  const walletFailed = tried && creation.failed;
+
+  const makeWallet = useCallback(() => {
+    if (!userId) return;
+    setCreation({ user: userId, failed: false });
+    createWallet().catch(() => setCreation({ user: userId, failed: true }));
+  }, [userId, createWallet]);
 
   useEffect(() => {
     if (sdkReady) return;
@@ -54,13 +67,24 @@ function Bridge({ onState }: Pick<Props, "onState">) {
   }, [loginWanted, sdkReady, authenticated, login]);
 
   const snapshot = useMemo(
-    () => ({ ready: sdkReady, failed: error !== null || (late && !sdkReady), authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets }),
-    [sdkReady, error, late, authenticated, user, solana.wallets],
+    () => ({
+      ready: sdkReady,
+      failed: error !== null || (late && !sdkReady),
+      authenticated,
+      accounts: user?.linkedAccounts ?? [],
+      wallets: solana.wallets,
+      walletFailed,
+    }),
+    [sdkReady, error, late, authenticated, user, solana.wallets, walletFailed],
   );
   const latest = useRef(snapshot);
   useEffect(() => {
     latest.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    if (!tried && !isOpen && needsWallet(snapshot)) makeWallet();
+  }, [tried, isOpen, snapshot, makeWallet]);
 
   const value = useMemo(
     () =>
@@ -68,12 +92,13 @@ function Bridge({ onState }: Pick<Props, "onState">) {
         current: () => latest.current,
         login: () => setLoginWanted(true),
         logout,
+        createWallet: makeWallet,
         sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
         fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
         exportKey: (address) => exportWallet({ address }),
         reload: reloadPage,
       }),
-    [snapshot, logout, signTransaction, exportWallet, depositFunds],
+    [snapshot, logout, makeWallet, signTransaction, exportWallet, depositFunds],
   );
 
   useEffect(() => onState(value), [value, onState]);

@@ -5,10 +5,10 @@ import { createContext, useContext, type ReactNode } from "react";
 /**
  * Why the wallet cannot be used now.
  * `not-set-up`: the build has no valid Privy app id. `unavailable`: the sign-in service failed, threw, or did not load in time.
- * The user is signed in for the others. `phantom-other`: Phantom shows an account that is not the one signed in.
+ * The user is signed in for the others. `no-wallet`: no Solana wallet could be made. `phantom-other`: Phantom shows an account that is not the one signed in.
  * `phantom-off`: the signed-in Phantom account is not connected in this browser. `wallet-loading`: the embedded wallet has not loaded in this browser yet.
  */
-export type WalletIssue = "not-set-up" | "unavailable" | "phantom-other" | "phantom-off" | "wallet-loading";
+export type WalletIssue = "not-set-up" | "unavailable" | "no-wallet" | "phantom-other" | "phantom-off" | "wallet-loading";
 
 /**
  * What every screen needs from the signed-in wallet.

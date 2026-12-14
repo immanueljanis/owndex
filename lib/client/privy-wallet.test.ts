@@ -4,6 +4,7 @@ import { Keypair, SystemProgram, TransactionMessage, VersionedTransaction, type 
 import {
   SIGN_ERROR,
   embeddedWallet,
+  needsWallet,
   privyAppId,
   privyOriginAllowed,
   toWalletState,
@@ -48,7 +49,7 @@ function signedBy(address: string, tx: Uint8Array): Uint8Array {
 }
 
 function snap(over: Partial<PrivySnapshot<FakeWallet>>): PrivySnapshot<FakeWallet> {
-  return { ready: true, failed: false, authenticated: false, accounts: [], wallets: [], ...over };
+  return { ready: true, failed: false, authenticated: false, accounts: [], wallets: [], walletFailed: false, ...over };
 }
 
 /**
@@ -63,6 +64,7 @@ function setup(over: Partial<PrivyActions<FakeWallet>> = {}) {
     current: () => current,
     login: () => void calls.push("login"),
     logout: async () => void calls.push("logout"),
+    createWallet: () => void calls.push("create wallet"),
     sign: async (w, tx) => {
       calls.push(`sign ${w.address}`);
       return signedBy(w.address, tx);
@@ -265,14 +267,38 @@ test("a transaction that the user does not sign, or that does not decode, never 
   assert.deepEqual(calls, []);
 });
 
-test("signed in while Privy still makes the embedded wallet: not ready, and sign-out works", async () => {
+test("signed in without a Solana wallet: the app must make one, the state waits, and sign-out works", async () => {
   const { calls, show } = setup();
-  const state = show(snap({ authenticated: true, accounts: [google] }));
+  const s = snap({ authenticated: true, accounts: [google, ethereum] });
+  assert.equal(needsWallet(s), true);
+  const state = show(s);
   assert.equal(state.ready, false);
+  assert.equal(state.issue, null);
   assert.equal(state.address, null);
   state.signOut();
   await tick();
   assert.deepEqual(calls, ["logout"]);
+});
+
+test("a wallet that could not be made gives a ready state with the no-wallet issue, sign-out and a retry", async () => {
+  const { calls, show } = setup();
+  const state = show(snap({ authenticated: true, accounts: [google], walletFailed: true }));
+  assert.equal(state.ready, true);
+  assert.equal(state.issue, "no-wallet");
+  assert.equal(state.address, null);
+  state.retry();
+  state.signOut();
+  await tick();
+  assert.deepEqual(calls, ["create wallet", "logout"]);
+});
+
+test("no wallet is made while signed out, while Privy loads, or when the sign-in has a wallet", () => {
+  const { wallet } = setup();
+  assert.equal(needsWallet(snap({})), false);
+  assert.equal(needsWallet(snap({ ready: false, authenticated: true, accounts: [google] })), false);
+  assert.equal(needsWallet(snap({ failed: true, authenticated: true, accounts: [google] })), false);
+  assert.equal(needsWallet(snap({ authenticated: true, accounts: [google, embedded] })), false);
+  assert.equal(needsWallet(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(PHANTOM)] })), false);
 });
 
 test("a closed funding or export modal and a failed sign-out are not unhandled errors", async () => {
