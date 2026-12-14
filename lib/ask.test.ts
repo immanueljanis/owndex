@@ -9,7 +9,7 @@ import { AppError } from "./http.ts";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
 import { ask } from "./ask.ts";
-import { POST } from "../app/api/ask/route.ts";
+import { POST } from "../server/routes/ask.ts";
 
 const DAY_MS = 86_400_000;
 const FIXED_ANSWER = "I can only explain this company's data, and I can't help with that question.";

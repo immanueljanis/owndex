@@ -1,6 +1,6 @@
-import { json, readStringFields, toResponse } from "../../../../lib/http.ts";
-import { enforceRateLimit } from "../../../../lib/rate-limit.ts";
-import { createOrder, realSwapDeps, type OrderInput } from "../../../../lib/swap.ts";
+import { json, readStringFields, toResponse } from "../../lib/http.ts";
+import { enforceRateLimit } from "../../lib/rate-limit.ts";
+import { createOrder, realSwapDeps, type OrderInput } from "../../lib/swap.ts";
 
 /**
  * Body: `{ wallet, side, mint, amount }`, all strings. `createOrder` validates each value, `side` included. Each

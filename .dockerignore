@@ -1,6 +1,7 @@
 *
 !app
 !lib
+!server
 !components
 !proxy.ts
 !public
@@ -10,3 +11,4 @@
 !tsconfig.json
 lib/**/*.test.ts
 lib/__fixtures__
+server/**/*.test.ts

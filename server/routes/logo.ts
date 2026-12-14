@@ -1,6 +1,6 @@
-import { AppError, toResponse } from "../../../../lib/http.ts";
-import { getLogo } from "../../../../lib/logo.ts";
-import { enforceBudget, enforceRateLimit, enforceSameSite } from "../../../../lib/rate-limit.ts";
+import { AppError, toResponse } from "../../lib/http.ts";
+import { getLogo } from "../../lib/logo.ts";
+import { enforceBudget, enforceRateLimit, enforceSameSite } from "../../lib/rate-limit.ts";
 
 /**
  * The SVG logo of a brand from Simple Icons, so the browser never calls the CDN. Query: `color`, optional, 6 hex digits,
