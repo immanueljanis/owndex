@@ -6,7 +6,7 @@ Point your phone camera at something you buy. Owndex finds the company behind it
 
 Built for the Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track.
 
-This repository holds the server, a Next.js 16 app with a JSON API under `/api`, and the web interface.
+This repository holds the API server, a Hono app with a JSON API under `/api`, and the web interface, a Next.js 16 app.
 
 ## Web interface
 
@@ -28,12 +28,14 @@ The pages load brand logos through `/api/logo/{slug}`, so the browser never call
 1. Install Node 24.2 or later.
 2. Run `npm install`.
 3. Copy `.env.example` to `.env` and fill in the values. See [Environment](#environment).
-4. Run `npm run dev`. The API listens on `http://localhost:3000`. It needs no database: without `DATABASE_URL`, the daily counts stay in process memory.
+4. Run `npm run dev`. The app listens on `http://localhost:3000` and answers the pages and the API. It needs no database: without `DATABASE_URL`, the daily counts stay in process memory.
 5. Run `npm run check` before a commit. It runs the unit tests, the production build and the secret search.
+
+To run the API alone, as the API service runs it, run `npm run start:api`. It listens on `PORT` (default 3000). Node does not read `.env`, so set the variables in the shell, or run `node --env-file=.env --conditions=react-server server/main.ts`.
 
 To test a running server by hand:
 
-1. Run `npm run build`, then `npm start`.
+1. Run `npm run build`, then `npm start`. Or start the API alone with `npm run start:api`.
 2. In a second terminal, run `node scripts/smoke.ts`. Set `BASE_URL` when the server does not use `http://localhost:3000`.
 3. The script calls the search, brand, best and wallet routes. It checks the status, the `Cache-Control: no-store` header, the CoinGecko attribution and one expected value per route. It exits with code 1 when a check fails. It sends no swap request.
 4. The Coca-Cola check needs a live Jupiter quote. Set `JUPITER_API_KEY` in the `.env` of the server for shared runs, because Jupiter without a key allows 0.5 requests per second.
@@ -87,6 +89,10 @@ The routes brand, best, wallet, ask and news call CoinGecko or Jupiter for each 
 | POST | `/api/ask` | A short answer to one question about one brand: `{ answer, attribution }`. Body: `{ id, question }`. `question` has 1 to 500 characters. Claude answers only from the brand data of `/api/brand/{id}`, without the raw 1 year chart. The `ifBought` figure keeps the 1 year summary. The answer has two to four plain sentences that a voice can read aloud. The system prompt tells Claude to explain data only and never to tell the user to buy or sell. This is a prompt rule, not a filter on the answer. A refusal, an answer that stops before its end and an empty answer return a fixed sentence. Each call is one paid Claude request, and the server keeps no history and no cache. | 20 per minute and 100 per day |
 | POST | `/api/swap/order` | A swap transaction that the fee wallet has signed, for the user to sign. Body: `{ wallet, side, mint, amount }`. | 20 per hour |
 | POST | `/api/swap/execute` | The result of the swap after the server sends the signed transaction to Jupiter. Body: `{ requestId, signedTransaction }`. | 120 per minute |
+
+`GET /health` answers 200 `{ "ok": true }`. It is a liveness check: it has no limit and makes no database or upstream call. Both services answer it.
+
+On the API service, an unknown path or method answers 404 `NOT_FOUND`.
 
 Every success body is the data object. Every body that holds CoinGecko data has `"attribution": "Data by CoinGecko"`.
 
@@ -270,56 +276,64 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 
 ## Deploy
 
-The repository has one `Dockerfile` for Easypanel. The same image runs as two services in one Easypanel project: the web service and the API service. A PostgreSQL service in the same project keeps the daily counts of the API service.
+The repository has two Dockerfiles for Easypanel, one for each service in one Easypanel project. `Dockerfile` builds the web service, a Next.js app. `Dockerfile.api` builds the API service, a Hono server on Node without Next. A PostgreSQL service in the same project keeps the daily counts of the API service.
 
 ```
-browser -> Easypanel proxy -> web service (public domain) --/api/*--> API service (no domain, internal network)
-                                                                          |
-                                                                          v
-                                                     PostgreSQL service (no domain, internal network)
+browser -> Easypanel proxy -> web service (Next, public domain) --/api/*--> API service (Hono, no domain, internal network)
+                                                                                 |
+                                                                                 v
+                                                            PostgreSQL service (no domain, internal network)
 ```
 
 The browser sees one origin. The web service holds no secret and no database variable. The API service holds every secret and is not on the internet.
 
-1. Build both services from the `Dockerfile`. The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `components`, `proxy.ts`, `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
-2. PostgreSQL service, for example `owndex_db`:
+The API has one route table, `server/app.ts`. The API service serves it with `server/main.ts`. The web service and a single service serve it through the Next catch-all route `app/api/[...path]/route.ts`, so `npm run dev` and a single service answer the same routes.
+
+1. Web image (`Dockerfile`). The first stage runs `npm ci` and `npm run build`, then removes `.next/cache` and the development modules. The second stage copies only `.next`, `node_modules`, `package.json`, `next.config.ts` and `public`. These files belong to root, so the app, which runs as the user `node`, cannot change its own code. The container starts `node node_modules/next/dist/bin/next start` on port 3000. Node is the process with id 1, so it receives the stop signal (SIGTERM) of Easypanel and ends in under a second. A start through `npm start` would not pass that signal on. The image sets `NEXT_TELEMETRY_DISABLED=1`. The image holds no `.env` file, because `.dockerignore` is an allowlist: only `app`, `lib` (without the tests and the fixtures), `server` (without the tests), `components`, `proxy.ts`, `public`, `package.json`, `package-lock.json`, `next.config.ts` and `tsconfig.json` enter the build.
+2. API image (`Dockerfile.api`). One stage runs `npm ci --omit=dev` and copies only `lib`, `server` and `components/site/brands.ts`, the brand list that the landing route reads. It runs no `next build`. The files belong to root and the process runs as the user `node`. The container starts `node --conditions=react-server server/main.ts` on port 3000. Node runs the `.ts` files as they are. The `react-server` condition lets `lib/env.ts` import `server-only` outside Next. Node is the process with id 1, so it receives the SIGTERM of Easypanel.
+3. PostgreSQL service, for example `owndex_db`:
    1. Add a PostgreSQL service to the same Easypanel project. Give it no domain and no public port.
    2. Copy its internal connection URL, for example `postgres://owndex:<password>@owndex_db:5432/owndex`. The API service reaches it on the internal network of the project.
    3. The API service makes its one table, `daily_counts`, at its first use. No migration step runs.
-3. API service, for example `owndex_api`:
-   1. Give it no domain. The web service reaches it at `http://<project>_<service>:3000` on the internal network of the project.
-   2. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service. Set `DATABASE_URL` to the internal URL of the PostgreSQL service.
-   3. Run one replica. The daily caps and budgets live in PostgreSQL, but pending orders, minute budgets, per-IP limits and caches live in process memory.
-   4. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
-   5. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
-4. Web service, for example `owndex_web`:
-   1. Give it the public domain, with port 3000.
+4. API service, for example `owndex_api`:
+   1. In Easypanel, set the build to Dockerfile and the file to `Dockerfile.api`.
+   2. Give it no domain. The web service reaches it at `http://<project>_<service>:3000` on the internal network of the project.
+   3. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service. Set `DATABASE_URL` to the internal URL of the PostgreSQL service.
+   4. Run one replica. The daily caps and budgets live in PostgreSQL, but pending orders, minute budgets, per-IP limits and caches live in process memory.
+   5. Deploy stop-first: Easypanel stops the old container before the new container starts. Do not use a zero-downtime overlap. See the known limits above.
+   6. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+   7. Use `/health` for a health check. It answers 200 while the process runs and calls nothing else, not even PostgreSQL.
+5. Web service, for example `owndex_web`:
+   1. In Easypanel, set the build to Dockerfile and the file to `Dockerfile`. Give it the public domain, with port 3000.
    2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret and no `DATABASE_URL`.
    3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
-5. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
-6. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
-7. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
+6. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
+7. The web service waits up to 200 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news can send two Claude requests of up to 90 seconds each.
+8. The API server stops no running request: it has no socket idle timeout. Its `requestTimeout` of 200 seconds limits only the time to receive a request. Its keep-alive timeout (65 seconds) is longer than the idle timeout of the proxy in front, so the proxy never sends a request on a socket that the API is closing.
+9. On SIGTERM or SIGINT, the API server stops taking connections and lets each running request finish for up to 25 seconds. Then it closes the connections that are left and exits. It does not close the PostgreSQL pool: the process exit ends its connections.
+10. Never set `API_ORIGIN` on the API service. The API would then send each `/api` call to itself, and the call would wait until the timeout.
 
 Known limits of the two-service deploy:
 
 - Deploy the API service before the web service when a release adds response fields that the client reads, for example `answers`, `order`, `sellOptions`, `kind` and `/api/logo`. Roll back in the other order: the web service first. An old client ignores new fields, but a new client fails on the body of an old API.
 - While the API service is stopped or unreachable, for example during its stop-first deploy, the web service answers each `/api` call with a plain-text 500, not the JSON error body. The browser client reads a non-JSON 5xx as `UPSTREAM_ERROR`. A swap execute that gets such an answer may have reached the API, so the client must treat it as `OUTCOME_UNKNOWN` and retry the same `requestId`.
-- `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on both services. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem.
+- `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on the web service and on a single service. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem. The API service keeps at most 2.2 MB of a body for `/api/detect` and 64 KB for any other route.
+- Docker kills a container 10 seconds after SIGTERM, unless the stop grace period of the service is longer. A request that runs longer than that grace ends with the API process, so the 25 second wait of the API server needs a grace period of 30 seconds or more.
 - Each `/api` answer through the web service carries an `x-middleware-rewrite` header with the internal URL of the API service. It names the service and its port, and it is not reachable from the internet.
 - The per-IP limits trust `x-forwarded-for` from any caller on the internal network. A container of another project on the same Easypanel server can reach the API service and send any address. Keep untrusted apps off that server.
 - While the PostgreSQL service is stopped or a statement gets no answer in 5 seconds, every call of the API service that must count a daily unit answers `BUSY` (503): sponsored orders, and every call that reaches CoinGecko or Claude. Cached answers still work.
 - `lib/proxy.test.ts` fails when a Next upgrade makes the rewrite proxy add its own address to `x-forwarded-for`, because all clients would then share one limit.
 
-A single service also works: leave `API_ORIGIN` empty, give that service the domain, every secret and `DATABASE_URL`, and deploy it stop-first.
+A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empty, give that service the domain, every secret and `DATABASE_URL`, and deploy it stop-first. Next then answers the API through its catch-all route.
 
 ## Security
 
 - Keys stay on the server. Every read of an environment variable in the server code goes through `lib/env.ts`. That file imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys and a short list of public keys. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
-- Every route has a per-IP limit. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
+- Every `/api` route has a per-IP limit. `/health` has no limit and calls nothing. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.
 - A request that a browser sends from another site gets 403 `FORBIDDEN`. When `APP_ORIGIN` is set, a request with another `Origin` header also gets 403.
 - CoinGecko and Claude calls have a budget for the whole server. News and ask each have their own daily budget inside the Claude budget. A used-up budget answers `BUSY` (503). Jupiter quote calls have a minute budget. Sponsored swaps have a daily cap. RPC calls and the Jupiter order and execute calls have only the per-IP limits.
 - A web news link comes only from a web search result of the same request, never from model text. A CoinGecko news link comes from the CoinGecko answer and must use https.
 - Responses never carry upstream text. CoinGecko, Jupiter, RPC and guard errors map to a fixed message and a code. Details go to the server log without keys or transactions.
 - Every answer that an API route builds has `Cache-Control: no-store`, with one exception. A logo of `/api/logo/{slug}` is public and the same for every caller, so it has `Cache-Control: public, max-age=86400` and a browser can keep it for 24 hours. A missing logo (404) has `public, max-age=600`. Any other error answer of that route keeps `no-store`.
-- Each POST route reads its body with a size limit. Each value is checked where it is used: the search route checks `q`, and the lib functions check ids, addresses, amounts, request ids and transaction size. A bad value gets a 4xx code, not 500.
+- Each POST route reads its body with a size limit. Before the route runs, the app also refuses a body over 2.2 MB on `/api/detect` and over 64 KB on any other route with 400 `INVALID_INPUT`, the answer of the route limit. Each value is checked where it is used: the search route checks `q`, and the lib functions check ids, addresses, amounts, request ids and transaction size. A bad value gets a 4xx code, not 500.
