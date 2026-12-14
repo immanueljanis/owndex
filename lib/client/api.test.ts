@@ -48,3 +48,7 @@ test("formats follow the language rules", () => {
   assert.equal(pct(1.234), "▲ +1.23%");
   assert.equal(pct(-0.5, 1), "▼ −0.5%");
 });
+
+test("the sponsor limit words fit the open-order limit, the wallet day cap and the day cap of all wallets", () => {
+  assert.equal(MESSAGES.SPONSOR_LIMIT, "Owndex cannot pay the network fee for more orders right now. Wait a few minutes and try again. If it still fails, try again tomorrow.");
+});

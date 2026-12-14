@@ -4,27 +4,16 @@ import { useState } from "react";
 import type { BrandResponse } from "../../../lib/brand.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
-import { checkAmount, cleanAmount } from "../../../lib/client/order-view.ts";
+import { checkAmount } from "../../../lib/client/order-view.ts";
 import type { BestState } from "./hooks.ts";
-import { useTrade } from "./useTrade.ts";
+import { Fee, TradeSheet } from "./TradeSheet.tsx";
+import { useTrade, type Trade } from "./useTrade.ts";
 
 const QUICK_AMOUNTS = [1, 5, 10];
 
-type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
+type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; updating: boolean; onTraded(): void };
 
-function Fee() {
-  return (
-    <div>
-      <span>Network fee</span>
-      <b>
-        $0 <em>we pay it</em>
-      </b>
-    </div>
-  );
-}
-
-function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
-  const trade = useTrade();
+function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "updating" | "onTraded"> & { trade: Trade }) {
   const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
@@ -48,7 +37,7 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
           value={text}
           aria-describedby="bp-amt-msg"
           aria-invalid={check.message !== null}
-          onChange={(e) => onText(cleanAmount(e.target.value))}
+          onChange={(e) => onText(e.target.value)}
         />
         <span className="tr-cur">
           <i aria-hidden="true">$</i>USDC
@@ -80,7 +69,7 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
           </p>
         )}
       </div>
-      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.usd !== null && trade.onBuy(check.usd, fresh)}>
+      <button type="button" className="btn tr-go" disabled={check.usd === null || !fresh || !pick} onClick={() => fresh && check.amount !== null && trade.onBuy(check.amount, fresh, best.at)}>
         {label}
       </button>
       <p className="tr-foot">{trade.signedIn ? "Next, you approve it in your wallet. It takes a few seconds." : "Sign in with Google or Phantom. No crypto app needed with Google."}</p>
@@ -88,8 +77,8 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   );
 }
 
-function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }) {
-  const trade = useTrade();
+/** The sell side. While `updating`, the holding can still show the balance from before the last trade, so Sell is off. */
+function SellForm({ brand, holding, updating, trade }: { brand: BrandResponse; holding: Holding; updating: boolean; trade: Trade }) {
   const [fraction, setFraction] = useState<number>(1);
   const plan = holding.sellOptions.find((o) => o.fraction === fraction);
   const percent = `${Math.round(fraction * 100)}%`;
@@ -138,8 +127,8 @@ function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }
         <Fee />
       </div>
       <div className="bp-msg">{plan.tooSmall && <p className="note warn">{`The smallest sale is $${brand.order.minUsd.toLocaleString("en-US")}, or sell all of it.`}</p>}</div>
-      <button type="button" className="btn tr-go sell" disabled={plan.tooSmall} onClick={() => trade.onSell(fraction, holding)}>
-        {plan.valueUsd !== null ? `Sell ${usd(plan.valueUsd)}` : `Sell ${percent}`}
+      <button type="button" className="btn tr-go sell" disabled={plan.tooSmall || updating} onClick={() => trade.onSell(fraction, holding)}>
+        {updating ? "Updating your balance…" : plan.valueUsd !== null ? `Sell ${usd(plan.valueUsd)}` : `Sell ${percent}`}
       </button>
       <p className="tr-foot">Next, you approve it in your wallet. It takes a few seconds.</p>
     </>
@@ -149,14 +138,17 @@ function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }
 /**
  * The order panel. A brand that no version trades gets one plain line and no control.
  * Otherwise it shows the buy form, and a Buy and Sell switch when the wallet holds this brand.
- * The buttons call `useTrade`, which signs a signed-out user in and has no order flow yet.
+ * The buttons call `useTrade`: a signed-out user is asked to sign in, a signed-in user gets the confirm sheet.
+ * The sheet also shows on a brand that no version trades, so a swap that a reload left can finish there. `onTraded` runs when a swap lands.
  */
-export function OrderPanel({ brand, text, onText, best, holding }: Props) {
+export function OrderPanel({ brand, text, onText, best, holding, updating, onTraded }: Props) {
   const [side, setSide] = useState<"buy" | "sell">("buy");
+  const trade = useTrade(brand, onTraded);
   if (!brand.tradable) {
     return (
       <aside className="tr-card bp-order" aria-label="Buy">
         <p className="bp-na">Not buyable on Solana yet. You can still follow it.</p>
+        <TradeSheet trade={trade} />
       </aside>
     );
   }
@@ -174,7 +166,8 @@ export function OrderPanel({ brand, text, onText, best, holding }: Props) {
           </button>
         </div>
       )}
-      {selling ? <SellForm brand={brand} holding={holding} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} />}
+      {selling ? <SellForm brand={brand} holding={holding} updating={updating} trade={trade} /> : <BuyForm brand={brand} text={text} onText={onText} best={best} trade={trade} />}
+      <TradeSheet trade={trade} />
     </aside>
   );
 }

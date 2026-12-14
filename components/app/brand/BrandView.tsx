@@ -52,7 +52,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
   const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
-  const holding = useHolding(wallet.address, brand.id);
+  const { holding, reload, updating } = useHolding(wallet.address, brand.id);
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });
   }, [brand.id, brand.symbol, brand.name]);
@@ -72,7 +72,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
           </div>
         )}
       </header>
-      <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} />
+      <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
       <Answers brand={brand} best={best} />
       <PriceChart brand={brand} />
     </div>

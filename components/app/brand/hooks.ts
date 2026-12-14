@@ -3,6 +3,7 @@ import type { BestResult } from "../../../lib/best.ts";
 import type { BrandResponse } from "../../../lib/brand.ts";
 import type { WalletView, Holding } from "../../../lib/wallet.ts";
 import { api, type ApiError } from "../../../lib/client/api.ts";
+import { balancesOf } from "../../../lib/client/trade.ts";
 
 export type BrandState = { status: "loading" } | { status: "ok"; brand: BrandResponse } | { status: "error"; error: ApiError };
 
@@ -41,12 +42,13 @@ export function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
- * `best` is the last good answer, kept while a new amount loads, so the page never flashes empty.
- * `loading` is true until the answer for the current amount arrives or fails. `error` is the plain message of the last failure.
+ * `best` is the last good answer, kept while a new amount loads, so the page never flashes empty. `at` is the time it arrived,
+ * in ms since the epoch. `loading` is true until the answer for the current amount arrives or fails. `error` is the plain message
+ * of the last failure.
  */
-export type BestState = { best: BestResult | null; loading: boolean; error: string | null; retry(): void };
+export type BestState = { best: BestResult | null; at: number; loading: boolean; error: string | null; retry(): void };
 
-type BestSlot = { best: BestResult | null; error: string | null; settled: number | null };
+type BestSlot = { best: BestResult | null; at: number; error: string | null; settled: number | null };
 
 /**
  * Asks `/api/best` for the amount, 400 ms after the user stops typing. It asks only when `enabled` and the amount is valid.
@@ -55,14 +57,14 @@ type BestSlot = { best: BestResult | null; error: string | null; settled: number
 export function useBest(id: string, enabled: boolean, usd: number | null): BestState {
   const wanted = enabled ? usd : null;
   const debounced = useDebounced(wanted, 400);
-  const [slot, setSlot] = useState<BestSlot>({ best: null, error: null, settled: null });
+  const [slot, setSlot] = useState<BestSlot>({ best: null, at: 0, error: null, settled: null });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (debounced === null) return;
     let live = true;
     api<BestResult>(`/api/best/${encodeURIComponent(id)}?usd=${debounced}`).then((r) => {
       if (!live) return;
-      setSlot((s) => (r.ok ? { best: r.data, error: null, settled: debounced } : { best: s.best, error: r.error.message, settled: debounced }));
+      setSlot((s) => (r.ok ? { best: r.data, at: Date.now(), error: null, settled: debounced } : { ...s, error: r.error.message, settled: debounced }));
     });
     return () => {
       live = false;
@@ -70,6 +72,7 @@ export function useBest(id: string, enabled: boolean, usd: number | null): BestS
   }, [id, debounced, attempt]);
   return {
     best: slot.best,
+    at: slot.at,
     loading: wanted !== null && slot.settled !== wanted,
     error: slot.error,
     retry: () => {
@@ -79,21 +82,43 @@ export function useBest(id: string, enabled: boolean, usd: number | null): BestS
   };
 }
 
+/** The server keeps a wallet answer for 30 seconds. A reload asks once more just after that time, so a new trade shows. */
+const WALLET_FRESH_MS = 31000;
+
 /**
  * The holding of the wallet in this brand, or null when signed out, when it holds none, or while it loads.
  * The server lists only holdings with a balance, most valuable first, so the first one of the brand is the one to sell.
+ * `reload` asks for the wallet now and again after `WALLET_FRESH_MS`, as after a trade. `updating` is true from `reload` until a
+ * wallet answer shows other balances in this brand than before the reload, or until the later answer arrives. Until then the
+ * holding can still show the balance from before the trade.
  */
-export function useHolding(address: string | null, rwaId: string): Holding | null {
+export function useHolding(address: string | null, rwaId: string): { holding: Holding | null; reload(): void; updating: boolean } {
   const [wallet, setWallet] = useState<WalletView | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [before, setBefore] = useState<string | null>(null);
   useEffect(() => {
     if (!address) return;
     let live = true;
-    api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
-      if (live) setWallet(r.ok ? r.data : null);
-    });
+    const load = (last: boolean) =>
+      api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`).then((r) => {
+        if (!live) return;
+        setWallet(r.ok ? r.data : null);
+        if (last) setBefore(null);
+      });
+    void load(false);
+    const later = attempt > 0 ? setTimeout(() => void load(true), WALLET_FRESH_MS) : undefined;
     return () => {
       live = false;
+      clearTimeout(later);
     };
-  }, [address]);
-  return (wallet?.address === address ? wallet : null)?.holdings.find((h) => h.rwaId === rwaId) ?? null;
+  }, [address, attempt]);
+  const mine = wallet?.address === address ? wallet : null;
+  return {
+    holding: mine?.holdings.find((h) => h.rwaId === rwaId) ?? null,
+    updating: before !== null && balancesOf(mine?.holdings ?? [], rwaId) === before,
+    reload: () => {
+      setBefore(balancesOf(mine?.holdings ?? [], rwaId));
+      setAttempt((n) => n + 1);
+    },
+  };
 }

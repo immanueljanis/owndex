@@ -12,7 +12,7 @@ export const MESSAGES: Record<ErrorCode | "NETWORK", string> = {
   UNKNOWN_MINT: "This stock is not one Owndex can trade.",
   AMOUNT_TOO_SMALL: "That amount is below the smallest amount you can trade.",
   NO_ROUTE: "This stock cannot be bought or sold on Solana right now.",
-  SPONSOR_LIMIT: "You reached today's limit of free orders. Try again tomorrow.",
+  SPONSOR_LIMIT: "Owndex cannot pay the network fee for more orders right now. Wait a few minutes and try again. If it still fails, try again tomorrow.",
   RATE_LIMITED: "Too many tries in a short time. Wait a minute and try again.",
   GUARD_REJECTED: "We could not prepare this order safely. No money moved.",
   ORDER_NOT_FOUND: "This order is no longer known. No money moved.",
@@ -59,7 +59,7 @@ export async function api<T>(path: string, init?: RequestInit, fetcher: typeof f
   return { ok: true, data: body as T };
 }
 
-/** POSTs a JSON body through {@link api}. */
-export function post<T>(path: string, body: unknown, fetcher: typeof fetch = fetch): Promise<ApiResult<T>> {
-  return api<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, fetcher);
+/** POSTs a JSON body through {@link api}. An aborted `signal` stops the request, which then reads as `NETWORK`. */
+export function post<T>(path: string, body: unknown, fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<ApiResult<T>> {
+  return api<T>(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal }, fetcher);
 }
