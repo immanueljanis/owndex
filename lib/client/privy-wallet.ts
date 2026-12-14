@@ -1,4 +1,5 @@
 import { getTransactionDecoder } from "@solana/kit";
+import { LOADING, OUT, SIGNED_OUT_ERROR, nothing, unavailable } from "./privy-start.ts";
 import type { WalletIssue, WalletState } from "./wallet.tsx";
 
 /**
@@ -20,7 +21,8 @@ export type SolanaWallet = { address: string; standardWallet: { name: string }; 
 
 /**
  * What the Privy SDK knows at one moment. `ready` is true when the SDK and its Solana wallet list are both loaded.
- * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed. `accounts` are linked to the user. `wallets` are connected in this browser now.
+ * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed.
+ * `accounts` are linked to the user. `wallets` are connected in this browser now.
  * `walletFailed` is true when the app tried to make a Solana wallet for this user and the SDK refused or gave none in `WALLET_TIMEOUT_MS`.
  * `error` is the last failed wallet action as a sentence for the user, or null.
  */
@@ -55,37 +57,15 @@ export type PrivyActions<W extends SolanaWallet> = {
 
 /** The errors of `signTransaction`. Each one stops before the transaction can be sent. */
 export const SIGN_ERROR = {
-  signedOut: "You are signed out. Sign in and try again.",
+  signedOut: SIGNED_OUT_ERROR,
   changed: "Your wallet changed. Check the Wallet tab and try again.",
   unreadable: "This transaction could not be read.",
   notSigner: "This transaction is not for your wallet.",
   unsigned: "Your wallet did not sign the transaction. Try again.",
 };
 
-/** How long the app waits for the Privy SDK to be ready before it says that sign-in is unavailable. */
-export const READY_TIMEOUT_MS = 10_000;
-
 /** How long the app waits for the embedded wallet of a signed-in user before it says that the wallet could not be made. */
 export const WALLET_TIMEOUT_MS = 30_000;
-
-/** The length of a Privy app id. `PrivyProvider` throws during render for an id of any other length. */
-const APP_ID_LENGTH = 25;
-
-/** The trimmed Privy app id, or null when it is missing or not 25 characters long. */
-export function privyAppId(raw: string | undefined): string | null {
-  const id = raw?.trim() ?? "";
-  return id.length === APP_ID_LENGTH ? id : null;
-}
-
-/** Whether the Privy SDK can start on this page. `PrivyProvider` throws during render on an `http:` page that is not `localhost` or `127.0.0.1`. */
-export function privyOriginAllowed({ protocol, hostname }: { protocol: string; hostname: string }): boolean {
-  return protocol === "https:" || hostname === "localhost" || hostname === "127.0.0.1";
-}
-
-/** Reloads the page. It is the way forward when the sign-in service is unavailable. */
-export const reloadPage = () => window.location.reload();
-
-const nothing = () => {};
 
 /** The errors that the Privy SDK 3.53.1 rejects with when the user closes a funding screen. Only these are not shown. */
 const USER_EXIT = new Set(["User cancelled funding", "User exited flow", "USER_EXITED"]);
@@ -96,30 +76,6 @@ const DEPOSITED = new Set(["submitted", "confirmed", "completed"]);
 const userExit = (e: unknown) => e instanceof Error && USER_EXIT.has(e.message);
 
 const failure = (action: string, e: unknown) => `${action} did not work: ${e instanceof Error ? e.message : String(e)}`;
-
-/** Signed out with every action empty. The other states fill in what they can do. */
-const OUT: WalletState = {
-  ready: true,
-  canSignIn: false,
-  address: null,
-  via: null,
-  issue: null,
-  error: null,
-  signIn: nothing,
-  signOut: nothing,
-  retry: nothing,
-  signTransaction: () => Promise.reject(new Error(SIGN_ERROR.signedOut)),
-  fund: async () => false,
-  exportWallet: nothing,
-};
-
-/** The state while the Privy SDK loads. Sign-in waits for it, so `signIn` does nothing. */
-export const LOADING: WalletState = { ...OUT, ready: false };
-
-/** The state when the Privy SDK failed, threw, or was not ready in time. `retry` calls `reload`. */
-export function unavailable(reload: () => void): WalletState {
-  return { ...OUT, issue: "unavailable", retry: reload };
-}
 
 type SolanaAccount = LinkedAccount & { address: string };
 

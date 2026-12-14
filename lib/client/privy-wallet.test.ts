@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Keypair, SystemProgram, TransactionMessage, VersionedTransaction, type PublicKey } from "@solana/web3.js";
+import { privyAppId, privyOriginAllowed } from "./privy-start.ts";
 import {
   SIGN_ERROR,
   embeddedWallet,
   needsWallet,
-  privyAppId,
-  privyOriginAllowed,
   toWalletState,
   type LinkedAccount,
   type PrivyActions,
@@ -366,4 +366,14 @@ test("the embedded wallet follows the SDK rule: client type privy, userCanSign n
   assert.equal(embeddedWallet([{ ...embedded, address: OTHER, walletIndex: 2 }, { ...embedded, walletIndex: 0 }])?.address, EMBEDDED);
   assert.equal(embeddedWallet([ethereum, google]), null);
   assert.equal(embeddedWallet([{ type: "wallet", chainType: "solana", walletClientType: "privy" }]), null);
+});
+
+test("AppWallet loads the Privy and Solana code only through the dynamic import of PrivyWallet", () => {
+  const imports = (file: string) => {
+    const source = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+    return [...source.matchAll(/^import (?!type )[^;]*?["']([^"']+)["'];$/gm)].map((m) => m[1]);
+  };
+  const seen = [...imports("components/app/AppWallet.tsx"), ...imports("lib/client/privy-start.ts"), ...imports("lib/client/wallet.tsx")];
+  assert.ok(seen.includes("next/dynamic"));
+  assert.deepEqual(seen.filter((name) => /@privy-io|@solana|privy-wallet|PrivyWallet/.test(name)), []);
 });

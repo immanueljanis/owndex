@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Component, useEffect, useState, type ReactNode } from "react";
-import { LOADING, READY_TIMEOUT_MS, privyAppId, reloadPage, unavailable } from "../../lib/client/privy-wallet.ts";
+import { LOADING, READY_TIMEOUT_MS, privyAppId, reloadPage, unavailable } from "../../lib/client/privy-start.ts";
 import { NO_SIGN_IN, WalletProvider, type WalletState } from "../../lib/client/wallet.tsx";
 
 /** The Privy app id from the build. Next puts it into the client bundle at build time. An id that is not 25 characters counts as none. */

@@ -3,7 +3,8 @@
 import { PrivyProvider, useDepositFunds, useModalStatus, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useCreateWallet, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { WALLET_TIMEOUT_MS, needsWallet, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
+import { privyOriginAllowed, reloadPage, unavailable } from "../../lib/client/privy-start.ts";
+import { WALLET_TIMEOUT_MS, needsWallet, toWalletState } from "../../lib/client/privy-wallet.ts";
 import type { WalletState } from "../../lib/client/wallet.tsx";
 
 const SOLANA_MAINNET = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
