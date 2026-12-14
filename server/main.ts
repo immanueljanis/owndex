@@ -1,5 +1,6 @@
 import { closeDb, failureCode, prepareDatabase } from "../lib/db.ts";
 import { intEnv } from "../lib/env.ts";
+import { stopHealth } from "./app.ts";
 import { createApiServer } from "./http.ts";
 
 const PORT = intEnv("PORT", 3000);
@@ -10,7 +11,8 @@ let closing = false;
 const server = createApiServer();
 
 /**
- * Stops the service on SIGTERM or SIGINT. The server stops taking connections, each running request may finish
+ * Stops the service on SIGTERM or SIGINT. `/health` answers 503 from then on (`stopHealth`). The server stops taking
+ * connections, each running request may finish
  * for up to 8 seconds, and each connection closes as soon as it is idle. Then `closeDb` ends the database pool, so
  * PostgreSQL sees each connection close at once, and the process exits with 0. A pool that fails to end logs one line
  * with the error code; the exit then ends its connections.
@@ -20,6 +22,7 @@ const server = createApiServer();
 function shutdown(signal: NodeJS.Signals): void {
   if (closing) process.exit(1);
   closing = true;
+  stopHealth();
   console.log(`${signal}: closing the API server`);
   server.close(() => {
     closeDb()

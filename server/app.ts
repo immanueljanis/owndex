@@ -39,17 +39,28 @@ function checkRequest(req: Request, path: string): void {
  * Each route gets the raw `Request`, and a route with a path parameter also gets `{ params }` in the shape that the
  * Next route files had, so the handlers in `server/routes` keep their signatures.
  * Every `/api` request passes `checkRequest` before its route runs. A path with or without a trailing slash is the same route.
- * `GET /health` is a liveness check: it answers 200 `{ ok: true }` with no limit, no database call and no upstream call.
+ * `GET /health` is a liveness check: it answers 200 `{ ok: true }` with no limit, no database call and no upstream call,
+ * and 503 `{ ok: false }` once `stopHealth` ran.
  * An unknown path answers 404 `NOT_FOUND` and an error that a route does not catch answers 500 `INTERNAL`,
  * both in the error body of `lib/http.ts` with `Cache-Control: no-store`.
  */
 export const app = new Hono({ strict: false });
 
+let stopping = false;
+
+/**
+ * Makes `GET /health` answer 503 `{ ok: false }` from now on. The API service calls it at SIGTERM, so a health check
+ * sees the replica leave while its running requests finish.
+ */
+export function stopHealth(): void {
+  stopping = true;
+}
+
 app.use("/api/*", (c, next) => {
   checkRequest(c.req.raw, c.req.path);
   return next();
 });
-app.get("/health", () => json({ ok: true }));
+app.get("/health", () => (stopping ? json({ ok: false }, { status: 503 }) : json({ ok: true })));
 app.get("/api/search", (c) => search(c.req.raw));
 app.get("/api/landing", (c) => landing(c.req.raw));
 app.get("/api/brand/:id", (c) => brand(c.req.raw, { params: Promise.resolve(c.req.param()) }));

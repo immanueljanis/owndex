@@ -8,7 +8,8 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 /**
  * Starts `server/main.ts` in a child process with the database pool made, emits SIGTERM once the server listens, and
- * resolves with the exit code and the output. The child counts the calls of `pg.Pool.prototype.end` on stdout, with the
+ * resolves with the exit code and the output. Around the signal it prints the status of `/health` before and after it,
+ * and the exit waits for that line. The child counts the calls of `pg.Pool.prototype.end` on stdout, with the
  * `max` of each pool. Every pool connection is a stand-in client that answers each statement as if every schema step
  * were applied, so the schema steps pass and nothing reaches a network.
  */
@@ -21,11 +22,21 @@ pg.Pool.prototype.end = function (...args) {
 };
 pg.Pool.prototype.connect = async () => ({ query: async () => ({ rows: [{ name: "schema_steps", id: 1e9 }] }), on() {}, off() {}, release() {} });
 const { database } = await import("./lib/db.ts");
+const { app } = await import("./server/app.ts");
 database();
+const exit = process.exit;
+let health;
+process.exit = (code) => void Promise.resolve(health).finally(() => exit(code));
 const log = console.log;
 console.log = (...args) => {
   log(...args);
-  if (String(args[0]).startsWith("API listening")) process.emit("SIGTERM", "SIGTERM");
+  if (!String(args[0]).startsWith("API listening")) return;
+  health = (async () => {
+    const before = await app.request("/health");
+    process.emit("SIGTERM", "SIGTERM");
+    const after = await app.request("/health");
+    log("health " + before.status + " then " + after.status + " " + JSON.stringify(await after.json()));
+  })();
 };
 await import("./server/main.ts");
 `;
@@ -60,6 +71,12 @@ test("on SIGTERM the API service closes the server, then ends the database pool 
   assert.equal(code, 0, output);
   assert.match(output, /SIGTERM: closing the API server/);
   assert.equal(output.match(/pool end 10/g)?.length, 1, output);
+});
+
+test("/health answers 200 while the API service runs and 503 { ok: false } once SIGTERM came", { timeout: 30000 }, async () => {
+  const { code, output } = await runChild(STOPPED_CHILD, { NODE_ENV: "production", DATABASE_URL: "postgres://owndex@127.0.0.1:1/owndex" });
+  assert.equal(code, 0, output);
+  assert.match(output, /^health 200 then 503 \{"ok":false\}$/m);
 });
 
 test("the API service runs the schema steps on a pool of its own and ends it before it listens", { timeout: 30000 }, async () => {
