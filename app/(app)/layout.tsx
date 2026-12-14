@@ -1,0 +1,31 @@
+import type { Metadata, Viewport } from "next";
+import type { ReactNode } from "react";
+import { Shell } from "../../components/app/Shell.tsx";
+import { WalletProvider } from "../../lib/client/wallet.tsx";
+import { mono, sans } from "../fonts.ts";
+import "./app.css";
+
+export const metadata: Metadata = {
+  title: "Owndex",
+  description: "Own what you buy. Scan a brand, see the company behind it, and own a piece from $1.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#FFFFFF",
+};
+
+/** Root layout of the web app under /app. The landing page has its own root layout. */
+export default function AppLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+      <body>
+        <WalletProvider>
+          <Shell>{children}</Shell>
+        </WalletProvider>
+      </body>
+    </html>
+  );
+}
