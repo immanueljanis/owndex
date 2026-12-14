@@ -292,6 +292,7 @@ The browser sees one origin. The web service holds no secret. The API service ho
 
 Known limits of the two-service deploy:
 
+- Deploy the API service before the web service when a release adds response fields that the client reads, for example `answers`, `order`, `sellOptions`, `kind` and `/api/logo`. Roll back in the other order: the web service first. An old client ignores new fields, but a new client fails on the body of an old API.
 - While the API service is stopped or unreachable, for example during its stop-first deploy, the web service answers each `/api` call with a plain-text 500, not the JSON error body. The browser client reads a non-JSON 5xx as `UPSTREAM_ERROR`. A swap execute that gets such an answer may have reached the API, so the client must treat it as `OUTCOME_UNKNOWN` and retry the same `requestId`.
 - `proxy.ts` makes Next keep each `/api` request body in memory before the route runs, on both services. `experimental.proxyClientMaxBodySize` caps it at 2.2 MB. A larger body is still read to its end, so cap the body size at the Easypanel proxy if uploads become a problem.
 - Each `/api` answer through the web service carries an `x-middleware-rewrite` header with the internal URL of the API service. It names the service and its port, and it is not reachable from the internet.
