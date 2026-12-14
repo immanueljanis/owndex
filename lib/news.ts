@@ -1,7 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet as realCgGet } from "./cg.ts";
-import { claudeClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./claude.ts";
+import { aiClient, cleanText, DEFAULT_MODEL, errorStatus, fallbackParams, spendAiBudget } from "./ai.ts";
 import { optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
@@ -162,7 +162,7 @@ function toItems(content: Block[], results: Map<string, SearchResult>, wanted: n
  */
 async function fetchNews(entry: RwaEntry, injected: Client | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[]> {
   requireEnv("ANTHROPIC_API_KEY");
-  const client = injected ?? claudeClient(REQUEST_TIMEOUT_MS);
+  const client = injected ?? aiClient(REQUEST_TIMEOUT_MS);
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
   const today = new Date().toISOString().slice(0, 10);
   let messages: Anthropic.Beta.BetaMessageParam[] = [

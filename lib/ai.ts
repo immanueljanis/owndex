@@ -16,7 +16,7 @@ const DEFAULT_AI_DAILY_CAP = 2000;
  * The log level is fixed at `warn`: at `debug` or `info` (for example from ANTHROPIC_LOG) the SDK logs the request body,
  * which can hold a user photo.
  */
-export function claudeClient(timeoutMs: number): Anthropic {
+export function aiClient(timeoutMs: number): Anthropic {
   return new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), timeout: timeoutMs, maxRetries: 0, logLevel: "warn" });
 }
 

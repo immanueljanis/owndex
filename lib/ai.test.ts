@@ -1,7 +1,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
-import { cleanText, spendAiBudget } from "./claude.ts";
+import { cleanText, spendAiBudget } from "./ai.ts";
 
 const DAY_MS = 86_400_000;
 const savedCaps = { TEST_ROUTE_CAP: process.env.TEST_ROUTE_CAP, AI_DAILY_CAP: process.env.AI_DAILY_CAP };
