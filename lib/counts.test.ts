@@ -245,7 +245,6 @@ test("dayCounts gives the memory store without DATABASE_URL outside production, 
   assert.equal(await store.take(DAY, [["k", 1]]), true);
   assert.equal(await dayCounts().take(DAY, [["k", 1]]), false);
   resetDayCounts();
-  assert.notEqual(dayCounts(), store);
   assert.equal(await dayCounts().take(DAY, [["k", 1]]), true);
 });
 

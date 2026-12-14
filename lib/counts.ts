@@ -21,9 +21,9 @@ export type DayCounts = {
 };
 
 /**
- * The memory store also tells how many keys it holds, for the tests.
+ * The memory store also tells how many keys it holds and can drop them all, for the tests.
  */
-export type MemoryDayCounts = DayCounts & { size(): number };
+export type MemoryDayCounts = DayCounts & { size(): number; clear(): void };
 
 /**
  * The one query call that the PostgreSQL store needs. A `pg.Pool`, a `pg.PoolClient` and a PGlite transaction all
@@ -90,6 +90,7 @@ export function memoryDayCounts(): MemoryDayCounts {
       for (const key of keys) counts.set(id(day, key), (counts.get(id(day, key)) ?? 0) + 1);
     },
     size: () => counts.size,
+    clear: () => counts.clear(),
   };
 }
 
@@ -175,7 +176,7 @@ export function poolDb(pool: pg.Pool): Db {
   };
 }
 
-let memory = memoryDayCounts();
+const memory = memoryDayCounts();
 let shared: DayCounts | undefined;
 
 /**
@@ -204,5 +205,5 @@ export function dayCounts(): DayCounts {
  * Test hook: empties the memory store of `dayCounts`.
  */
 export function resetDayCounts(): void {
-  memory = memoryDayCounts();
+  memory.clear();
 }
