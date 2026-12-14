@@ -154,9 +154,11 @@ function toDetection(value: unknown): Detection | null {
  * Text in the photo can try to instruct the model (prompt injection). `toDetection` keeps only the six fields,
  * the server uses them only as a lookup key into the RWA list, and the text is cut to 100 characters, so such text
  * cannot change what the server does.
- * A stop other than `tool_use` (a refusal or `max_tokens` included) or no `report_detection` block gives the empty
- * detection (all null, confidence 0) and logs the stop reason only. An input that `toDetection` refuses gives the empty
- * detection and logs the reason of the refusal. Text blocks are never read. An SDK failure (API error, timeout, connection) throws UPSTREAM_ERROR
+ * A `report_detection` block is read whatever the stop reason, except `refusal` and `max_tokens`, because an
+ * OpenAI-style layer can end a forced tool call with `end_turn`. A refusal, a `max_tokens` stop (its tool input can be
+ * cut) or no `report_detection` block gives the empty detection (all null, confidence 0) and logs the stop reason only.
+ * An input that `toDetection` refuses gives the empty detection and logs the reason of the refusal. Text blocks are
+ * never read. An SDK failure (API error, timeout, connection, a 200 answer that is not a message) throws UPSTREAM_ERROR
  * with a fixed message and logs the HTTP status only: never the upstream body, the key or the image.
  * Without `deps.client` the key comes from AI_API_KEY; a missing key throws CONFIG_MISSING before any request.
  * The client comes from `aiClient` in lib/ai.ts: no retry, because the `ai` budget in `handleDetect` counts one
@@ -194,9 +196,9 @@ export async function detectBrand(
     throw new AppError("UPSTREAM_ERROR", "Brand detection request failed");
   });
   const call =
-    response.stop_reason === "tool_use"
-      ? response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL)
-      : undefined;
+    response.stop_reason === "refusal" || response.stop_reason === "max_tokens"
+      ? undefined
+      : response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use" && block.name === REPORT_TOOL);
   if (call) return toDetection(call.input) ?? EMPTY;
   console.error(`detect: no usable answer, stop_reason ${response.stop_reason}`);
   return EMPTY;

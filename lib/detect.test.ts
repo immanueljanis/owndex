@@ -152,6 +152,15 @@ test("detectBrand returns nulls and logs only the stop reason for an answer it c
   for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
 });
 
+test("detectBrand reads a report_detection block whatever the stop reason, except refusal and max_tokens", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  for (const stop of ["tool_use", "end_turn", "stop_sequence", "pause_turn"]) {
+    const { client } = fakeClient(message(stop, [{ type: "text", text: "A can." }, report(KO_ANSWER)]));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO, stop);
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
 test("detectBrand refuses an input without a brand, parent company or ticker, or without a finite confidence, and logs the reason only", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
