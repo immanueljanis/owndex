@@ -321,6 +321,13 @@ test("ask maps a failed call to UPSTREAM_ERROR and logs the status only", async 
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["ask: request failed, status none"]]);
 });
 
+test("ask maps a 200 answer with an error body to UPSTREAM_ERROR and logs status 200", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { client } = fakeClient({ type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } });
+  await assert.rejects(ask(QUESTION, brandDeps(client).deps), { code: "UPSTREAM_ERROR", message: "Ask request failed" });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["ask: request failed, status 200"]]);
+});
+
 test("ask cannot be made to close its own question block", async () => {
   const { client, calls } = fakeClient(said("Ok."));
   const { deps } = brandDeps(client);

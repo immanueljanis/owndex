@@ -221,6 +221,13 @@ test("detectBrand maps an SDK failure to UPSTREAM_ERROR and never logs the upstr
   assert.doesNotMatch(JSON.stringify(log.mock.calls[0].arguments), /SECRET/);
 });
 
+test("detectBrand maps a 200 answer with an error body to UPSTREAM_ERROR and logs status 200", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { client } = fakeClient({ type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } });
+  await assert.rejects(detectBrand(PNG_IMAGE, { client }), { code: "UPSTREAM_ERROR", message: "Brand detection request failed" });
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: request failed, status 200"]]);
+});
+
 test("detectBrand without AI_API_KEY throws CONFIG_MISSING before any request", async () => {
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "CONFIG_MISSING" });
 });

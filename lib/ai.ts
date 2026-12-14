@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
 import { AppError } from "./http.ts";
+import { isRecord } from "./parse.ts";
 import { enforceDayBudgets } from "./rate-limit.ts";
 
 /**
@@ -64,10 +65,17 @@ export function aiClient(): Anthropic {
 
 /**
  * Sends one model request through the non-beta Messages API, with the timeout of the calling feature. Every model call
- * of detect, news and ask goes through this function.
+ * of detect, news and ask goes through this function, so the answer is checked once, here.
+ * The SDK does not check the body of a 200 answer. DeepSeek can answer 200 with an error body
+ * (`{"type":"error","error":{...}}`) when a generation fails. An answer is used only when its `type` is `message` and its
+ * `content` is a list of objects. Any other body throws an SDK `APIError` with status 200, so each caller maps it to
+ * its own UPSTREAM_ERROR, like any other failed call, and logs status 200.
  */
-export function createMessage(client: AiClient, params: Anthropic.MessageCreateParamsNonStreaming, timeoutMs: number): Promise<Anthropic.Message> {
-  return client.messages.create(params, { timeout: timeoutMs });
+export async function createMessage(client: AiClient, params: Anthropic.MessageCreateParamsNonStreaming, timeoutMs: number): Promise<Anthropic.Message> {
+  const message = await client.messages.create(params, { timeout: timeoutMs });
+  const body: unknown = message;
+  if (isRecord(body) && body.type === "message" && Array.isArray(body.content) && body.content.every(isRecord)) return message;
+  throw new Anthropic.APIError(200, undefined, "The model API answered 200 without a message", undefined);
 }
 
 /**

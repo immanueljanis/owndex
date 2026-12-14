@@ -6,6 +6,7 @@ import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import { aiClient, cleanText, createMessage, spendAiBudget } from "./ai.ts";
 
 const DAY_MS = 86_400_000;
+const ERROR_BODY = { type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } };
 const HI = { model: "deepseek-flash", max_tokens: 1, messages: [{ role: "user" as const, content: "Hi" }] };
 
 /**
@@ -128,6 +129,24 @@ test("createMessage uses the non-beta Messages API with the timeout of the calle
   const client = { messages: { create: async (...args: unknown[]) => (seen.push(args), message) } };
   assert.equal(await createMessage(client as never, HI, 1234), message);
   assert.deepEqual(seen, [[HI, { timeout: 1234 }]]);
+});
+
+test("createMessage refuses a 200 answer with an error body through the real SDK client", async (t) => {
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = await serve(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(ERROR_BODY));
+  });
+  await assert.rejects(createMessage(aiClient(), HI, 5000), { status: 200 });
+});
+
+test("createMessage refuses a body that is not a message with a list of content blocks", async () => {
+  const bodies = [ERROR_BODY, null, "text", [], { content: [] }, { type: "message" }, { type: "message", content: "text" }, { type: "message", content: [null] }, { type: "message", content: ["text"] }];
+  for (const body of bodies) {
+    const client = { messages: { create: async () => body } };
+    await assert.rejects(createMessage(client as never, HI, 1000), { status: 200 }, JSON.stringify(body));
+  }
 });
 
 test("aiClient without AI_API_KEY throws CONFIG_MISSING", () => {

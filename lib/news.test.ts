@@ -853,6 +853,33 @@ test("getNews maps a failed call to UPSTREAM_ERROR, never logs upstream text, an
   assert.equal(calls.length, 2);
 });
 
+test("getNews keeps the CoinGecko items after a 200 answer with an error body, and caches them 10 minutes only", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 14) });
+  const log = t.mock.method(console, "error", () => {});
+  const cg = fakeCg({ "/insights coca-cola-xstock": [insight("Only insight", 1)] });
+  const { client, calls } = fakeClient({ type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } }, answer([result(URLS[0])], [why(URLS[0])]));
+  const partial = await getNews("coca-cola", deps(client, cg.cgGet));
+  assert.deepEqual(partial.items.map((item) => item.title), ["Only insight"]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: request failed, status 200"], ["news: web search skipped, UPSTREAM_ERROR"]]);
+  t.mock.timers.tick(10 * 60 * 1000 - 1);
+  assert.deepEqual(await getNews("coca-cola", deps(client, cg.cgGet)), partial);
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual((await getNews("coca-cola", deps(client, cg.cgGet))).items.map((item) => item.from), ["coingecko", "web"]);
+  assert.equal(calls.length, 2);
+});
+
+test("GET /api/news/[id] answers 200 with the CoinGecko items when the model API answers 200 with an error body", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const recent = insight("Coca-Cola insight", 1);
+  fakeCoinGeckoFetch(t, { "/insights": [recent] });
+  const requests = await fakeApi(t, { type: "error", error: { type: "overloaded_error", message: "generation failed SECRET" }, usage: { input_tokens: 10, output_tokens: 0 } });
+  const res = await newsRequest("coca-cola", { "x-forwarded-for": "203.0.113.51" });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).items.map((item: { title: string }) => item.title), ["Coca-Cola insight"]);
+  assert.equal(requests.length, 1);
+});
+
 test("getNews without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {
   process.env.NEWS_DAILY_CAP = "1";
   delete process.env.AI_API_KEY;
