@@ -10,7 +10,7 @@ export const MESSAGES: Record<ErrorCode | "NETWORK", string> = {
   INVALID_INPUT: "Something in that request looks wrong. Check it and try again.",
   NOT_FOUND: "We could not find that company.",
   UNKNOWN_MINT: "This stock is not one Owndex can trade.",
-  AMOUNT_TOO_SMALL: "That amount is too small. The minimum is $1.",
+  AMOUNT_TOO_SMALL: "That amount is below the smallest amount you can trade.",
   NO_ROUTE: "This stock cannot be bought or sold on Solana right now.",
   SPONSOR_LIMIT: "You reached today's limit of free orders. Try again tomorrow.",
   RATE_LIMITED: "Too many tries in a short time. Wait a minute and try again.",

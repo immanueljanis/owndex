@@ -56,7 +56,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });
   }, [brand.id, brand.symbol, brand.name]);
-  const day = brand.price.change24hPct;
+  const day = brand.answers.change.day;
   return (
     <div className="bp fade">
       <header className="bp-head">
@@ -68,7 +68,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
         {brand.price.usd !== null && (
           <div className="bp-px">
             <b>{usd(brand.price.usd)}</b>
-            {day !== null && Number.isFinite(day) && <span className={`chg ${day >= 0 ? "up" : "dn"}`}>{pct(day)} today</span>}
+            {day !== null && <span className={`chg ${day >= 0 ? "up" : "dn"}`}>{pct(day)} today</span>}
           </div>
         )}
       </header>

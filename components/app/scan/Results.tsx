@@ -26,16 +26,16 @@ function Retry({ onAgain, againLabel, onFile, findHref }: Actions) {
 }
 
 /**
- * The answer to one photo. A stock match shows the brand card with a link to the 5 answers, with or without a
- * "Not buyable on Solana yet" line. A brand without a match and a photo without a brand show how to try again.
+ * The answer to one photo. The server picks the screen through `kind`. `buyable` and `not-buyable` show the brand card with a
+ * link to the 5 answers, `not-buyable` with a "Not buyable on Solana yet" line. `no-stock` and `unknown` show how to try again.
  * The heading takes focus so a screen reader reads the answer.
  */
 export function DetectResult({ result: d, ...actions }: { result: DetectResponse } & Actions) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
-  if (d.match) {
-    const { match } = d;
+  const match = d.kind === "buyable" || d.kind === "not-buyable" ? d.match : null;
+  if (match) {
     const parent = parentLine(d);
     const guess = guessLine(d);
     return (
@@ -83,10 +83,10 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
         <span className="res-q">?</span>
       </div>
       <h2 className="res-h" ref={heading} tabIndex={-1}>
-        {d.brand ? `No stock for ${d.brand} yet` : "Not sure what that is"}
+        {d.kind === "no-stock" ? `No stock for ${d.brand} yet` : "Not sure what that is"}
       </h2>
       <p className="sub">
-        {d.brand
+        {d.kind === "no-stock"
           ? `${parent ? `${parent}. ` : ""}We found no stock token for it on Solana, so there is nothing to own here.`
           : "Try a clearer photo of the logo or the pack, type the name, or use a photo."}
       </p>
