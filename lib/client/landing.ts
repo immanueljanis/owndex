@@ -1,3 +1,4 @@
+import type { BrandKey } from "../../components/site/brands.ts";
 import type { BrandData, LiquidityLevel } from "../brand.ts";
 
 /** The numbers of one brand that the landing page shows. All of them come from CoinGecko through `getBrand`. */
@@ -13,7 +14,7 @@ export type BrandCard = {
 };
 
 /** The brands of the landing page that show live numbers. A brand that failed to load is null. */
-export type Live = Record<"ko" | "aapl" | "mcd" | "nflx" | "meta", BrandCard | null>;
+export type Live = Record<BrandKey, BrandCard | null>;
 
 const SERIES_POINTS = 52;
 

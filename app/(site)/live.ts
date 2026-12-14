@@ -1,9 +1,10 @@
 import { headers } from "next/headers.js";
 import { optionalEnv } from "../../lib/env.ts";
 import type { Live } from "../../lib/client/landing.ts";
+import { BRAND } from "../../components/site/brands.ts";
 
 const LOAD_TIMEOUT_MS = 5000;
-const NO_NUMBERS: Live = { ko: null, aapl: null, mcd: null, nflx: null, meta: null };
+const NO_NUMBERS = Object.fromEntries(Object.keys(BRAND).map((key) => [key, null])) as Live;
 
 /** The API service named by `API_ORIGIN`, or this app itself when it serves its own API. */
 function apiBase(): string {
@@ -31,7 +32,7 @@ export async function fetchLive(base: string, forwardedFor: string | null, doFet
   }
 }
 
-/** Reads the five brands that show live numbers on the landing page. */
+/** Reads the brands that show live numbers on the landing page. */
 export async function loadLive(): Promise<Live> {
   return fetchLive(apiBase(), (await headers()).get("x-forwarded-for"));
 }

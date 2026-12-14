@@ -5,6 +5,7 @@ import { clearCache } from "./cache.ts";
 import { clearRateLimits, rateLimit } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
 import { GET as landing } from "../app/api/landing/route.ts";
+import { BRAND } from "../components/site/brands.ts";
 
 const savedKey = process.env.COINGECKO_API_KEY;
 const realFetch = globalThis.fetch;
@@ -45,18 +46,67 @@ after(() => {
   else process.env.COINGECKO_API_KEY = savedKey;
 });
 
-test("landing returns the five cards from CoinGecko only, with no Jupiter call", async () => {
+test("landing returns a card for every landing brand from CoinGecko only, with no Jupiter call", async () => {
   const res = await landing(from("203.0.113.20"));
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("cache-control"), "no-store");
   const body = await res.json();
   assert.equal(body.attribution, "Data by CoinGecko");
-  assert.deepEqual(Object.keys(body.cards).sort(), ["aapl", "ko", "mcd", "meta", "nflx"]);
+  assert.deepEqual(Object.keys(body.cards).sort(), ["aapl", "googl", "ko", "mcd", "meta", "nflx", "nke", "nvda", "sbux", "spot", "tsla"]);
   assert.equal(body.cards.ko.id, "coca-cola");
   assert.ok(body.cards.ko.price > 0);
   assert.equal(body.cards.aapl, null);
   assert.ok(hosts.length > 0);
   assert.ok(hosts.every((host) => host === "pro-api.coingecko.com"), hosts.join(","));
+});
+
+test("landing keeps a full set of cards for five minutes and makes no CoinGecko call in that time", async () => {
+  const brands = Object.keys(BRAND).length;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(String(input));
+    const asCocaCola = url.pathname.replace(/\/rwas\/[a-z0-9-]+/, "/rwas/coca-cola");
+    return coingecko(new URL(asCocaCola + url.search, url));
+  }) as typeof fetch;
+  clearCache();
+  await loadRwaList({ fetch: async () => Response.json(Object.values(BRAND).map((id) => ({ id, symbol: id, name: id, asset_type: "stock" }))) });
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    const first = await (await landing(from("203.0.113.25"))).json();
+    assert.equal(Object.values(first.cards).filter(Boolean).length, brands);
+    const calls = hosts.length;
+    assert.ok(calls > 0);
+    now += 270000;
+    const again = await landing(from("203.0.113.25"));
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.json(), first);
+    assert.equal(hosts.length, calls);
+    now += 60000;
+    await landing(from("203.0.113.25"));
+    assert.ok(hosts.length > calls);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("landing with a missing card reads CoinGecko again after 30 seconds, not after five minutes", async () => {
+  const realNow = Date.now;
+  let now = realNow();
+  Date.now = () => now;
+  try {
+    await landing(from("203.0.113.26"));
+    const calls = hosts.length;
+    now += 29000;
+    await landing(from("203.0.113.26"));
+    assert.equal(hosts.length, calls);
+    now += 2000;
+    clearRateLimits();
+    await landing(from("203.0.113.26"));
+    assert.ok(hosts.length > calls);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("landing spends no unit of the shared upstream limit", async () => {
