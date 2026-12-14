@@ -187,7 +187,7 @@ function setupStory(reduce: boolean): Feature {
     const shown = clamp01((p - 0.1) / 0.08);
     caption.style.opacity = shown.toFixed(3);
     progress.style.opacity = shown.toFixed(3);
-    progress.style.visibility = shown > 0 ? "" : "hidden";
+    progress.style.visibility = shown > 0 ? "visible" : "hidden";
     choose(storyStep(p));
   };
 

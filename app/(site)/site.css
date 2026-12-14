@@ -327,7 +327,7 @@ body.home .nav{top:12px;left:12px;right:12px}
 .st-n{font:500 12px var(--mono);color:#2F54EB;background:#EAF0FF;padding:4px 9px;border-radius:999px}
 .st-step h3{font:500 clamp(28px,2.6vw,38px)/1.1 var(--font-sans),sans-serif;letter-spacing:-.025em;color:#0B1230;margin:16px 0 12px}
 .st-step p{font-size:15px;line-height:1.6;color:#6A7491;margin:0}
-.st-prog{justify-self:start;display:flex;flex-direction:column;gap:4px}
+.st-prog{justify-self:start;display:flex;flex-direction:column;gap:4px;visibility:hidden}
 .st-prog button{display:flex;align-items:center;justify-content:center;width:24px;height:44px;padding:0;border:0;background:none;cursor:pointer}
 .st-prog button:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:6px}
 .st-prog i{width:6px;height:40px;border-radius:3px;background:#E3E8F3;transform:scaleY(.7);transition:background .4s,transform .4s cubic-bezier(.2,.8,.2,1)}
