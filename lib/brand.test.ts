@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
-import { USDC_MINT, type Quote } from "./jupiter.ts";
-import { getBrand as getBrandLive, getBrandMarket, ifBoughtFrom, liquidityLevel } from "./brand.ts";
+import { USDC_MINT, parseUsd, type Quote } from "./jupiter.ts";
+import { brandAnswers, brandResponse, getBrand as getBrandLive, getBrandMarket, ifBoughtFrom, liquidityLevel, type BrandData } from "./brand.ts";
 import type { RwaEntry } from "./rwa.ts";
 
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
@@ -551,4 +551,104 @@ test("getBrandMarket shares the CoinGecko cache with getBrand and returns new ve
 
 test("getBrandMarket rejects a bad id with INVALID_INPUT", async () => {
   await assert.rejects(getBrandMarket("Bad Id"), (e: unknown) => e instanceof AppError && e.code === "INVALID_INPUT");
+});
+
+const JUL_2025 = Date.UTC(2025, 6, 9);
+
+function brandData(over: Partial<BrandData> = {}): BrandData {
+  return {
+    id: "coca-cola",
+    name: "Coca-Cola",
+    symbol: "KO",
+    image: null,
+    price: { usd: 93.39, change24hPct: 0.81, change7dPct: -3.47, change1yPct: 30.95 },
+    chart1y: [],
+    ifBought: { fromTs: Date.UTC(2025, 11, 14), fromUsd: 70, nowUsd: 91, sinceFirstPoint: false },
+    versions: [],
+    liquidity: { mint: "m", reserveUsd: 106928, level: "easy" },
+    people: { holders: 7278, holders7dAgo: 7351, perpsVolume24hUsd: 2200000, perpsOpenInterestUsd: 9000000 },
+    tradable: true,
+    attribution: "Data by CoinGecko",
+    ...over,
+  };
+}
+
+test("brandAnswers gives the 24 hour, 7 day and 1 year changes", () => {
+  assert.deepEqual(brandAnswers(brandData()).change, { day: 0.81, week: -3.47, year: { pct: 30.95, sinceTs: null } });
+});
+
+test("brandAnswers gives the change since the first chart point for a brand with less than a year of data", () => {
+  const young = brandData({
+    price: { usd: 10, change24hPct: null, change7dPct: null, change1yPct: null },
+    ifBought: { fromTs: JUL_2025, fromUsd: 8, nowUsd: 10, sinceFirstPoint: true },
+  });
+  assert.deepEqual(brandAnswers(young).change, { day: null, week: null, year: { pct: 25, sinceTs: JUL_2025 } });
+});
+
+test("brandAnswers gives null for a change with no data or a value that is not finite", () => {
+  const bare = brandData({ price: { usd: null, change24hPct: null, change7dPct: null, change1yPct: null }, ifBought: null });
+  assert.deepEqual(brandAnswers(bare).change, { day: null, week: null, year: null });
+  const broken = brandData({ price: { usd: 1, change24hPct: NaN, change7dPct: 1, change1yPct: Infinity }, ifBought: null });
+  assert.deepEqual(brandAnswers(broken).change, { day: null, week: 1, year: null });
+});
+
+test("brandAnswers: $10 put in then is worth 10 times now over then", () => {
+  const answers = brandAnswers(brandData({ ifBought: { fromTs: JUL_2025, fromUsd: 80, nowUsd: 92, sinceFirstPoint: false } }));
+  assert.deepEqual(answers.ifBought, { stakeUsd: 10, valueUsd: 11.5, up: true, sinceTs: null });
+});
+
+test("brandAnswers: a chart that starts late gives the time of its first point", () => {
+  const answers = brandAnswers(brandData({ ifBought: { fromTs: JUL_2025, fromUsd: 100, nowUsd: 90, sinceFirstPoint: true } }));
+  assert.deepEqual(answers.ifBought, { stakeUsd: 10, valueUsd: 9, up: false, sinceTs: JUL_2025 });
+});
+
+test("brandAnswers: no chart, a zero start price and a broken price give no if-bought figure", () => {
+  const cases: BrandData["ifBought"][] = [
+    null,
+    { fromTs: 1, fromUsd: 0, nowUsd: 5, sinceFirstPoint: false },
+    { fromTs: 1, fromUsd: 5, nowUsd: NaN, sinceFirstPoint: false },
+    { fromTs: 1, fromUsd: 5, nowUsd: -1, sinceFirstPoint: false },
+  ];
+  for (const ifBought of cases) assert.equal(brandAnswers(brandData({ ifBought })).ifBought, null, JSON.stringify(ifBought));
+});
+
+test("brandAnswers maps each liquidity level to 3 to 0 and gives the reserve only above level 0", () => {
+  const easy = (level: BrandData["liquidity"]["level"]) => brandAnswers(brandData({ liquidity: { mint: "m", reserveUsd: 50000, level } })).easy;
+  assert.deepEqual(easy("easy"), { level: 3, reserveUsd: 50000 });
+  assert.deepEqual(easy("ok"), { level: 2, reserveUsd: 50000 });
+  assert.deepEqual(easy("hard"), { level: 1, reserveUsd: 50000 });
+  assert.deepEqual(easy("none"), { level: 0, reserveUsd: null });
+});
+
+test("brandAnswers puts a brand that no version can trade at level 0 whatever its pool", () => {
+  const answers = brandAnswers(brandData({ tradable: false, liquidity: { mint: "m", reserveUsd: 106928, level: "easy" } }));
+  assert.deepEqual(answers.easy, { level: 0, reserveUsd: null });
+});
+
+test("brandAnswers gives the holders, their change over 7 days and the perps volume", () => {
+  assert.deepEqual(brandAnswers(brandData()).people, { holders: 7278, holdersChange7d: -73, perpsVolume24hUsd: 2200000 });
+});
+
+test("brandAnswers: the holder change needs a holder and a count 7 days back, and a perps volume must be above 0", () => {
+  const people = (holders: number | null, holders7dAgo: number | null, perpsVolume24hUsd: number | null = null) =>
+    brandAnswers(brandData({ people: { holders, holders7dAgo, perpsVolume24hUsd, perpsOpenInterestUsd: 5 } })).people;
+  assert.deepEqual(people(120, 100), { holders: 120, holdersChange7d: 20, perpsVolume24hUsd: null });
+  assert.deepEqual(people(100, 100), { holders: 100, holdersChange7d: 0, perpsVolume24hUsd: null });
+  assert.deepEqual(people(1, null), { holders: 1, holdersChange7d: null, perpsVolume24hUsd: null });
+  assert.deepEqual(people(0, 4), { holders: 0, holdersChange7d: null, perpsVolume24hUsd: null });
+  assert.deepEqual(people(null, null, 0), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null });
+  assert.deepEqual(people(NaN, 5, NaN), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null });
+});
+
+test("brandResponse adds the answers and the buy limits to the brand data and changes nothing else", () => {
+  const brand = brandData();
+  assert.deepEqual(brandResponse(brand), { ...brand, answers: brandAnswers(brand), order: { minUsd: 1, maxUsd: 10000 } });
+});
+
+test("brandResponse sends the buy limits that parseUsd checks for /api/best and /api/swap/order", () => {
+  const { minUsd, maxUsd } = brandResponse(brandData()).order;
+  assert.equal(parseUsd(String(minUsd)), BigInt(minUsd) * 1000000n);
+  assert.equal(parseUsd(String(maxUsd)), BigInt(maxUsd) * 1000000n);
+  assert.throws(() => parseUsd((minUsd - 0.01).toFixed(2)), isAppError("AMOUNT_TOO_SMALL"));
+  assert.throws(() => parseUsd((maxUsd + 0.01).toFixed(2)), isAppError("INVALID_INPUT"));
 });

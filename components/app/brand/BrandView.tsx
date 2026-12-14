@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import type { ApiError } from "../../../lib/client/api.ts";
 import { checkAmount } from "../../../lib/client/order-view.ts";
 import { pct, usd } from "../../../lib/client/format.ts";
@@ -48,15 +48,15 @@ function Problem({ error, retry }: { error: ApiError; retry(): void }) {
   );
 }
 
-function Loaded({ brand }: { brand: BrandData }) {
+function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
-  const best = useBest(brand.id, brand.tradable, checkAmount(text).usd);
+  const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
   const holding = useHolding(wallet.address, brand.id);
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });
   }, [brand.id, brand.symbol, brand.name]);
-  const day = brand.price.change24hPct;
+  const day = brand.answers.change.day;
   return (
     <div className="bp fade">
       <header className="bp-head">
@@ -68,7 +68,7 @@ function Loaded({ brand }: { brand: BrandData }) {
         {brand.price.usd !== null && (
           <div className="bp-px">
             <b>{usd(brand.price.usd)}</b>
-            {day !== null && Number.isFinite(day) && <span className={`chg ${day >= 0 ? "up" : "dn"}`}>{pct(day)} today</span>}
+            {day !== null && <span className={`chg ${day >= 0 ? "up" : "dn"}`}>{pct(day)} today</span>}
           </div>
         )}
       </header>

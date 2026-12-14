@@ -1,7 +1,7 @@
 import { AppError } from "./http.ts";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet, type Fetch } from "./cg.ts";
-import { USDC_MINT } from "./jupiter.ts";
+import { MIN_USD, USDC_MINT } from "./jupiter.ts";
 import { loadMintIndex } from "./mint-index.ts";
 import { isRawAmount, isSolanaAddress, mapLimited, toNumber } from "./parse.ts";
 import { getMintInfo as readMintInfo } from "./solana.ts";
@@ -20,6 +20,8 @@ import { getMintInfo as readMintInfo } from "./solana.ts";
  * `pnlUsd` is the `unrealized_pnl_usd` field of the PnL row of the same mint, the gain or loss on the position the wallet still holds.
  * It is null when the PnL call fails or has no unrealized value for the mint.
  * A holding has no image: the client gets the image of a holding from `/api/brand/[rwaId]`, the one source of images.
+ * `brand` is `name` without the issuer words (`brandName`) and `ticker` is `symbol` without the issuer suffix (`tickerOf`).
+ * `sellOptions` are the parts of the holding that a user can sell (`sellOptions`).
  */
 export type Holding = {
   mint: string;
@@ -27,13 +29,23 @@ export type Holding = {
   coinId: string;
   symbol: string;
   name: string;
+  brand: string;
+  ticker: string;
   uiAmount: number;
   rawAmount: string;
   decimals: number;
   shares: number | null;
   valueUsd: number | null;
   pnlUsd: number | null;
+  sellOptions: SellOption[];
 };
+
+/**
+ * One part of a holding that a user can sell. `fraction` is 0.25, 0.5 or 1 of the holding. `valueUsd` and `shares` are that part of
+ * the value and the shares of the holding, and each is null when the holding has no price or no known share count.
+ * `tooSmall` is true for a part under `MIN_USD` (1 USD) that is not the whole holding: the user must sell all of it instead.
+ */
+export type SellOption = { fraction: number; valueUsd: number | null; shares: number | null; tooSmall: boolean };
 
 /**
  * `totalUsd` sums the priced stock holdings only. USDC, SOL and other tokens are not in it.
@@ -54,8 +66,39 @@ const MINT_READ_CONCURRENCY = 4;
 const MINT_READ_FAILED_LOG = "wallet: mint read failed, shares unknown";
 const DROPPED_ROWS_LOG = (count: number) => `wallet: dropped ${count} stock balance rows with a bad raw amount or decimals`;
 const DECIMALS_MISMATCH_LOG = "wallet: mint decimals differ from CoinGecko, shares unknown";
+const SELL_FRACTIONS = [0.25, 0.5, 1] as const;
 
 type WalletDeps = { fetch?: Fetch; getMintInfo?: typeof readMintInfo };
+
+/** The sell options of a holding: a quarter, a half and all of it, in that order. See {@link SellOption}. */
+export function sellOptions(holding: Pick<Holding, "valueUsd" | "shares">): SellOption[] {
+  return SELL_FRACTIONS.map((fraction) => {
+    const valueUsd = holding.valueUsd === null ? null : holding.valueUsd * fraction;
+    const shares = holding.shares === null ? null : holding.shares * fraction;
+    return { fraction, valueUsd, shares, tooSmall: fraction < 1 && valueUsd !== null && valueUsd < MIN_USD };
+  });
+}
+
+/** Removes the issuer label from a token name: `Tesla xStock` gives `Tesla`, `Starbucks (Ondo Tokenized Stock)` gives `Starbucks`. */
+export function brandName(tokenName: string): string {
+  return tokenName
+    .trim()
+    .replace(/\s*\([^)]*\)$/, "")
+    .replace(/\s+(?:[xrb]Stock|Tokenized Stock|Token)$/i, "")
+    .trim();
+}
+
+/**
+ * The ticker of a held token without its issuer suffix, in capitals. The token name says which suffix to cut:
+ * `TSLAX` of `Tesla xStock` gives `TSLA`, and `SBUXON` of `Starbucks (Ondo Tokenized Stock)` gives `SBUX`.
+ */
+export function tickerOf(tokenSymbol: string, tokenName: string): string {
+  const upper = tokenSymbol.toUpperCase();
+  const letter = /\s([xrb])Stock$/i.exec(tokenName.trim())?.[1]?.toUpperCase();
+  if (letter && upper.length > 1 && upper.endsWith(letter)) return upper.slice(0, -1);
+  if (/\(Ondo\b/i.test(tokenName) && upper.length > 2 && upper.endsWith("ON")) return upper.slice(0, -2);
+  return upper;
+}
 
 function listOf(body: any, name: "balances" | "token_stats"): any[] | null {
   const list = body?.data?.attributes?.[name];
@@ -111,7 +154,7 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
   ]);
   const balances = listOf(body, "balances");
   if (balances === null) throw new AppError("UPSTREAM_ERROR", "CoinGecko wallet response invalid");
-  const rows: Array<Omit<Holding, "shares">> = [];
+  const rows: Array<Omit<Holding, "shares" | "sellOptions">> = [];
   let usdc = 0;
   let dropped = 0;
   for (const row of balances) {
@@ -133,6 +176,8 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
       coinId: info.coinId,
       symbol: info.symbol,
       name: info.name,
+      brand: brandName(info.name),
+      ticker: tickerOf(info.symbol, info.name),
       uiAmount,
       rawAmount: row.balance_raw,
       decimals,
@@ -142,10 +187,10 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
   }
   if (dropped > 0) console.error(DROPPED_ROWS_LOG(dropped));
   const read = deps.getMintInfo ?? readMintInfo;
-  const holdings: Holding[] = await mapLimited(rows, MINT_READ_CONCURRENCY, async (row) => ({
-    ...row,
-    shares: await loadShares(row, read),
-  }));
+  const holdings: Holding[] = await mapLimited(rows, MINT_READ_CONCURRENCY, async (row) => {
+    const shares = await loadShares(row, read);
+    return { ...row, shares, sellOptions: sellOptions({ valueUsd: row.valueUsd, shares }) };
+  });
   holdings.sort((a, b) => (b.valueUsd ?? -1) - (a.valueUsd ?? -1));
   const totalUsd = holdings.reduce((sum, h) => sum + (h.valueUsd ?? 0), 0);
   return { address, holdings, totalUsd, usdc, attribution: ATTRIBUTION };
@@ -162,7 +207,8 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
  * with the decimals of the mint. It is null when that read fails, or when the decimals of the mint differ from the decimals of the CoinGecko row (one fixed line is logged).
  * The mint reads run 4 at a time, so a wallet with many stocks cannot start a burst of RPC calls. A failed read logs one fixed line
  * for the mint, without the mint or any upstream text.
- * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
+ * Name, symbol and coin id come from the mint index, and `brand` and `ticker` come from them. `sellOptions` come from the value and the shares.
+ * Holdings are sorted by value, largest first, and unpriced ones come last.
  * A failed balances call, or a body without a balance list, throws UPSTREAM_ERROR.
  * A failed PnL call keeps every holding and sets each `pnlUsd` to null. It logs nothing.
  * The result is cached for 30 seconds per address. A failed load is not cached.

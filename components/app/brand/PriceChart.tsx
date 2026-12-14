@@ -1,18 +1,17 @@
 import { useId } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import { CHART_H, CHART_W, chartOf, shortDate } from "../../../lib/client/chart.ts";
-import { pct, usd } from "../../../lib/client/format.ts";
-import { yearChange } from "../../../lib/client/brand-view.ts";
+import { monthYear, pct, usd } from "../../../lib/client/format.ts";
 
 /**
  * The one price line of the last year: no candles, no ranges. The color follows the 1-year change and the arrow text repeats it.
  * With fewer than 2 usable points the card is not shown.
  */
-export function PriceChart({ brand }: { brand: BrandData }) {
+export function PriceChart({ brand }: { brand: BrandResponse }) {
   const gradient = `bp-fill-${useId().replace(/:/g, "")}`;
   const shape = chartOf(brand.chart1y);
   if (!shape) return null;
-  const year = yearChange(brand);
+  const year = brand.answers.change.year;
   const up = year ? year.pct >= 0 : shape.up;
   const { first, last } = shape;
   return (
@@ -21,7 +20,7 @@ export function PriceChart({ brand }: { brand: BrandData }) {
         <h2 id="bp-chart-title">Price over the last year</h2>
         {year && (
           <span className={`chg ${up ? "up" : "dn"}`}>
-            {pct(year.pct)} {year.label === "1 year" ? "in 1 year" : year.label.replace(/^Since/, "since")}
+            {pct(year.pct)} {year.sinceTs === null ? "in 1 year" : `since ${monthYear(year.sinceTs)}`}
           </span>
         )}
       </div>

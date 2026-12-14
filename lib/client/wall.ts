@@ -25,34 +25,12 @@ export type Wall = { tiles: Tile[]; ownedCount: number; totalUsd: number };
  */
 export type WallKind = "empty" | "signed-out" | "none-owned" | "grid";
 
-/** Removes the issuer label from a token name: `Tesla xStock` gives `Tesla`, `Starbucks (Ondo Tokenized Stock)` gives `Starbucks`. */
-export function brandName(tokenName: string): string {
-  return tokenName
-    .trim()
-    .replace(/\s*\([^)]*\)$/, "")
-    .replace(/\s+(?:[xrb]Stock|Tokenized Stock|Token)$/i, "")
-    .trim();
-}
-
-/**
- * The ticker of a held token without its issuer suffix, in capitals. The token name says which suffix to cut:
- * `TSLAX` of `Tesla xStock` gives `TSLA`, and `SBUXON` of `Starbucks (Ondo Tokenized Stock)` gives `SBUX`.
- */
-export function tickerOf(tokenSymbol: string, tokenName: string): string {
-  const upper = tokenSymbol.toUpperCase();
-  const letter = /\s([xrb])Stock$/i.exec(tokenName.trim())?.[1]?.toUpperCase();
-  if (letter && upper.length > 1 && upper.endsWith(letter)) return upper.slice(0, -1);
-  if (/\(Ondo\b/i.test(tokenName) && upper.length > 2 && upper.endsWith("ON")) return upper.slice(0, -2);
-  return upper;
-}
-
 function addNullable(a: number | null, b: number | null): number | null {
   return a === null ? b : b === null ? a : a + b;
 }
 
 function ownedTile(h: Holding): Tile {
-  const name = brandName(h.name);
-  return { id: h.rwaId, symbol: tickerOf(h.symbol, h.name), name, label: name, owned: true, shares: h.shares, valueUsd: h.valueUsd };
+  return { id: h.rwaId, symbol: h.ticker, name: h.brand, label: h.brand, owned: true, shares: h.shares, valueUsd: h.valueUsd };
 }
 
 function seenTile(s: Scan): Tile {

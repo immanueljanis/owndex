@@ -105,6 +105,11 @@ function isCrossSite(req: Request): boolean {
   return actual === undefined || actual !== originOf(allowed);
 }
 
+/** Throws FORBIDDEN for a cross-site browser request. `enforceRateLimit` calls it first; a route without an upfront limit calls it alone. */
+export function enforceSameSite(req: Request): void {
+  if (isCrossSite(req)) throw new AppError("FORBIDDEN", "Cross-site request refused");
+}
+
 /**
  * Guards a public route. A cross-site browser request throws FORBIDDEN before it can spend any address limit.
  * Then it applies the per-address limit: `limit` calls per `windowMs` (default 120 per 60 seconds) for each route name and client address.
@@ -112,7 +117,7 @@ function isCrossSite(req: Request): boolean {
  * Throws RATE_LIMITED, which a route maps to a 429 body through `toResponse`.
  */
 export function enforceRateLimit(req: Request, route: string, limit = 120, windowMs = 60000): void {
-  if (isCrossSite(req)) throw new AppError("FORBIDDEN", "Cross-site request refused");
+  enforceSameSite(req);
   if (!rateLimit(`${route}:${ipKey(clientIp(req))}`, limit, windowMs, Date.now())) throw new AppError("RATE_LIMITED", "Too many requests");
 }
 

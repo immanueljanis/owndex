@@ -1,49 +1,31 @@
 import type { BestResult } from "../best.ts";
-import type { BrandData, IfBought } from "../brand.ts";
+import type { BrandAnswers, BrandData } from "../brand.ts";
 import { amount, count, monthYear, pct, shortUsd, usd } from "./format.ts";
-
-export const STAKE_USD = 10;
 
 /** One price change with its label. The arrow in `text` carries the sign, so the color is never the only cue. */
 export type Change = { label: string; text: string; up: boolean };
 
-/**
- * The 1-year change of a brand with its label.
- * A brand with less than a year of data has no 1-year change, so the change since the first chart point stands in for it.
- * Null when neither exists.
- */
-export function yearChange(brand: Pick<BrandData, "price" | "ifBought">): { pct: number; label: string } | null {
-  const { change1yPct } = brand.price;
-  if (change1yPct !== null && Number.isFinite(change1yPct)) return { pct: change1yPct, label: "1 year" };
-  const from = brand.ifBought;
-  if (from && from.sinceFirstPoint && from.fromUsd > 0 && Number.isFinite(from.nowUsd)) {
-    return { pct: (from.nowUsd / from.fromUsd - 1) * 100, label: `Since ${monthYear(from.fromTs)}` };
-  }
-  return null;
-}
-
-/** The changes of answer 1 over 24 hours, 7 days and 1 year. A change with no data is left out. */
-export function changesOf(brand: Pick<BrandData, "price" | "ifBought">): Change[] {
-  const year = yearChange(brand);
+/** The changes of answer 1 over 24 hours, 7 days and 1 year, or since the month of the first chart point. A null change is left out. */
+export function changesOf(change: BrandAnswers["change"]): Change[] {
+  const { year } = change;
   const rows: Array<[string, number | null]> = [
-    ["24 hours", brand.price.change24hPct],
-    ["7 days", brand.price.change7dPct],
-    [year?.label ?? "1 year", year?.pct ?? null],
+    ["24 hours", change.day],
+    ["7 days", change.week],
+    [year && year.sinceTs !== null ? `Since ${monthYear(year.sinceTs)}` : "1 year", year?.pct ?? null],
   ];
-  return rows.flatMap(([label, value]) => (value === null || !Number.isFinite(value) ? [] : [{ label, text: pct(value), up: value >= 0 }]));
+  return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, text: pct(value), up: value >= 0 }]));
 }
 
-/** Answer 2: what $10 put in then is worth now. `when` is "One year ago" or "Since Jul 2025". */
+/** Answer 2: what the stake put in then is worth now. `when` is "One year ago" or "Since Jul 2025". */
 export type IfBoughtAnswer = { when: string; nowUsd: number; text: string; up: boolean };
 
-export function ifBoughtOf(from: IfBought | null): IfBoughtAnswer | null {
-  if (!from || !(from.fromUsd > 0) || !Number.isFinite(from.nowUsd) || from.nowUsd < 0) return null;
-  const nowUsd = (STAKE_USD * from.nowUsd) / from.fromUsd;
+export function ifBoughtOf(answer: BrandAnswers["ifBought"]): IfBoughtAnswer | null {
+  if (!answer) return null;
   return {
-    when: from.sinceFirstPoint ? `Since ${monthYear(from.fromTs)}` : "One year ago",
-    nowUsd,
-    text: `${usd(STAKE_USD)} then is ${usd(nowUsd)} today.`,
-    up: nowUsd >= STAKE_USD,
+    when: answer.sinceTs === null ? "One year ago" : `Since ${monthYear(answer.sinceTs)}`,
+    nowUsd: answer.valueUsd,
+    text: `${usd(answer.stakeUsd)} then is ${usd(answer.valueUsd)} today.`,
+    up: answer.up,
   };
 }
 
@@ -73,19 +55,12 @@ export function bestOf(brand: Pick<BrandData, "tradable" | "symbol">, result: Be
 /** Answer 4. `level` is 0 to 3 and drives the meter. */
 export type EasyAnswer = { level: 0 | 1 | 2 | 3; title: string; detail: string };
 
-const EASY_WORDS = {
-  easy: { level: 3, title: "Easy to buy and sell" },
-  ok: { level: 2, title: "OK for small amounts" },
-  hard: { level: 1, title: "Hard to trade right now" },
-  none: { level: 0, title: "Not tradable" },
-} as const;
+const EASY_TITLES = ["Not tradable", "Hard to trade right now", "OK for small amounts", "Easy to buy and sell"] as const;
 
-/** Answer 4 in plain words. A brand that no version can trade counts as not tradable, whatever its pool size. */
-export function easyOf(brand: Pick<BrandData, "tradable" | "liquidity">): EasyAnswer {
-  const words = EASY_WORDS[brand.tradable ? brand.liquidity.level : "none"];
-  const ready = brand.liquidity.reserveUsd;
-  const detail = words.level > 0 && ready > 0 ? `About ${shortUsd(ready)} is ready to trade on Solana.` : "There is nothing to trade on Solana right now.";
-  return { ...words, detail };
+/** Answer 4 in plain words, one title per level. */
+export function easyOf(easy: BrandAnswers["easy"]): EasyAnswer {
+  const detail = easy.reserveUsd !== null ? `About ${shortUsd(easy.reserveUsd)} is ready to trade on Solana.` : "There is nothing to trade on Solana right now.";
+  return { level: easy.level, title: EASY_TITLES[easy.level], detail };
 }
 
 /** Answer 5. A line with no data is null and the card leaves it out. */
@@ -94,13 +69,13 @@ export type PeopleAnswer = {
   traders: string | null;
 };
 
-export function peopleOf(brand: Pick<BrandData, "name" | "people">): PeopleAnswer {
-  const { holders, holders7dAgo, perpsVolume24hUsd } = brand.people;
+/** Answer 5 in plain words. `name` is the brand name of the traders line. */
+export function peopleOf(name: string, people: BrandAnswers["people"]): PeopleAnswer {
+  const { holders, holdersChange7d: diff, perpsVolume24hUsd } = people;
   let line: PeopleAnswer["holders"] = null;
-  if (holders !== null && Number.isFinite(holders)) {
+  if (holders !== null) {
     if (holders <= 0) line = { text: "No one holds it on Solana yet.", trend: null };
     else {
-      const diff = holders7dAgo !== null && Number.isFinite(holders7dAgo) ? holders - holders7dAgo : null;
       const trend =
         diff === null
           ? null
@@ -112,6 +87,6 @@ export function peopleOf(brand: Pick<BrandData, "name" | "people">): PeopleAnswe
       line = { text: `${count(holders)} ${holders === 1 ? "person holds" : "people hold"} it`, trend };
     }
   }
-  const traders = perpsVolume24hUsd !== null && perpsVolume24hUsd > 0 ? `Traders moved ${shortUsd(perpsVolume24hUsd)} on ${brand.name} bets today.` : null;
+  const traders = perpsVolume24hUsd !== null ? `Traders moved ${shortUsd(perpsVolume24hUsd)} on ${name} bets today.` : null;
   return { holders: line, traders };
 }

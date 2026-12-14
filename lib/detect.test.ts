@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
-import { DETECT_BODY_BYTES, detectBrand, handleDetect, type Detection } from "./detect.ts";
+import { DETECT_BODY_BYTES, detectBrand, handleDetect, ownerOf, type Detection } from "./detect.ts";
 import { POST } from "../app/api/detect/route.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d", "hex").toString("base64");
@@ -365,6 +365,8 @@ test("handleDetect keeps a paid detection when the brand match fails", async (t)
       match: null,
       tradable: null,
       priceUsd: null,
+      kind: "no-stock",
+      ownedBy: null,
       attribution: "Data by CoinGecko",
     });
     assert.equal(calls.detect, 1);
@@ -384,6 +386,8 @@ test("handleDetect gives no match under confidence 0.5", async () => {
     match: null,
     tradable: null,
     priceUsd: null,
+    kind: "no-stock",
+    ownedBy: null,
     attribution: "Data by CoinGecko",
   });
   assert.equal(calls.list, 0);
@@ -398,6 +402,8 @@ test("handleDetect matches Coca-Cola with price and tradable", async () => {
     match: { id: "coca-cola", name: "Coca-Cola", symbol: "KO" },
     tradable: true,
     priceUsd: 61.25,
+    kind: "buyable",
+    ownedBy: null,
     attribution: "Data by CoinGecko",
   });
   assert.deepEqual(calls.brand, ["coca-cola"]);
@@ -427,6 +433,38 @@ test("handleDetect keeps the match with unknown price and tradable when getBrand
   assert.equal(res.tradable, null);
   assert.equal(res.priceUsd, null);
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: brand lookup failed"]]);
+});
+
+test("handleDetect picks the four result kinds", async () => {
+  const kindOf = async (detection: Detection, tradable: boolean | Error = true) => {
+    const brand = async () => {
+      if (tradable instanceof Error) throw tradable;
+      return { tradable, usd: 61.25 };
+    };
+    return (await handleDetect(body(PNG), handleDeps(detection, brand).deps)).kind;
+  };
+  assert.equal(await kindOf({ ...KO, brand: "Coke" }), "buyable");
+  assert.equal(await kindOf({ ...KO, brand: "Coke" }, false), "not-buyable");
+  assert.equal(await kindOf({ ...KO, brand: "Coke" }, new Error("lookup down")), "not-buyable");
+  assert.equal(await kindOf({ ...KO, brand: null }), "buyable");
+  assert.equal(await kindOf({ ...EMPTY, brand: "Local Bakery", confidence: 0.9 }), "no-stock");
+  assert.equal(await kindOf(EMPTY), "unknown");
+});
+
+test("ownerOf names the parent company only when it differs from the brand", () => {
+  assert.equal(ownerOf("Instagram", "Meta"), "Meta");
+  assert.equal(ownerOf("Apple", "Apple Inc."), null);
+  assert.equal(ownerOf("Coca-Cola", "The Coca-Cola Company"), null);
+  assert.equal(ownerOf("McDonald's", "McDonald’s Corporation"), null);
+  assert.equal(ownerOf("Coke", null), null);
+  assert.equal(ownerOf(null, "Meta"), null);
+});
+
+test("handleDetect sends the owner of a brand that another company owns", async () => {
+  const { deps } = handleDeps({ ...KO, ticker: "META", brand: "Instagram", parentCompany: "Meta Platforms" });
+  const res = await handleDetect(body(PNG), deps);
+  assert.equal(res.ownedBy, "Meta Platforms");
+  assert.equal(res.kind, "buyable");
 });
 
 function detectRequest(payload: string, forwardedFor: string): Request {

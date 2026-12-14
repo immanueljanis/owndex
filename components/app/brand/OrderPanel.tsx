@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import type { Holding } from "../../../lib/wallet.ts";
 import { amount, usd } from "../../../lib/client/format.ts";
-import { SELL_FRACTIONS, checkAmount, cleanAmount, sellPlan } from "../../../lib/client/order-view.ts";
+import { checkAmount, cleanAmount } from "../../../lib/client/order-view.ts";
 import type { BestState } from "./hooks.ts";
 import { useTrade } from "./useTrade.ts";
 
 const QUICK_AMOUNTS = [1, 5, 10];
 
-type Props = { brand: BrandData; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
+type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null };
 
 function Fee() {
   return (
@@ -25,7 +25,7 @@ function Fee() {
 
 function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   const trade = useTrade();
-  const check = checkAmount(text);
+  const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
   const shown = check.usd === null ? null : ((fresh ?? best.best)?.best ?? null);
@@ -88,12 +88,13 @@ function BuyForm({ brand, text, onText, best }: Omit<Props, "holding">) {
   );
 }
 
-function SellForm({ brand, holding }: { brand: BrandData; holding: Holding }) {
+function SellForm({ brand, holding }: { brand: BrandResponse; holding: Holding }) {
   const trade = useTrade();
   const [fraction, setFraction] = useState<number>(1);
-  const plan = sellPlan(holding, fraction);
+  const plan = holding.sellOptions.find((o) => o.fraction === fraction);
   const percent = `${Math.round(fraction * 100)}%`;
   const change = holding.pnlUsd;
+  if (!plan) return null;
   return (
     <>
       <div className="tr-pos bp-pos">
@@ -119,7 +120,7 @@ function SellForm({ brand, holding }: { brand: BrandData; holding: Holding }) {
         <span>How much do you want to sell?</span>
       </div>
       <div className="tr-chips">
-        {SELL_FRACTIONS.map((f) => (
+        {holding.sellOptions.map(({ fraction: f }) => (
           <button key={f} type="button" className={f === fraction ? "on" : ""} aria-pressed={f === fraction} onClick={() => setFraction(f)}>
             {Math.round(f * 100)}%
           </button>
@@ -136,7 +137,7 @@ function SellForm({ brand, holding }: { brand: BrandData; holding: Holding }) {
         </div>
         <Fee />
       </div>
-      <div className="bp-msg">{plan.tooSmall && <p className="note warn">The smallest sale is $1, or sell all of it.</p>}</div>
+      <div className="bp-msg">{plan.tooSmall && <p className="note warn">{`The smallest sale is $${brand.order.minUsd.toLocaleString("en-US")}, or sell all of it.`}</p>}</div>
       <button type="button" className="btn tr-go sell" disabled={plan.tooSmall} onClick={() => trade.onSell(fraction, holding)}>
         {plan.valueUsd !== null ? `Sell ${usd(plan.valueUsd)}` : `Sell ${percent}`}
       </button>

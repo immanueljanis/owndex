@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BestPick, BestResult } from "../best.ts";
-import type { BrandData } from "../brand.ts";
-import { bestOf, changesOf, easyOf, ifBoughtOf, peopleOf, yearChange } from "./brand-view.ts";
+import { brandAnswers, type BrandData } from "../brand.ts";
+import { bestOf, changesOf, easyOf, ifBoughtOf, peopleOf } from "./brand-view.ts";
 
 const JUL_2025 = Date.UTC(2025, 6, 9);
 
@@ -24,6 +24,11 @@ function brand(over: Partial<BrandData> = {}): BrandData {
   };
 }
 
+/** The answers that `/api/brand/{id}` sends for this brand data. Each test words them and checks the text the page showed before. */
+function answers(over: Partial<BrandData> = {}) {
+  return brandAnswers(brand(over));
+}
+
 function pick(issuer: string, shares: number): BestPick {
   return { mint: issuer, coinId: issuer, issuer, shares, outAmount: "1" };
 }
@@ -32,9 +37,8 @@ function result(over: Partial<BestResult> = {}): BestResult {
   return { usd: 5, best: pick("xStocks", 0.0519), others: [], saveUsd: null, refPriceUsd: 96.37, attribution: "Data by CoinGecko", ...over };
 }
 
-
 test("changes show 24 hours, 7 days and 1 year with arrows", () => {
-  assert.deepEqual(changesOf(brand()), [
+  assert.deepEqual(changesOf(answers().change), [
     { label: "24 hours", text: "▲ +0.81%", up: true },
     { label: "7 days", text: "▼ −3.47%", up: false },
     { label: "1 year", text: "▲ +30.95%", up: true },
@@ -42,37 +46,36 @@ test("changes show 24 hours, 7 days and 1 year with arrows", () => {
 });
 
 test("a brand with less than a year of data shows the change since its first point", () => {
-  const young = brand({
+  const young = answers({
     price: { usd: 10, change24hPct: null, change7dPct: null, change1yPct: null },
     ifBought: { fromTs: JUL_2025, fromUsd: 8, nowUsd: 10, sinceFirstPoint: true },
   });
-  assert.deepEqual(yearChange(young), { pct: 25, label: "Since Jul 2025" });
-  assert.deepEqual(changesOf(young), [{ label: "Since Jul 2025", text: "▲ +25.00%", up: true }]);
+  assert.deepEqual(changesOf(young.change), [{ label: "Since Jul 2025", text: "▲ +25.00%", up: true }]);
 });
 
 test("changes with null data are left out and never show NaN", () => {
-  const bare = brand({ price: { usd: null, change24hPct: null, change7dPct: null, change1yPct: null }, ifBought: null });
-  assert.deepEqual(changesOf(bare), []);
-  assert.equal(yearChange(bare), null);
-  assert.ok(changesOf(brand({ price: { usd: 1, change24hPct: NaN, change7dPct: 1, change1yPct: null } })).every((c) => !c.text.includes("NaN")));
+  const bare = answers({ price: { usd: null, change24hPct: null, change7dPct: null, change1yPct: null }, ifBought: null });
+  assert.deepEqual(changesOf(bare.change), []);
+  const broken = answers({ price: { usd: 1, change24hPct: NaN, change7dPct: 1, change1yPct: null } });
+  assert.ok(changesOf(broken.change).every((c) => !c.text.includes("NaN")));
 });
 
 test("if bought: $10 then is worth 10 times now over then", () => {
-  const answer = ifBoughtOf({ fromTs: JUL_2025, fromUsd: 80, nowUsd: 92, sinceFirstPoint: false });
+  const answer = ifBoughtOf(answers({ ifBought: { fromTs: JUL_2025, fromUsd: 80, nowUsd: 92, sinceFirstPoint: false } }).ifBought);
   assert.deepEqual(answer, { when: "One year ago", nowUsd: 11.5, text: "$10.00 then is $11.50 today.", up: true });
 });
 
 test("if bought: a chart that starts late says since the month it starts", () => {
-  const answer = ifBoughtOf({ fromTs: JUL_2025, fromUsd: 100, nowUsd: 90, sinceFirstPoint: true });
+  const answer = ifBoughtOf(answers({ ifBought: { fromTs: JUL_2025, fromUsd: 100, nowUsd: 90, sinceFirstPoint: true } }).ifBought);
   assert.equal(answer?.when, "Since Jul 2025");
   assert.equal(answer?.text, "$10.00 then is $9.00 today.");
   assert.equal(answer?.up, false);
 });
 
 test("if bought: null data, a zero start price and a broken price hide the card", () => {
-  assert.equal(ifBoughtOf(null), null);
-  assert.equal(ifBoughtOf({ fromTs: 1, fromUsd: 0, nowUsd: 5, sinceFirstPoint: false }), null);
-  assert.equal(ifBoughtOf({ fromTs: 1, fromUsd: 5, nowUsd: NaN, sinceFirstPoint: false }), null);
+  assert.equal(ifBoughtOf(answers({ ifBought: null }).ifBought), null);
+  assert.equal(ifBoughtOf(answers({ ifBought: { fromTs: 1, fromUsd: 0, nowUsd: 5, sinceFirstPoint: false } }).ifBought), null);
+  assert.equal(ifBoughtOf(answers({ ifBought: { fromTs: 1, fromUsd: 5, nowUsd: NaN, sinceFirstPoint: false } }).ifBought), null);
 });
 
 test("best: two versions name the winner, list both and word the saving", () => {
@@ -105,7 +108,7 @@ test("best: a brand with no tradable version, no answer yet or no pick hides the
 });
 
 test("easy to buy and sell: each level has plain words and a meter", () => {
-  const level = (l: BrandData["liquidity"]["level"], tradable = true) => easyOf(brand({ tradable, liquidity: { mint: "m", reserveUsd: 50000, level: l } }));
+  const level = (l: BrandData["liquidity"]["level"], tradable = true) => easyOf(answers({ tradable, liquidity: { mint: "m", reserveUsd: 50000, level: l } }).easy);
   assert.deepEqual([level("easy").level, level("easy").title], [3, "Easy to buy and sell"]);
   assert.deepEqual([level("ok").level, level("ok").title], [2, "OK for small amounts"]);
   assert.deepEqual([level("hard").level, level("hard").title], [1, "Hard to trade right now"]);
@@ -114,7 +117,7 @@ test("easy to buy and sell: each level has plain words and a meter", () => {
 });
 
 test("easy to buy and sell: a brand that is not tradable never says easy", () => {
-  const answer = easyOf(brand({ tradable: false, liquidity: { mint: "m", reserveUsd: 106928, level: "easy" } }));
+  const answer = easyOf(answers({ tradable: false, liquidity: { mint: "m", reserveUsd: 106928, level: "easy" } }).easy);
   assert.equal(answer.level, 0);
   assert.equal(answer.title, "Not tradable");
   assert.equal(answer.detail, "There is nothing to trade on Solana right now.");
@@ -122,19 +125,20 @@ test("easy to buy and sell: a brand that is not tradable never says easy", () =>
 
 test("easy to buy and sell never uses the word liquidity", () => {
   for (const level of ["easy", "ok", "hard", "none"] as const) {
-    const a = easyOf(brand({ liquidity: { mint: null, reserveUsd: 5, level } }));
+    const a = easyOf(answers({ liquidity: { mint: null, reserveUsd: 5, level } }).easy);
     assert.ok(!/liquidity/i.test(a.title + a.detail));
   }
 });
 
 test("people: holders with the change of the week and the traders line", () => {
-  const people = peopleOf(brand());
+  const people = peopleOf("Coca-Cola", answers().people);
   assert.deepEqual(people.holders, { text: "7,278 people hold it", trend: { text: "▼ 73 this week", tone: "dn" } });
   assert.equal(people.traders, "Traders moved $2.2M on Coca-Cola bets today.");
 });
 
 test("people: a rise, no change, one holder and zero holders", () => {
-  const holders = (now: number | null, before: number | null) => peopleOf(brand({ people: { holders: now, holders7dAgo: before, perpsVolume24hUsd: null, perpsOpenInterestUsd: null } })).holders;
+  const holders = (now: number | null, before: number | null) =>
+    peopleOf("Coca-Cola", answers({ people: { holders: now, holders7dAgo: before, perpsVolume24hUsd: null, perpsOpenInterestUsd: null } }).people).holders;
   assert.deepEqual(holders(120, 100)?.trend, { text: "▲ 20 this week", tone: "up" });
   assert.deepEqual(holders(100, 100)?.trend, { text: "No change this week", tone: "flat" });
   assert.deepEqual(holders(1, null), { text: "1 person holds it", trend: null });
@@ -142,9 +146,10 @@ test("people: a rise, no change, one holder and zero holders", () => {
 });
 
 test("people: null data leaves the lines out and the text never says perps or open interest", () => {
-  const none = peopleOf(brand({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: null } }));
+  const none = peopleOf("Coca-Cola", answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: null } }).people);
   assert.deepEqual(none, { holders: null, traders: null });
-  assert.equal(peopleOf(brand({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 0, perpsOpenInterestUsd: 5 } })).traders, null);
-  const text = JSON.stringify(peopleOf(brand()));
+  const noVolume = answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 0, perpsOpenInterestUsd: 5 } });
+  assert.equal(peopleOf("Coca-Cola", noVolume.people).traders, null);
+  const text = JSON.stringify(peopleOf("Coca-Cola", answers().people));
   assert.ok(!/perps|open interest/i.test(text));
 });

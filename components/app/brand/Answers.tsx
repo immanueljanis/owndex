@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { BrandData } from "../../../lib/brand.ts";
+import type { BrandResponse } from "../../../lib/brand.ts";
 import { bestOf, changesOf, easyOf, ifBoughtOf, peopleOf } from "../../../lib/client/brand-view.ts";
 import { usd } from "../../../lib/client/format.ts";
 import type { BestState } from "./hooks.ts";
@@ -16,7 +16,7 @@ function Card({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
-function BestCard({ brand, best }: { brand: BrandData; best: BestState }) {
+function BestCard({ brand, best }: { brand: BrandResponse; best: BestState }) {
   const answer = bestOf(brand, best.best);
   if (answer) {
     return (
@@ -46,11 +46,11 @@ function BestCard({ brand, best }: { brand: BrandData; best: BestState }) {
  * The 5 answers of a brand in plain words. A card with no data is left out and the numbers stay in order.
  * Answer 3 follows the amount of the order panel through `best`, and it is hidden when no version trades.
  */
-export function Answers({ brand, best }: { brand: BrandData; best: BestState }) {
-  const changes = changesOf(brand);
-  const past = ifBoughtOf(brand.ifBought);
-  const easy = easyOf(brand);
-  const people = peopleOf(brand);
+export function Answers({ brand, best }: { brand: BrandResponse; best: BestState }) {
+  const changes = changesOf(brand.answers.change);
+  const past = ifBoughtOf(brand.answers.ifBought);
+  const easy = easyOf(brand.answers.easy);
+  const people = peopleOf(brand.name, brand.answers.people);
   const cards: Array<[string, ReactNode]> = [
     [
       "How is it doing?",
