@@ -248,17 +248,6 @@ test("a failed take inside the transaction rolls back and throws BUSY, and faile
   assert.equal(await store.take(DAY, [["a", 2]]), false);
 });
 
-test("a take that finds its table missing, as on a new empty database, runs the schema steps again on the next call", async (t) => {
-  t.mock.method(console, "error", () => {});
-  await fresh(direct);
-  const store = pgDayCounts(direct);
-  assert.equal(await store.take(DAY, [["a", 9], ["b", 9]]), true);
-  await fresh(direct);
-  await assert.rejects(store.take(DAY, [["a", 9], ["b", 9]]), { code: "BUSY" });
-  assert.equal(await store.take(DAY, [["a", 9], ["b", 9]]), true);
-  assert.equal(await store.take(DAY, [["a", 1]]), false);
-});
-
 test("the PostgreSQL store deletes rows more than 2 days old, at most once per hour", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 14, 12) });
   await fresh(direct);

@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { PGlite } from "@electric-sql/pglite";
 import { createPgConfig } from "@electric-sql/pglite/node-postgres";
 import pg from "pg";
-import { POOL_OPTIONS, applySchemaSteps, closeDb, database, poolDb, type Db } from "./db.ts";
+import { POOL_OPTIONS, SCHEMA_STEPS, applySchemaSteps, closeDb, database, poolDb, type Db } from "./db.ts";
 
 const direct = new PGlite();
 const pooled = new PGlite();
@@ -62,6 +62,16 @@ for (const [name, open] of [
     await applySchemaSteps(db, STEPS);
     assert.deepEqual(await marks(db), [1]);
   });
+
+  test(`${name}: the schema steps run again without an error and keep the data on a database that lost schema_steps`, async () => {
+    const db = await open();
+    await applySchemaSteps(db);
+    await db.query("INSERT INTO daily_counts (day, key, count) VALUES ('2026-12-14', 'kept', 3)");
+    await db.query("DROP TABLE schema_steps");
+    await applySchemaSteps(db);
+    assert.deepEqual(await applied(db), SCHEMA_STEPS.map((_, i) => i + 1));
+    assert.deepEqual((await db.query("SELECT key, count FROM daily_counts")).rows, [{ key: "kept", count: 3 }]);
+  });
 }
 
 test("a start with every step applied takes the lock and reads the steps, with no CREATE", async () => {
@@ -73,7 +83,7 @@ test("a start with every step applied takes the lock and reads the steps, with n
     transaction: (run) => direct.transaction((tx) => run({ query: (text, params) => (statements.push(text), tx.query(text, params)) })),
   };
   await applySchemaSteps(recorded, STEPS);
-  assert.ok(statements.some((text) => text.includes("pg_advisory_xact_lock")), statements.join("; "));
+  assert.deepEqual(statements.slice(0, 3), ["SET LOCAL statement_timeout = 0", "SET LOCAL lock_timeout = 10000", "SELECT pg_advisory_xact_lock($1)"]);
   assert.equal(statements.filter((text) => /CREATE|INSERT/.test(text)).length, 0, statements.join("; "));
 });
 

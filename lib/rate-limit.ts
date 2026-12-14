@@ -1,6 +1,6 @@
 import { isIPv6 } from "node:net";
 import { MAX_LIMIT, dayCounts, resetDayCounts, utcDay } from "./counts.ts";
-import { MISSING_TABLE, database, failureCode, schemaOnce, type Db } from "./db.ts";
+import { database, failureCode, schemaOnce, type Db } from "./db.ts";
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
@@ -61,11 +61,10 @@ export function memoryRateWindows(): MemoryRateWindows {
  * one statement, so parallel checks of one key, from one replica or many, wait for each other and never pass the limit
  * together. `now` comes from the clock of the replica that checks, so replicas share a window only as well as their
  * clocks agree. Windows that ended are deleted from the check path at most once per minute (by `now`), without
- * waiting; a failed delete logs one line. A failed check logs one line with the error code and throws BUSY, and a check
- * that finds the table missing (SQLSTATE 42P01) makes the next one run the schema steps again.
+ * waiting; a failed delete logs one line. A failed check logs one line with the error code and throws BUSY.
  */
 export function pgRateWindows(db: Db): RateWindows {
-  const schema = schemaOnce(db);
+  const ready = schemaOnce(db);
   let cleanedAt = Number.NEGATIVE_INFINITY;
   const cleanup = (now: number) => {
     if (now >= cleanedAt && now - cleanedAt < CLEANUP_INTERVAL_MS) return;
@@ -75,11 +74,10 @@ export function pgRateWindows(db: Db): RateWindows {
   return {
     async take(key, limit, windowMs, now) {
       try {
-        await schema.ready();
+        await ready();
         cleanup(now);
         return (await db.query(TAKE, [key, now, now + windowMs, Math.min(limit, MAX_LIMIT)])).rows.length > 0;
       } catch (err) {
-        if ((err as { code?: unknown }).code === MISSING_TABLE) schema.again();
         console.error(`rate: take failed (${failureCode(err)})`);
         throw busy();
       }

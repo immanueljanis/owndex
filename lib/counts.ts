@@ -1,4 +1,4 @@
-import { MISSING_TABLE, database, failureCode, schemaOnce, type Db, type Sql } from "./db.ts";
+import { database, failureCode, schemaOnce, type Db, type Sql } from "./db.ts";
 import { AppError } from "./http.ts";
 import { DAY_MS } from "./parse.ts";
 
@@ -97,8 +97,7 @@ export function memoryDayCounts(): MemoryDayCounts {
 
 /**
  * The PostgreSQL store, in the table `daily_counts` of the schema steps (`SCHEMA_STEPS` in lib/db.ts), which the first
- * call applies (`schemaOnce`: failed steps run again on the next call, and so do the steps after a take finds the
- * table missing, SQLSTATE 42P01).
+ * call applies (`schemaOnce`: failed steps run again on the next call).
  * `take` of one key is that one statement, atomic on its own. `take` of more keys runs one transaction: for each key
  * in sorted order, one `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit RETURNING count`. The row lock of each key holds until the end of the transaction, so parallel takes of one
  * key wait for each other and never pass its limit together. A key that returns no row is full: the transaction rolls
@@ -109,8 +108,7 @@ export function memoryDayCounts(): MemoryDayCounts {
  * clock, without waiting; a failed delete logs one line.
  */
 export function pgDayCounts(db: Db): DayCounts {
-  const schema = schemaOnce(db);
-  const ready = schema.ready;
+  const ready = schemaOnce(db);
   let cleanedAt = Number.NEGATIVE_INFINITY;
   const cleanup = (day: string) => {
     const now = Date.now();
@@ -142,7 +140,6 @@ export function pgDayCounts(db: Db): DayCounts {
         });
       } catch (err) {
         if (err === FULL) return false;
-        if ((err as { code?: unknown }).code === MISSING_TABLE) schema.again();
         logFailure("take", err);
         throw new AppError("BUSY", "Service is busy, try again later");
       }

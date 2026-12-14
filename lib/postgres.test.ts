@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import { pgDayCounts } from "./counts.ts";
-import { POOL_OPTIONS, applySchemaSteps, poolDb } from "./db.ts";
+import { POOL_OPTIONS, STEP_LOCK_WAIT_MS, applySchemaSteps, poolDb } from "./db.ts";
 import { pgRateWindows } from "./rate-limit.ts";
 
 /**
@@ -54,6 +54,26 @@ test("two replicas that start together apply each schema step once", options, as
   const steps = ["CREATE TABLE marks (n integer NOT NULL)", "INSERT INTO marks VALUES (1)", "INSERT INTO marks VALUES (2)"];
   await Promise.all(Array.from({ length: 6 }, (_, i) => applySchemaSteps(poolDb(newPool(2)), steps.slice(0, 2 + (i % 2)))));
   assert.deepEqual((await admin.query("SELECT n FROM marks ORDER BY n")).rows, [{ n: 1 }, { n: 2 }]);
+  assert.deepEqual((await admin.query("SELECT id FROM schema_steps ORDER BY id")).rows, [{ id: 1 }, { id: 2 }, { id: 3 }]);
+  await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+});
+
+test("the step runner finishes a step slower than the statement limit, and a step that waits behind a lock fails after the lock wait", options, async () => {
+  const admin = await session();
+  await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+  const pool = new pg.Pool({ connectionString: url, max: 1, statement_timeout: 200 });
+  pools.push(pool);
+  const db = poolDb(pool);
+  const steps = ["CREATE TABLE marks (n integer NOT NULL)", "SELECT pg_sleep(0.5)"];
+  await applySchemaSteps(db, steps);
+  await admin.query("BEGIN");
+  await admin.query("LOCK TABLE marks IN ACCESS SHARE MODE");
+  const started = performance.now();
+  await assert.rejects(applySchemaSteps(db, [...steps, "ALTER TABLE marks ADD COLUMN m integer"]), { code: "55P03" });
+  const waited = performance.now() - started;
+  assert.ok(waited >= STEP_LOCK_WAIT_MS - 500 && waited < STEP_LOCK_WAIT_MS + 2000, `waited ${Math.round(waited)} ms`);
+  await admin.query("ROLLBACK");
+  await applySchemaSteps(db, [...steps, "ALTER TABLE marks ADD COLUMN m integer"]);
   assert.deepEqual((await admin.query("SELECT id FROM schema_steps ORDER BY id")).rows, [{ id: 1 }, { id: 2 }, { id: 3 }]);
   await admin.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
 });

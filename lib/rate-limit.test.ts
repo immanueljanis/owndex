@@ -322,17 +322,6 @@ test("a PostgreSQL store whose database fails throws BUSY and logs the error cod
   assert.deepEqual(log.mock.calls.map((call) => call.arguments.join(" ")), Array(4).fill("rate: take failed (ECONNREFUSED)"));
 });
 
-test("a check that finds its table missing, as on a new empty database, runs the schema steps again on the next call", async (t) => {
-  t.mock.method(console, "error", () => {});
-  await fresh(direct);
-  const store = pgRateWindows(direct);
-  assert.equal(await store.take("k", 1, 60000, 0), true);
-  await fresh(direct);
-  await assert.rejects(store.take("k", 1, 60000, 1), isBusy);
-  assert.equal(await store.take("k", 1, 60000, 2), true);
-  assert.equal(await store.take("k", 1, 60000, 3), false);
-});
-
 test("enforceBudget counts a day window in the day counts under budget:<name>, and every other window in the rate windows", async (t) => {
   freezeTime(t);
   resetDayCounts();
