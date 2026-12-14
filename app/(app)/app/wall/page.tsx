@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
+import { ShareWall } from "../../../../components/app/wall/ShareWall.tsx";
 import { amount, usd } from "../../../../lib/client/format.ts";
 import { useScans } from "../../../../lib/client/scans.ts";
 import { buildWall, wallKind, type Tile } from "../../../../lib/client/wall.ts";
@@ -155,6 +156,7 @@ export default function WallPage() {
           <WallTile key={tile.id ?? `held-${i}`} tile={tile} />
         ))}
       </div>
+      <ShareWall tiles={wall.tiles} />
       <p className="legal wall-legal">Scans are saved in this browser only. A new phone starts fresh, but what you own comes back from your wallet.</p>
     </section>
   );
