@@ -128,7 +128,12 @@ test("createMessage uses the non-beta Messages API with the timeout of the calle
   const message = { type: "message", content: [] };
   const client = { messages: { create: async (...args: unknown[]) => (seen.push(args), message) } };
   assert.equal(await createMessage(client as never, HI, 1234), message);
-  assert.deepEqual(seen, [[HI, { timeout: 1234 }]]);
+  assert.equal(seen.length, 1);
+  const [params, options] = seen[0] as [unknown, { timeout: number; signal: AbortSignal }];
+  assert.equal(params, HI);
+  assert.deepEqual(Object.keys(options).sort(), ["signal", "timeout"]);
+  assert.equal(options.timeout, 1234);
+  assert.ok(options.signal instanceof AbortSignal && !options.signal.aborted);
 });
 
 test("createMessage refuses a 200 answer with an error body through the real SDK client", async (t) => {
@@ -147,6 +152,22 @@ test("createMessage refuses a body that is not a message with a list of content 
     const client = { messages: { create: async () => body } };
     await assert.rejects(createMessage(client as never, HI, 1000), { status: 200 }, JSON.stringify(body));
   }
+});
+
+test("createMessage stops near its timeout when the headers and a blank line come at once and the body comes late", async (t) => {
+  let late: NodeJS.Timeout | undefined;
+  t.after(() => clearTimeout(late));
+  process.env.AI_API_KEY = "test-ai-key";
+  process.env.AI_BASE_URL = await serve(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write("\n");
+    late = setTimeout(() => res.end(JSON.stringify({ type: "message", role: "assistant", content: [], stop_reason: "end_turn" })), 2000);
+  });
+  const start = performance.now();
+  await assert.rejects(createMessage(aiClient(), HI, 200));
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed >= 150 && elapsed < 1000, `stopped after ${Math.round(elapsed)} ms`);
 });
 
 test("aiClient without AI_API_KEY throws CONFIG_MISSING", () => {
