@@ -1,0 +1,131 @@
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { app } from "./app.ts";
+import { GET as catchAllGet, POST as catchAllPost } from "../app/api/[...path]/route.ts";
+import { clearCache } from "../lib/cache.ts";
+import { clearRateLimits } from "../lib/rate-limit.ts";
+import { loadRwaList } from "../lib/rwa.ts";
+
+type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
+
+/**
+ * Every route file of `server/routes`, the one method that it exports and the path that the app must serve it at.
+ * `sample` is a call that the route answers with no upstream data: bad input for most routes, and for landing a call
+ * whose brands all fail, so that every card is null.
+ */
+const TABLE: { file: string; method: string; path: string; sample: string; params: Record<string, string> }[] = [
+  { file: "ask.ts", method: "POST", path: "/api/ask", sample: "/api/ask", params: {} },
+  { file: "best.ts", method: "GET", path: "/api/best/:id", sample: "/api/best/BAD?usd=5", params: { id: "BAD" } },
+  { file: "brand.ts", method: "GET", path: "/api/brand/:id", sample: "/api/brand/BAD", params: { id: "BAD" } },
+  { file: "detect.ts", method: "POST", path: "/api/detect", sample: "/api/detect", params: {} },
+  { file: "landing.ts", method: "GET", path: "/api/landing", sample: "/api/landing", params: {} },
+  { file: "logo.ts", method: "GET", path: "/api/logo/:slug", sample: "/api/logo/BAD", params: { slug: "BAD" } },
+  { file: "news.ts", method: "GET", path: "/api/news/:id", sample: "/api/news/no-such-brand", params: { id: "no-such-brand" } },
+  { file: "search.ts", method: "GET", path: "/api/search", sample: "/api/search?q=", params: {} },
+  { file: "swap-execute.ts", method: "POST", path: "/api/swap/execute", sample: "/api/swap/execute", params: {} },
+  { file: "swap-order.ts", method: "POST", path: "/api/swap/order", sample: "/api/swap/order", params: {} },
+  { file: "wallet.ts", method: "GET", path: "/api/wallet/:address", sample: "/api/wallet/abc", params: { address: "abc" } },
+];
+
+const rwaList = JSON.parse(readFileSync(new URL("../lib/__fixtures__/rwas-list.json", import.meta.url), "utf8"));
+const savedKey = process.env.COINGECKO_API_KEY;
+const realFetch = globalThis.fetch;
+let lastIp = 0;
+
+beforeEach(async () => {
+  process.env.COINGECKO_API_KEY = "test-key-value";
+  clearCache();
+  clearRateLimits();
+  globalThis.fetch = (async () => {
+    throw new Error("an app test must not reach the network");
+  }) as typeof fetch;
+  await loadRwaList({ fetch: async () => Response.json(rwaList) });
+});
+
+after(() => {
+  globalThis.fetch = realFetch;
+  if (savedKey === undefined) delete process.env.COINGECKO_API_KEY;
+  else process.env.COINGECKO_API_KEY = savedKey;
+  clearCache();
+  clearRateLimits();
+});
+
+/** A request from a new client address each time, so no call spends the limit of another. A POST sends `{}` unless `body` is given. */
+function call(method: string, path: string, body?: string, headers: Record<string, string> = {}): Request {
+  lastIp++;
+  return new Request(`http://localhost${path}`, {
+    method,
+    body: method === "POST" ? (body ?? "{}") : undefined,
+    headers: { "x-forwarded-for": `198.51.100.${lastIp}`, ...headers },
+  });
+}
+
+async function answer(res: Response): Promise<{ status: number; cacheControl: string | null; body: unknown }> {
+  return { status: res.status, cacheControl: res.headers.get("cache-control"), body: await res.json() };
+}
+
+test("server/routes holds exactly the route files of the table", () => {
+  const files = readdirSync(new URL("./routes/", import.meta.url)).filter((name) => !name.endsWith(".test.ts"));
+  assert.deepEqual(files.sort(), TABLE.map((row) => row.file).sort());
+});
+
+test("the app registers exactly the routes of the table under /api", () => {
+  const registered = app.routes.filter((route) => route.path.startsWith("/api/") && route.method !== "ALL");
+  assert.deepEqual(registered.map((route) => `${route.method} ${route.path}`).sort(), TABLE.map((row) => `${row.method} ${row.path}`).sort());
+});
+
+for (const row of TABLE) {
+  test(`${row.method} ${row.path} reaches the ${row.method} export of server/routes/${row.file}`, async () => {
+    const mod: Record<string, Handler> = await import(`./routes/${row.file}`);
+    assert.deepEqual(Object.keys(mod), [row.method]);
+    const direct = await answer(await mod[row.method](call(row.method, row.sample), { params: Promise.resolve(row.params) }));
+    const served = await answer(await app.request(call(row.method, row.sample)));
+    assert.deepEqual(served, direct);
+    assert.equal(served.cacheControl, "no-store");
+  });
+}
+
+test("the logo route answers its SVG and its 404 through the app with its own headers", async () => {
+  const svg = '<svg fill="#D00013" xmlns="http://www.w3.org/2000/svg"><path d="M1 1h22v22H1z"/></svg>';
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) =>
+    String(input).endsWith("/cocacola") ? new Response(svg) : new Response("", { status: 404 })) as typeof fetch;
+  const found = await app.request(call("GET", "/api/logo/cocacola?color=000000"));
+  assert.equal(found.status, 200);
+  assert.equal(await found.text(), svg.replace("#D00013", "#000000"));
+  assert.equal(found.headers.get("content-type"), "image/svg+xml");
+  assert.equal(found.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(found.headers.get("content-security-policy"), "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+  assert.equal(found.headers.get("cache-control"), "public, max-age=86400");
+  const missing = await app.request(call("GET", "/api/logo/nosuchlogo"));
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "public, max-age=600");
+});
+
+test("app/api holds only the catch-all route", () => {
+  const root = fileURLToPath(new URL("../app/api/", import.meta.url));
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
+  assert.deepEqual(files, ["[...path]/route.ts"]);
+});
+
+test("an unknown path and a known path with another method answer 404 NOT_FOUND in the error body, with no-store", async () => {
+  for (const req of [call("GET", "/api/nope"), call("GET", "/nope"), call("GET", "/api/ask")]) {
+    const res = await answer(await app.request(req));
+    assert.deepEqual(res, { status: 404, cacheControl: "no-store", body: { error: { code: "NOT_FOUND", message: "No such route" } } });
+  }
+});
+
+test("the Next catch-all passes a GET and a POST through to the Hono app", async () => {
+  const search = await answer(await catchAllGet(call("GET", "/api/search?q=")));
+  assert.equal(search.status, 400);
+  assert.deepEqual(search.body, { error: { code: "INVALID_INPUT", message: "q must be 1 to 60 characters" } });
+  const order = await answer(await catchAllPost(call("POST", "/api/swap/order")));
+  assert.equal(order.status, 400);
+  assert.equal((order.body as { error: { code: string } }).error.code, "INVALID_INPUT");
+  const unknown = await answer(await catchAllGet(call("GET", "/api/nope")));
+  assert.equal(unknown.status, 404);
+});

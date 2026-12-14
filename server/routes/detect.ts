@@ -1,9 +1,9 @@
-import { getBrand } from "../../../lib/brand.ts";
-import { DETECT_BODY_BYTES, detectBrand, handleDetect } from "../../../lib/detect.ts";
-import { json, readJson, toResponse } from "../../../lib/http.ts";
-import { DAY_MS } from "../../../lib/parse.ts";
-import { enforceRateLimit } from "../../../lib/rate-limit.ts";
-import { loadRwaList } from "../../../lib/rwa.ts";
+import { getBrand } from "../../lib/brand.ts";
+import { DETECT_BODY_BYTES, detectBrand, handleDetect } from "../../lib/detect.ts";
+import { json, readJson, toResponse } from "../../lib/http.ts";
+import { DAY_MS } from "../../lib/parse.ts";
+import { enforceRateLimit } from "../../lib/rate-limit.ts";
+import { loadRwaList } from "../../lib/rwa.ts";
 
 /**
  * Body: `{ image: { base64, mediaType } }`, at most 2100000 bytes. Each address may call it 60 times per minute

@@ -10,8 +10,8 @@ import { checkStructure, type GuardResult } from "./guard.ts";
 import { USDC_MINT, parseUsd, type ExecuteResult, type Order } from "./jupiter.ts";
 import { createOrder, executeOrder, realSwapDeps, resetSwapState as resetSwapModule, settleOrders, swapStateSize, type OrderInput, type SwapDeps } from "./swap.ts";
 import { clearRateLimits } from "./rate-limit.ts";
-import { POST as orderRoute } from "../app/api/swap/order/route.ts";
-import { POST as executeRoute } from "../app/api/swap/execute/route.ts";
+import { POST as orderRoute } from "../server/routes/swap-order.ts";
+import { POST as executeRoute } from "../server/routes/swap-execute.ts";
 
 const MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const JUPITER = new PublicKey("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");

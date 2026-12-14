@@ -1,7 +1,7 @@
-import { ATTRIBUTION } from "../../../lib/cg.ts";
-import { json, toResponse } from "../../../lib/http.ts";
-import { loadLanding } from "../../../lib/landing.ts";
-import { enforceRateLimit } from "../../../lib/rate-limit.ts";
+import { ATTRIBUTION } from "../../lib/cg.ts";
+import { json, toResponse } from "../../lib/http.ts";
+import { loadLanding } from "../../lib/landing.ts";
+import { enforceRateLimit } from "../../lib/rate-limit.ts";
 
 /**
  * The landing cards and the CoinGecko attribution.

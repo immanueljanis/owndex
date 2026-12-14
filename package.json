@@ -7,7 +7,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\" \"server/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "check": "npm test && next build && node scripts/check-secrets.ts"
   },
   "dependencies": {

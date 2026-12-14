@@ -1,7 +1,7 @@
-import { json, toResponse } from "../../../../lib/http.ts";
-import { getNews } from "../../../../lib/news.ts";
-import { DAY_MS } from "../../../../lib/parse.ts";
-import { enforceRateLimit, enforceUpstreamLimit } from "../../../../lib/rate-limit.ts";
+import { json, toResponse } from "../../lib/http.ts";
+import { getNews } from "../../lib/news.ts";
+import { DAY_MS } from "../../lib/parse.ts";
+import { enforceRateLimit, enforceUpstreamLimit } from "../../lib/rate-limit.ts";
 
 /**
  * Up to 3 recent news items about one brand. Each address may call it 30 times per minute and 60 times per day, because

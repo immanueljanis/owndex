@@ -5,7 +5,7 @@ import { clearCache } from "./cache.ts";
 import { loadLanding } from "./landing.ts";
 import { clearRateLimits, rateLimit } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
-import { GET as landing } from "../app/api/landing/route.ts";
+import { GET as landing } from "../server/routes/landing.ts";
 import { BRAND } from "../components/site/brands.ts";
 
 const savedKey = process.env.COINGECKO_API_KEY;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
-import { GET } from "../app/api/logo/[slug]/route.ts";
+import { GET } from "../server/routes/logo.ts";
 
 const SVG = '<svg fill="#D00013" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>Coca-Cola</title><path d="M1 1h22v22H1z"/></svg>';
 const realFetch = globalThis.fetch;
