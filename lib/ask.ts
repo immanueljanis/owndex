@@ -1,4 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
+import { REFUSAL_ANSWER } from "./ask-refusal.ts";
 import { getBrand as loadBrand } from "./brand.ts";
 import { ATTRIBUTION } from "./cg.ts";
 import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, requireAiConfig, spendAiBudget, type AiClient } from "./ai.ts";
@@ -11,11 +12,6 @@ import { isRecord } from "./parse.ts";
  * so 4096 leaves room for the id and the JSON around it.
  */
 export const ASK_BODY_BYTES = 4096;
-
-/**
- * The answer for a refusal or an empty answer from the model.
- */
-export const REFUSAL_ANSWER = "I can only explain this company's data, and I can't help with that question.";
 
 const MAX_QUESTION_LENGTH = 500;
 const MAX_ANSWER_LENGTH = 1200;
