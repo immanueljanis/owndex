@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
 import { amount, shortAddress, usd } from "../../../../lib/client/format.ts";
-import { brandName, tickerOf } from "../../../../lib/client/wall.ts";
 import { useWallet } from "../../../../lib/client/wallet.tsx";
 import { useWalletView, type WalletViewState } from "../../../../lib/client/wallet-view.ts";
 import type { Holding } from "../../../../lib/wallet.ts";
@@ -49,8 +48,7 @@ function CopyAddress({ address }: { address: string }) {
 }
 
 function HoldingRow({ holding }: { holding: Holding }) {
-  const name = brandName(holding.name);
-  const ticker = tickerOf(holding.symbol, holding.name);
+  const { brand: name, ticker } = holding;
   const body = (
     <>
       <BrandLogo brand={name} symbol={ticker} />

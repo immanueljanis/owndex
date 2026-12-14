@@ -14,6 +14,8 @@ function holding(over: Partial<Holding> = {}): Holding {
     coinId: "c",
     symbol: "KO",
     name: "Coca-Cola",
+    brand: "Coca-Cola",
+    ticker: "KO",
     uiAmount: 0.05,
     rawAmount: "5000000",
     decimals: 8,

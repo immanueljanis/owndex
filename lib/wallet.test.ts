@@ -9,7 +9,7 @@ import { AppError } from "./http.ts";
 import { Keypair } from "@solana/web3.js";
 import { clearMintIndex, loadMintIndex } from "./mint-index.ts";
 import { createOrder, resetSwapState, type SwapDeps } from "./swap.ts";
-import { getWallet as getWalletLive } from "./wallet.ts";
+import { brandName, getWallet as getWalletLive, tickerOf } from "./wallet.ts";
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8"));
@@ -118,6 +118,8 @@ test("getWallet keeps stock tokens from the mint index", async () => {
     coinId: "alphabet-xstock",
     symbol: "GOOGLX",
     name: "Alphabet xStock",
+    brand: "Alphabet",
+    ticker: "GOOGL",
     uiAmount: 2125.43375288,
     rawAmount: "212543375288",
     decimals: 8,
@@ -447,4 +449,31 @@ test("the raw amount of a holding passes the sell amount rule of a swap order, a
   }
   assert.equal(seen.length, view.holdings.length);
   resetSwapState();
+});
+
+test("brandName and tickerOf drop the issuer words", () => {
+  assert.equal(brandName("3M xStock"), "3M");
+  assert.equal(brandName("Starbucks (Ondo Tokenized Stock)"), "Starbucks");
+  assert.equal(brandName("Coca-Cola"), "Coca-Cola");
+  assert.equal(tickerOf("TSLAX", "Tesla xStock"), "TSLA");
+  assert.equal(tickerOf("TSLAx", "Tesla xStock"), "TSLA");
+  assert.equal(tickerOf("NFLXX", "Netflix xStock"), "NFLX");
+  assert.equal(tickerOf("SBUXON", "Starbucks (Ondo Tokenized Stock)"), "SBUX");
+  assert.equal(tickerOf("ko", "Coca-Cola"), "KO");
+  assert.equal(tickerOf("X", "X xStock"), "X");
+});
+
+test("getWallet names the brand and the ticker of each holding without the issuer words", async () => {
+  const balances = balancesWith((rows) => [...rows, koxRow({})]);
+  const view = await getWallet(WALLET, { fetch: fakeFetch({ balances }).impl });
+  assert.deepEqual(
+    view.holdings.map((h) => [h.name, h.brand, h.ticker]),
+    [
+      ["Alphabet xStock", "Alphabet", "GOOGL"],
+      ["Tesla xStock", "Tesla", "TSLA"],
+      ["NVIDIA xStock", "NVIDIA", "NVDA"],
+      ["MicroStrategy xStock", "MicroStrategy", "MSTR"],
+      ["Coca-Cola xStock", "Coca-Cola", "KO"],
+    ],
+  );
 });

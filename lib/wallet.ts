@@ -20,6 +20,7 @@ import { getMintInfo as readMintInfo } from "./solana.ts";
  * `pnlUsd` is the `unrealized_pnl_usd` field of the PnL row of the same mint, the gain or loss on the position the wallet still holds.
  * It is null when the PnL call fails or has no unrealized value for the mint.
  * A holding has no image: the client gets the image of a holding from `/api/brand/[rwaId]`, the one source of images.
+ * `brand` is `name` without the issuer words (`brandName`) and `ticker` is `symbol` without the issuer suffix (`tickerOf`).
  */
 export type Holding = {
   mint: string;
@@ -27,6 +28,8 @@ export type Holding = {
   coinId: string;
   symbol: string;
   name: string;
+  brand: string;
+  ticker: string;
   uiAmount: number;
   rawAmount: string;
   decimals: number;
@@ -56,6 +59,27 @@ const DROPPED_ROWS_LOG = (count: number) => `wallet: dropped ${count} stock bala
 const DECIMALS_MISMATCH_LOG = "wallet: mint decimals differ from CoinGecko, shares unknown";
 
 type WalletDeps = { fetch?: Fetch; getMintInfo?: typeof readMintInfo };
+
+/** Removes the issuer label from a token name: `Tesla xStock` gives `Tesla`, `Starbucks (Ondo Tokenized Stock)` gives `Starbucks`. */
+export function brandName(tokenName: string): string {
+  return tokenName
+    .trim()
+    .replace(/\s*\([^)]*\)$/, "")
+    .replace(/\s+(?:[xrb]Stock|Tokenized Stock|Token)$/i, "")
+    .trim();
+}
+
+/**
+ * The ticker of a held token without its issuer suffix, in capitals. The token name says which suffix to cut:
+ * `TSLAX` of `Tesla xStock` gives `TSLA`, and `SBUXON` of `Starbucks (Ondo Tokenized Stock)` gives `SBUX`.
+ */
+export function tickerOf(tokenSymbol: string, tokenName: string): string {
+  const upper = tokenSymbol.toUpperCase();
+  const letter = /\s([xrb])Stock$/i.exec(tokenName.trim())?.[1]?.toUpperCase();
+  if (letter && upper.length > 1 && upper.endsWith(letter)) return upper.slice(0, -1);
+  if (/\(Ondo\b/i.test(tokenName) && upper.length > 2 && upper.endsWith("ON")) return upper.slice(0, -2);
+  return upper;
+}
 
 function listOf(body: any, name: "balances" | "token_stats"): any[] | null {
   const list = body?.data?.attributes?.[name];
@@ -133,6 +157,8 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
       coinId: info.coinId,
       symbol: info.symbol,
       name: info.name,
+      brand: brandName(info.name),
+      ticker: tickerOf(info.symbol, info.name),
       uiAmount,
       rawAmount: row.balance_raw,
       decimals,
@@ -162,7 +188,7 @@ async function loadWallet(address: string, deps: WalletDeps): Promise<WalletView
  * with the decimals of the mint. It is null when that read fails, or when the decimals of the mint differ from the decimals of the CoinGecko row (one fixed line is logged).
  * The mint reads run 4 at a time, so a wallet with many stocks cannot start a burst of RPC calls. A failed read logs one fixed line
  * for the mint, without the mint or any upstream text.
- * Name, symbol and coin id come from the mint index. Holdings are sorted by value, largest first, and unpriced ones come last.
+ * Name, symbol and coin id come from the mint index, and `brand` and `ticker` come from them. Holdings are sorted by value, largest first, and unpriced ones come last.
  * A failed balances call, or a body without a balance list, throws UPSTREAM_ERROR.
  * A failed PnL call keeps every holding and sets each `pnlUsd` to null. It logs nothing.
  * The result is cached for 30 seconds per address. A failed load is not cached.
