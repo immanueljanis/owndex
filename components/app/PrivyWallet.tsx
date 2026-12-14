@@ -2,7 +2,7 @@
 
 import { PrivyProvider, usePrivy, useDepositFunds, type PrivyClientConfig } from "@privy-io/react-auth";
 import { defaultSolanaRpcsPlugin, toSolanaWalletConnectors, useExportWallet, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { READY_TIMEOUT_MS, privyOriginAllowed, reloadPage, toWalletState, unavailable } from "../../lib/client/privy-wallet.ts";
 import type { WalletState } from "../../lib/client/wallet.tsx";
 
@@ -26,7 +26,10 @@ function privyConfig(): PrivyClientConfig {
 
 type Props = { appId: string; onState(state: WalletState): void };
 
-/** Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable. */
+/**
+ * Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable.
+ * `latest` holds the newest snapshot, so a `signTransaction` from an older state checks the wallet of now.
+ */
 function Bridge({ onState }: Pick<Props, "onState">) {
   const { ready, error, authenticated, user, login, logout } = usePrivy();
   const solana = useWallets();
@@ -42,20 +45,27 @@ function Bridge({ onState }: Pick<Props, "onState">) {
     return () => clearTimeout(timer);
   }, [sdkReady]);
 
+  const snapshot = useMemo(
+    () => ({ ready: sdkReady, failed: error !== null || (late && !sdkReady), authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets }),
+    [sdkReady, error, late, authenticated, user, solana.wallets],
+  );
+  const latest = useRef(snapshot);
+  useEffect(() => {
+    latest.current = snapshot;
+  }, [snapshot]);
+
   const value = useMemo(
     () =>
-      toWalletState(
-        { ready: sdkReady, failed: error !== null || (late && !sdkReady), authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets },
-        {
-          login: () => login(),
-          logout,
-          sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
-          fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
-          exportKey: (address) => exportWallet({ address }),
-          reload: reloadPage,
-        },
-      ),
-    [sdkReady, error, late, authenticated, user, login, logout, solana.wallets, signTransaction, exportWallet, depositFunds],
+      toWalletState(snapshot, {
+        current: () => latest.current,
+        login: () => login(),
+        logout,
+        sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
+        fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
+        exportKey: (address) => exportWallet({ address }),
+        reload: reloadPage,
+      }),
+    [snapshot, login, logout, signTransaction, exportWallet, depositFunds],
   );
 
   useEffect(() => onState(value), [value, onState]);

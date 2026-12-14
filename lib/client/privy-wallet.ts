@@ -1,3 +1,4 @@
+import { getTransactionDecoder } from "@solana/kit";
 import type { WalletState } from "./wallet.tsx";
 
 /** The parts of a Privy linked account that pick the wallet. Privy marks its embedded wallets with the client type `privy` or `privy-v2`. */
@@ -16,8 +17,12 @@ export type PrivySnapshot<W extends { address: string }> = {
   wallets: W[];
 };
 
-/** The Privy calls behind the wallet actions. `fund` and `exportKey` open Privy modals and reject when the user closes them. `reload` reloads the page. */
-export type PrivyActions<W> = {
+/**
+ * The Privy calls behind the wallet actions. `current` gives the latest snapshot, also to a state that was made from an older one.
+ * `fund` and `exportKey` open Privy modals and reject when the user closes them. `reload` reloads the page.
+ */
+export type PrivyActions<W extends { address: string }> = {
+  current(): PrivySnapshot<W>;
   login(): void;
   logout(): Promise<void>;
   sign(wallet: W, tx: Uint8Array): Promise<Uint8Array>;
@@ -28,6 +33,15 @@ export type PrivyActions<W> = {
 
 /** The error of `signTransaction` when the wallet of the user is not connected in this browser, or Phantom shows another account. */
 export const NOT_CONNECTED = "Your wallet is not connected. Open it, connect it again and try again.";
+
+/** The errors of `signTransaction`. Each one stops before the transaction can be sent. */
+export const SIGN_ERROR = {
+  signedOut: "You are signed out. Sign in and try again.",
+  changed: "Your wallet changed. Check the Wallet tab and try again.",
+  unreadable: "This transaction could not be read.",
+  notSigner: "This transaction is not for your wallet.",
+  unsigned: "Your wallet did not sign the transaction. Try again.",
+};
 
 /** How long the app waits for the Privy SDK to be ready before it says that sign-in is unavailable. */
 export const READY_TIMEOUT_MS = 10_000;
@@ -61,7 +75,7 @@ const OUT: WalletState = {
   signIn: nothing,
   signOut: nothing,
   retry: nothing,
-  signTransaction: () => Promise.reject(new Error("not signed in")),
+  signTransaction: () => Promise.reject(new Error(SIGN_ERROR.signedOut)),
   fund: nothing,
   exportWallet: nothing,
 };
@@ -85,6 +99,43 @@ export function activeWallet(accounts: LinkedAccount[]): { address: string; via:
   return solana[0] ? { address: solana[0].address, via: "phantom" } : null;
 }
 
+/** The wallet of a snapshot: signed out, signed in without a Solana wallet yet, or the active wallet and its connected signer, if any. */
+type Picked<W> = { kind: "out" } | { kind: "none" } | { kind: "wallet"; address: string; via: "google" | "phantom"; signer: W | null };
+
+function pick<W extends { address: string }>(snap: PrivySnapshot<W>): Picked<W> {
+  if (snap.failed || !snap.ready || !snap.authenticated) return { kind: "out" };
+  const active = activeWallet(snap.accounts);
+  if (!active) return { kind: "none" };
+  return { kind: "wallet", ...active, signer: snap.wallets.find((w) => w.address === active.address) ?? null };
+}
+
+/** The signature slots of a serialized transaction, keyed by the address of each required signer, or null when the bytes are not a transaction. */
+function signatureSlots(tx: Uint8Array): Readonly<Record<string, Uint8Array | null>> | null {
+  try {
+    return getTransactionDecoder().decode(tx).signatures;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs `tx` for `address`, and checks the latest snapshot at call time, because a caller can keep a state across an await.
+ * It refuses when the user signed out or the active wallet is no longer `address`, and when `address` is not a required signer.
+ * The embedded wallet returns the transaction unchanged when the address is not a signer, so it also refuses an empty signature slot.
+ */
+async function signFor<W extends { address: string }>(act: PrivyActions<W>, address: string, tx: Uint8Array): Promise<Uint8Array> {
+  const now = pick(act.current());
+  if (now.kind === "out") throw new Error(SIGN_ERROR.signedOut);
+  if (now.kind !== "wallet" || now.address !== address) throw new Error(SIGN_ERROR.changed);
+  if (!now.signer) throw new Error(NOT_CONNECTED);
+  const before = signatureSlots(tx);
+  if (!before) throw new Error(SIGN_ERROR.unreadable);
+  if (!Object.hasOwn(before, address)) throw new Error(SIGN_ERROR.notSigner);
+  const signed = await act.sign(now.signer, tx);
+  if (!signatureSlots(signed)?.[address]) throw new Error(SIGN_ERROR.unsigned);
+  return signed;
+}
+
 /**
  * Maps the Privy state to the `WalletState` of the app.
  * A failed SDK gives the unavailable state. While the SDK loads, sign-in waits.
@@ -95,20 +146,17 @@ export function activeWallet(accounts: LinkedAccount[]): { address: string; via:
 export function toWalletState<W extends { address: string }>(snap: PrivySnapshot<W>, act: PrivyActions<W>): WalletState {
   if (snap.failed) return unavailable(act.reload);
   if (!snap.ready) return LOADING;
-  if (!snap.authenticated) return { ...OUT, canSignIn: true, signIn: act.login };
+  const picked = pick(snap);
+  if (picked.kind === "out") return { ...OUT, canSignIn: true, signIn: act.login };
   const signOut = () => void act.logout().catch(nothing);
-  const active = activeWallet(snap.accounts);
-  if (!active) return { ...LOADING, signOut };
-  const { address, via } = active;
+  if (picked.kind === "none") return { ...LOADING, signOut };
+  const { address, via } = picked;
   return {
     ...OUT,
     address,
     via,
     signOut,
-    signTransaction: (tx) => {
-      const wallet = snap.wallets.find((w) => w.address === address);
-      return wallet ? act.sign(wallet, tx) : Promise.reject(new Error(NOT_CONNECTED));
-    },
+    signTransaction: (tx) => signFor(act, address, tx),
     fund: () => void act.fund(address).catch(nothing),
     exportWallet: via === "google" ? () => void act.exportKey(address).catch(nothing) : nothing,
   };
