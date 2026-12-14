@@ -2,6 +2,7 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clearCache } from "./cache.ts";
+import { loadLanding } from "./landing.ts";
 import { clearRateLimits, rateLimit } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
 import { GET as landing } from "../app/api/landing/route.ts";
@@ -10,6 +11,7 @@ import { BRAND } from "../components/site/brands.ts";
 const savedKey = process.env.COINGECKO_API_KEY;
 const realFetch = globalThis.fetch;
 let hosts: string[] = [];
+let paths: string[] = [];
 
 function fixture(name: string): string {
   return readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");
@@ -19,6 +21,7 @@ function fixture(name: string): string {
 function coingecko(input: Parameters<typeof fetch>[0]): Response {
   const url = new URL(String(input));
   hosts.push(url.hostname);
+  paths.push(url.pathname);
   const path = url.pathname.replace("/api/v3", "");
   if (path === "/rwas/coca-cola") return new Response(fixture("rwa-coca-cola.json"));
   if (path === "/rwas/coca-cola/market_chart") return new Response(fixture("chart-coca-cola.json"));
@@ -36,6 +39,7 @@ beforeEach(async () => {
   clearCache();
   clearRateLimits();
   hosts = [];
+  paths = [];
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => coingecko(input)) as typeof fetch;
   await loadRwaList({ fetch: async () => Response.json(JSON.parse(fixture("rwas-list.json"))) });
 });
@@ -90,23 +94,48 @@ test("landing keeps a full set of cards for five minutes and makes no CoinGecko 
   }
 });
 
-test("landing with a missing card reads CoinGecko again after 30 seconds, not after five minutes", async () => {
+test("landing reads a missing card again after 30 seconds and leaves the cards it has for five minutes", async () => {
   const realNow = Date.now;
   let now = realNow();
   Date.now = () => now;
   try {
-    await landing(from("203.0.113.26"));
-    const calls = hosts.length;
+    const first = await (await landing(from("203.0.113.26"))).json();
+    assert.ok(first.cards.ko);
+    assert.equal(first.cards.aapl, null);
+    const calls = paths.length;
     now += 29000;
     await landing(from("203.0.113.26"));
-    assert.equal(hosts.length, calls);
+    assert.equal(paths.length, calls);
     now += 2000;
     clearRateLimits();
     await landing(from("203.0.113.26"));
-    assert.ok(hosts.length > calls);
+    const later = paths.slice(calls);
+    assert.ok(later.length > 0);
+    assert.ok(later.some((path) => path.includes("/rwas/apple")), later.join(","));
+    assert.ok(later.every((path) => !path.includes("coca-cola")), later.join(","));
+    now += 30000;
+    clearRateLimits();
+    await landing(from("203.0.113.26"));
+    assert.ok(paths.slice(calls).every((path) => !path.includes("coca-cola")), paths.slice(calls).join(","));
   } finally {
     Date.now = realNow;
   }
+});
+
+test("landing gives null for a brand that is too slow and still gives the other cards", async () => {
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    if (String(input).includes("/rwas/coca-cola/market_chart")) return new Promise<Response>(() => {});
+    const url = new URL(String(input));
+    const asCocaCola = url.pathname.replace(/\/rwas\/(?!coca-cola)[a-z0-9-]+/, "/rwas/coca-cola");
+    return coingecko(new URL(asCocaCola + url.search, url));
+  }) as typeof fetch;
+  clearCache();
+  await loadRwaList({ fetch: async () => Response.json(Object.values(BRAND).map((id) => ({ id, symbol: id, name: id, asset_type: "stock" }))) });
+  const started = performance.now();
+  const live = await loadLanding(50);
+  assert.ok(performance.now() - started < 2000);
+  assert.equal(live.ko, null);
+  assert.ok(live.aapl);
 });
 
 test("landing spends no unit of the shared upstream limit", async () => {

@@ -10,7 +10,7 @@ import { loadLive } from "./live.ts";
 export const dynamic = "force-dynamic";
 
 /**
- * The landing page. Its prices and 1-year changes come from `/api/landing` on each request (each brand is cached for a minute there).
+ * The landing page. Its prices and 1-year changes come from `/api/landing` on each request (each card is kept for five minutes there).
  * A brand that fails keeps its card and loses its numbers.
  */
 export default async function LandingPage() {
