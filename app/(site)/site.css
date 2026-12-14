@@ -447,11 +447,13 @@ body.intro .fl{opacity:1;transform:none}
 .fc-c.dn{color:#C0362C}
 .fc svg{display:block;width:100%;height:42px;margin:8px 0 6px}
 .fc-f{display:flex;justify-content:space-between;font:400 10px var(--mono);color:#646E8A}
-.fc-own{display:flex;align-items:center;justify-content:center;height:36px;margin-top:12px;border-radius:10px;background:#0A0A0C;color:#fff;font:600 13px/1 var(--font-sans),sans-serif;text-decoration:none;transition:background .2s}
+.fc-own,.fc-alt{display:flex;align-items:center;justify-content:center;height:40px;margin-top:12px;border-radius:10px;background:#0A0A0C;color:#fff;font:600 13px/1 var(--font-sans),sans-serif;text-decoration:none;transition:background .2s}
 .fc-own:hover{background:#17171B}
-.fc-own:focus-visible,.fc-link:focus-visible{outline:2px solid #2F54EB;outline-offset:2px}
+.fc-own:focus-visible,.fc-alt:focus-visible{outline:2px solid #2F54EB;outline-offset:2px}
+.fc-alt{margin-top:8px;background:#fff;color:#0B1230;border:1px solid #D5DCEC;box-sizing:border-box}
+.fc-alt:hover{background:#F4F6FB}
+@media (pointer:coarse){.fc-own,.fc-alt{height:44px}}
 .fc-msg{margin:10px 0 0;font:400 13px/1.45 var(--font-sans),sans-serif;color:#3A4463}
-.fc-link{display:inline-block;margin-top:6px;font:600 13px/1.3 var(--font-sans),sans-serif;color:#2F54EB;text-underline-offset:3px}
 .floats.off .fl{pointer-events:none}
 .store{display:flex;justify-content:center;gap:12px;margin-top:32px;flex-wrap:wrap}
 .store-note{margin-top:16px;font:500 13px var(--font-sans),sans-serif;color:#EAF3FF}

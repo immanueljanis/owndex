@@ -39,7 +39,7 @@ function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string })
       <div className="fc" id={id}>
         <span className="fc-n">{f.short}</span>
         <p className="fc-msg">Prices are not loading right now.</p>
-        <a className="fc-link" href={href}>
+        <a className="fc-alt" href={href}>
           Read its five answers
         </a>
       </div>
@@ -66,7 +66,7 @@ function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string })
       {card.level === "none" ? (
         <>
           <p className="fc-msg">Not for sale on Owndex yet.</p>
-          <a className="fc-link" href={href}>
+          <a className="fc-alt" href={href}>
             Read its five answers
           </a>
         </>
