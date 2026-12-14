@@ -19,7 +19,7 @@ The web interface is a Next.js app router app in the same repository as the API.
 | `/app/b/{id}` | `app/(app)/app/b/[id]/` | The brand page: the five answers, the 1 year line and the order panel. |
 | `/app/wall`, `/app/wallet` | `app/(app)/app/wall/`, `app/(app)/app/wallet/` | My brands and the wallet. |
 
-The pages call the API on the same origin (`/api/...`). Login, buy and sell are not wired yet: the order panel asks the user to sign in.
+The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `components/app/AppWallet.tsx` maps the Privy state to the `WalletState` of `lib/client/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. Buy and sell are not wired yet.
 
 The pages load brand logos through `/api/logo/{slug}`, so the browser never calls the Simple Icons CDN. A test in `lib/logo.test.ts` fails when a file under `components`, `app` or `lib/client` names the CDN host.
 
@@ -43,7 +43,7 @@ To test a running server by hand:
 
 ## Environment
 
-Every variable is read on the server. Never put a real value in a tracked file.
+Every variable is read on the server, except `NEXT_PUBLIC_PRIVY_APP_ID`. Never put a real value in a tracked file.
 
 | Variable | Required | What it does |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `FEE_PAYER_MAX_LOSS_LAMPORTS` | Optional | Most lamports the fee wallet may lose in one simulated swap. Default 5000000. |
 | `SPONSOR_GLOBAL_DAILY_CAP` | Optional | Most sponsored swaps for all wallets per UTC day. Default 200. |
 | `BASE_URL` | Optional | Server address for `scripts/smoke.ts` only. Default `http://localhost:3000`. |
-| `NEXT_PUBLIC_PRIVY_APP_ID` | Optional | Public app id for the login of the web app. The server does not read it. |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | Optional | Public app id of the Privy app for sign-in. Next puts it into the client bundle at build time, so set it before `npm run build` or `npm run dev`, and build again after a change. Without it the app stays signed out and each sign-in button says "Sign-in is not set up". The API does not read it. In the Privy dashboard, turn on Google login, wallet login and Solana embedded wallets, and add each app origin, for example `http://localhost:3000` and the public domain. |
 
 A cap variable that is empty, zero, negative or not a whole number falls back to its default.
 
@@ -342,7 +342,7 @@ The API has one route table, `server/app.ts`. The API service serves it with `se
    7. Use `/health` for a health check. It answers 200 while the process runs and calls nothing else, not even PostgreSQL. It answers 503 from the stop signal on.
 5. Web service, for example `owndex_web`:
    1. In Easypanel, set the build to Dockerfile and the file to `Dockerfile`. Give it the public domain, with port 3000.
-   2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`. Set no secret and no `DATABASE_URL`.
+   2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`, and `NEXT_PUBLIC_PRIVY_APP_ID`. Set no secret and no `DATABASE_URL`. Easypanel passes the service variables to the Dockerfile build as build arguments, and `Dockerfile` declares `ARG NEXT_PUBLIC_PRIVY_APP_ID`, so the app id goes into the client bundle. Deploy again after a change of the app id.
    3. It keeps no state, so it can run more than one replica and can deploy with a zero-downtime overlap.
 6. Put no CDN or other proxy in front of the Easypanel proxy. The per-IP limits of the API read the last entry of `x-forwarded-for`. The Easypanel proxy puts the client address there. The web service passes the header on unchanged, so it does not count as a second proxy. A CDN in front would put its own address last, so all clients would then share one address and one limit.
 7. The web service waits up to 300 seconds for the API (`experimental.proxyTimeout` in `next.config.ts`), because company news sends one model request of up to 90 seconds, after its CoinGecko reads and budget checks.
@@ -366,6 +366,7 @@ A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empt
 
 ## Security
 
+- The browser calls only the same origin (`/api/...`), Privy and the wallet of the user. The Privy SDK runs the sign-in, the embedded wallet, the funding screens and its own hosted Solana RPC for the signing screen. Balances come from `/api/wallet/{address}`.
 - Keys stay on the server. Every read of an environment variable in the server code goes through `lib/env.ts`. That file imports `server-only`, so a client bundle that imports it fails to build. No key uses the `NEXT_PUBLIC_` prefix.
 - `npm run check` takes every value of 8 or more characters from `.env`, `.env.local`, `.env.production` and `.env.production.local`. It skips the `NEXT_PUBLIC_*` keys, a short list of public keys and the exact default value of `AI_BASE_URL`. Any other `AI_BASE_URL` is checked, because a gateway URL can hold a token. Then it searches the files that git tracks or would add, `.next/static` and `.next/server/app` for those values. It fails when it finds one, and it prints file paths only.
 - Every `/api` route has a per-IP limit. `/health` has no limit and calls nothing. The app expects one reverse proxy in front of it and reads the client address that the proxy adds last in `x-forwarded-for`.

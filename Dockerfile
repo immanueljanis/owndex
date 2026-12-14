@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY . .
+ARG NEXT_PUBLIC_PRIVY_APP_ID
 RUN mkdir -p public && npm run build && rm -rf .next/cache
 RUN npm prune --omit=dev --ignore-scripts
 
