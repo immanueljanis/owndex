@@ -102,6 +102,7 @@ export function AskBox({ id, name }: { id: string; name: string }) {
     if (!asked || busy.current) return;
     busy.current = true;
     stopSpeaking();
+    setVoiceNote(null);
     setThinking(true);
     setView(null);
     const next = askView(await post<AskAnswer>("/api/ask", { id, question: asked }));
@@ -159,7 +160,7 @@ export function AskBox({ id, name }: { id: string; name: string }) {
             type="text"
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder="Is it doing well this year?"
+            placeholder="Is it doing well?"
             aria-label={`Your question about ${name}`}
             aria-invalid={tooLong}
             aria-describedby="ask-count"
