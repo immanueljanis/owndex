@@ -74,6 +74,18 @@ test("aiClient sends to AI_BASE_URL when it is set", () => {
   assert.equal(aiClient().baseURL, "http://127.0.0.1:9/anthropic");
 });
 
+test("aiClient refuses an AI_BASE_URL without https, except on localhost and 127.0.0.1, with CONFIG_MISSING", () => {
+  process.env.AI_API_KEY = "test-ai-key";
+  for (const url of ["http://api.deepseek.com/anthropic", "http://10.0.0.5:8080", "http://localhost.example.com", "ftp://localhost/x", "api.deepseek.com/anthropic", "not a url"]) {
+    process.env.AI_BASE_URL = url;
+    assert.throws(() => aiClient(), { code: "CONFIG_MISSING", message: "AI_BASE_URL must use https" }, url);
+  }
+  for (const url of ["https://gateway.example.com/anthropic", "http://localhost:8080/anthropic", "http://127.0.0.1:9"]) {
+    process.env.AI_BASE_URL = url;
+    assert.equal(aiClient().baseURL, url);
+  }
+});
+
 test("aiClient sends the key in x-api-key and sends no Authorization header", async (t) => {
   const seen: IncomingHttpHeaders[] = [];
   process.env.AI_API_KEY = "test-ai-key";

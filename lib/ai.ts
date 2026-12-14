@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { intEnv, optionalEnv, requireEnv } from "./env.ts";
+import { AppError } from "./http.ts";
 import { enforceDayBudgets } from "./rate-limit.ts";
 
 /**
@@ -16,6 +17,7 @@ export const DEFAULT_MODEL = "deepseek-flash";
 const DEFAULT_BASE_URL = "https://api.deepseek.com/anthropic";
 
 const DEFAULT_AI_DAILY_CAP = 2000;
+const LOCAL_HOSTS = ["localhost", "127.0.0.1"];
 
 /**
  * The part of the SDK client that the model calls use: the non-beta Messages API only. Its parameter types have no
@@ -24,8 +26,20 @@ const DEFAULT_AI_DAILY_CAP = 2000;
 export type AiClient = Pick<Anthropic, "messages">;
 
 /**
+ * The base URL of the model API: AI_BASE_URL, else the DeepSeek endpoint. It must use https, so the key never goes in
+ * cleartext. Plain http is allowed only for the hosts `localhost` and `127.0.0.1`, which a local test server uses.
+ * Any other URL, or one that does not parse, throws CONFIG_MISSING.
+ */
+function baseUrl(): string {
+  const url = optionalEnv("AI_BASE_URL") ?? DEFAULT_BASE_URL;
+  const parsed = URL.parse(url);
+  if (parsed?.protocol === "https:" || (parsed?.protocol === "http:" && LOCAL_HOSTS.includes(parsed.hostname))) return url;
+  throw new AppError("CONFIG_MISSING", "AI_BASE_URL must use https");
+}
+
+/**
  * Builds the SDK client for one paid model call, with the key from AI_API_KEY (CONFIG_MISSING when unset) and the base
- * URL from AI_BASE_URL, else the DeepSeek endpoint. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
+ * URL from `baseUrl`. The explicit base URL means ANTHROPIC_BASE_URL has no effect, and
  * the explicit key means the SDK reads no other credential from the environment.
  * The key goes in the `x-api-key` header, the one that DeepSeek documents. This SDK version sends `apiKey` as
  * `Authorization: Bearer`, so the default headers set `x-api-key` and remove `Authorization` (a null header is removed).
@@ -40,7 +54,7 @@ export function aiClient(): Anthropic {
   const apiKey = requireEnv("AI_API_KEY");
   return new Anthropic({
     apiKey,
-    baseURL: optionalEnv("AI_BASE_URL") ?? DEFAULT_BASE_URL,
+    baseURL: baseUrl(),
     defaultHeaders: { "x-api-key": apiKey, authorization: null },
     fetchOptions: { redirect: "error" },
     maxRetries: 0,

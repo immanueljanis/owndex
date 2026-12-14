@@ -58,7 +58,7 @@ Every variable is read on the server. Never put a real value in a tracked file.
 | `CG_MINUTE_CAP` | Optional | Most CoinGecko calls the whole server sends per minute. Default 400. |
 | `CG_DAILY_CAP` | Optional | Most CoinGecko calls the whole server sends per UTC day. Default 15000. A used-up budget answers `BUSY` (503). |
 | `AI_DAILY_CAP` | Optional | Most model calls the whole server sends per UTC day. Detect, news and ask calls all count. Default 2000. A used-up budget answers `BUSY` (503). |
-| `AI_BASE_URL` | Optional | Base URL of the Anthropic-format model API. Default `https://api.deepseek.com/anthropic`. The server sends `/v1/messages` under it. |
+| `AI_BASE_URL` | Optional | Base URL of the Anthropic-format model API. Default `https://api.deepseek.com/anthropic`. The server sends `/v1/messages` under it. It must use https; plain http works only for `localhost` and `127.0.0.1`. Any other value answers `CONFIG_MISSING`. The client follows no redirect. |
 | `DETECT_MODEL` | Optional | Model for brand detection. Default `deepseek-flash`. The model must read images: `deepseek-flash` does, `deepseek-v4-pro` does not. |
 | `NEWS_DAILY_CAP` | Optional | Most model calls for company news per UTC day. Default 200. Each call also spends one `AI_DAILY_CAP` unit. News calls the model only when CoinGecko gives fewer than 3 items. A used-up budget answers `BUSY` (503), or gives only the CoinGecko items when there are some. |
 | `NEWS_MODEL` | Optional | Model for company news. Default `deepseek-flash`. |
