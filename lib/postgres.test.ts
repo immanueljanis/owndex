@@ -1,5 +1,12 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
+import { Keypair, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import pg from "pg";
 import { pgDayCounts } from "./counts.ts";
 import { POOL_OPTIONS, STEP_LOCK_WAIT_MS, applySchemaSteps, poolDb, type Db } from "./db.ts";
@@ -394,4 +401,83 @@ test("wallets that clear old placing rows of two days while settle passes sweep 
     { day: RACE_DAY, keys: 41, counts: 80 },
   ]);
   assert.equal(await countOf(admin, "swap:all"), 40);
+});
+
+/**
+ * `server/main.ts` in a child process that gets its SIGTERM event from the first line on stdin, because Windows ends a
+ * child at a real signal without the event.
+ */
+const STOPPABLE_CHILD = `
+process.stdin.once("data", () => process.emit("SIGTERM", "SIGTERM"));
+await import("./server/main.ts");
+`;
+
+test("on SIGTERM the API service releases the claim of an execute run that still waits for the RPC node", options, async () => {
+  const admin = await session();
+  await emptySwaps(admin);
+  const rpc = createServer(() => {});
+  rpc.listen(0, "127.0.0.1");
+  await once(rpc, "listening");
+  const feePayer = Keypair.generate();
+  const user = Keypair.generate();
+  const keys = [{ pubkey: user.publicKey, isSigner: true, isWritable: true }];
+  const instruction = { programId: Keypair.generate().publicKey, keys, data: Buffer.from([1]) };
+  const message = new TransactionMessage({ payerKey: feePayer.publicKey, recentBlockhash: bs58.encode(Buffer.alloc(32, 7)), instructions: [instruction] });
+  const tx = new VersionedTransaction(message.compileToV0Message());
+  tx.sign([feePayer, user]);
+  const db = poolDb(newPool());
+  const now = Date.now();
+  const placing = await openPlacing(db, user.publicKey.toBase58(), now, NO_CAPS);
+  assert.ok(typeof placing === "object");
+  const stored = {
+    requestId: "stopped-run",
+    message: Buffer.from(tx.message.serialize()).toString("base64"),
+    payerSignature: bs58.encode(tx.signatures[0]),
+    blockhash: tx.message.recentBlockhash,
+    lastValidBlockHeight: 1000,
+    signedAt: now,
+  };
+  assert.equal(await storeOrder(db, placing.id, stored), "stored");
+  const probe = createServer().listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  const child = spawn(process.execPath, ["--conditions=react-server", "--input-type=module", "-e", STOPPABLE_CHILD], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      PORT: String(port),
+      DATABASE_URL: url,
+      SOLANA_RPC_URL: `http://127.0.0.1:${(rpc.address() as AddressInfo).port}`,
+      FEE_PAYER_SECRET_KEY: bs58.encode(feePayer.secretKey),
+    },
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const exited = once(child, "exit");
+  const row = async () => (await admin.query("SELECT started, sent, claim IS NOT NULL AS claimed, claimed_until IS NOT NULL AS leased FROM swap_orders")).rows[0];
+  const waitFor = async (done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 200 && !(await done()); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(await done(), output);
+  };
+  try {
+    await waitFor(() => output.includes("API listening"));
+    const answer = fetch(`http://127.0.0.1:${port}/api/swap/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: stored.requestId, signedTransaction: Buffer.from(tx.serialize()).toString("base64") }),
+    }).catch(() => undefined);
+    await waitFor(async () => (await row()).claimed);
+    child.stdin.write("stop\n");
+    const [code] = await exited;
+    await answer;
+    assert.equal(code, 1, output);
+    assert.deepEqual(await row(), { started: true, sent: false, claimed: false, leased: false });
+  } finally {
+    child.kill();
+    rpc.closeAllConnections();
+    rpc.close();
+  }
 });
