@@ -303,7 +303,7 @@ The quotes for the preview and the best price use `GET /order` without a `taker`
 - The swap orders, the settle list, the stored results, the daily swap caps, the daily budgets, the minute budgets and the per-IP limits live in PostgreSQL (`DATABASE_URL`), so all replicas share them and a restart or a deploy keeps them. Only the caches and the runs in flight of one process live in process memory.
 - Each change of an order and its cap slots runs in one transaction: the open-order check and the new order under a lock per wallet, the give back of a dead order, and the retake of a late landing. A refunded order thus gives its slots back once, on all replicas.
 - A slot count fails closed. When PostgreSQL fails during the cap check, the order answers `BUSY` (503) and the server asks Jupiter nothing. A check whose commit reached the database but whose answer was lost keeps its slot spent until UTC midnight. A failed give back or retake logs one line, and the slot then stays as it was.
-- The API service can run more than one replica and can deploy with a zero-downtime overlap.
+- The API service can run more than one replica. It can deploy with a zero-downtime overlap only between two versions that both keep the swap orders in PostgreSQL (the table `swap_orders`). See the first deploy under [Deploy](#deploy).
 - All replicas must share one clock, or NTP must keep their clocks within a few seconds of each other. The server reads the times of the swap rules from the clock of the replica that runs the step. Replicas on one host share the clock of that host. A clock difference breaks a rule when it is as large as the time of the rule:
   - 90 seconds: a replica can call an order dead too early.
   - 2 minutes: a replica can delete the row of an order that another replica still places. That order then answers `BUSY`.
@@ -346,9 +346,12 @@ The API has one route table, `server/app.ts`. The API service serves it with `se
    2. Give it no domain. The web service reaches it at `http://<project>_<service>:3000` on the internal network of the project.
    3. Set every variable of the [Environment](#environment) table except `API_ORIGIN`. Set `APP_ORIGIN` to the public origin of the web service. Set `DATABASE_URL` to the internal URL of the PostgreSQL service.
    4. It can run more than one replica, because the swap orders, the caps, the budgets and the per-IP limits live in PostgreSQL. Each replica opens up to 10 connections; keep `replicas x 2 x 10` below the connection limit of PostgreSQL (100 by default), because a zero-downtime deploy runs the old and the new replicas together.
-   5. It can deploy with a zero-downtime overlap. See the known limits above.
-   6. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
-   7. Use `/health` for a health check. It answers 200 while the process runs and calls nothing else, not even PostgreSQL. It answers 503 from the stop signal on.
+   5. Deploy stop-first when the old or the new version keeps the swap orders in process memory, that is, has no table `swap_orders` in `lib/db.ts`. This is the case for the first deploy with the table, and for a rollback to a version before it. Scale the service to 1 replica, stop the old build, and then start the new one. The orders that the old version held in memory end with it: their slots stay spent until UTC midnight, and a swap that landed still gets its answer from the chain. In an overlap, neither version sees the orders of the other:
+      - `SWAP_PENDING` does not stop a second order on the other version, so a wallet can buy twice.
+      - An order that one version signed is unknown to the other one, which never sends it to Jupiter.
+   6. Between two versions that both keep the swap orders in PostgreSQL, deploy with a zero-downtime overlap. Each schema step works with the code of the release before it: a release adds a table, a column or an index first, and only a later release removes the old one. Thus a rollback of one release also works.
+   7. Set `JUPITER_API_KEY`. Jupiter without a key allows about 30 calls per minute for the whole server, and the brand probes alone can use that.
+   8. Use `/health` for a health check. It answers 200 while the process runs and calls nothing else, not even PostgreSQL. It answers 503 from the stop signal on.
 5. Web service, for example `owndex_web`:
    1. In Easypanel, set the build to Dockerfile and the file to `Dockerfile`. Give it the public domain, with port 3000.
    2. Set only `API_ORIGIN` to the internal URL of the API service, for example `http://owndex_api:3000`, and `NEXT_PUBLIC_PRIVY_APP_ID`. Set no secret and no `DATABASE_URL`. Easypanel passes the service variables to the Dockerfile build as build arguments, and `Dockerfile` declares `ARG NEXT_PUBLIC_PRIVY_APP_ID`, so the build writes the app id into the bundles. The running container does not read it: a new value has no effect until the next build. Deploy again after a change of the app id.
@@ -371,7 +374,7 @@ Known limits of the two-service deploy:
 - While the PostgreSQL service is stopped or a statement gets no answer in 5 seconds, each call waits for its failed per-IP check, up to 5 seconds, and then counts its per-IP limit in the memory of its replica. Cached answers and routes without a budget still work. Every call that must count a budget or a cap unit answers `BUSY` (503). A replica that starts while PostgreSQL is down exits with code 1.
 - `lib/proxy.test.ts` fails when a Next upgrade makes the rewrite proxy add its own address to `x-forwarded-for`, because all clients would then share one limit.
 
-A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empty, give that service the domain, every secret and `DATABASE_URL`. It can also deploy with a zero-downtime overlap. Next then answers the API through its catch-all route.
+A single service also works: build it from `Dockerfile`, leave `API_ORIGIN` empty, give that service the domain, every secret and `DATABASE_URL`. The deploy rules of the API service apply to it. Next then answers the API through its catch-all route. Next runs no release of the execute claims at a stop, so an order whose run was cut answers `OUTCOME_UNKNOWN` until its claim ends after 3 minutes or a settle pass decides it.
 
 ## Security
 
