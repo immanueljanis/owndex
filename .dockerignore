@@ -1,6 +1,7 @@
 *
 !app
 !lib
+!components
 !public
 !package.json
 !package-lock.json
