@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, SystemProgram, TransactionMessage, VersionedTransaction, type PublicKey } from "@solana/web3.js";
 import {
-  NOT_CONNECTED,
   SIGN_ERROR,
-  activeWallet,
+  embeddedWallet,
   privyAppId,
   privyOriginAllowed,
   toWalletState,
@@ -166,18 +165,72 @@ test("Phantom: the external Solana wallet is the address, and export does nothin
   assert.deepEqual(calls, [`sign ${PHANTOM}`, `fund ${PHANTOM}`]);
 });
 
-test("Phantom locked: signTransaction refuses and signs nothing", async () => {
-  const { calls, show } = setup();
-  const state = show(snap({ authenticated: true, accounts: [phantom] }));
-  assert.equal(state.address, PHANTOM);
-  await assert.rejects(state.signTransaction(partlySigned(PHANTOM_KEY.publicKey)), { message: NOT_CONNECTED });
+test("Phantom on another account: no address, the issue says so, and retry signs out and opens the sign-in", async () => {
+  const { calls, wallet, show } = setup();
+  const state = show(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(OTHER)] }));
+  assert.equal(state.ready, true);
+  assert.equal(state.issue, "phantom-other");
+  assert.equal(state.address, null);
+  state.retry();
+  await tick();
+  assert.deepEqual(calls, ["logout", "login"]);
+});
+
+test("Phantom not connected: the issue is phantom-off, and nothing can sign", async () => {
+  const { calls, wallet, show } = setup();
+  const state = show(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(EMBEDDED, "Privy")] }));
+  assert.equal(state.issue, "phantom-off");
+  assert.equal(state.address, null);
+  await assert.rejects(state.signTransaction(partlySigned(PHANTOM_KEY.publicKey)));
   assert.deepEqual(calls, []);
+});
+
+test("an embedded wallet that is linked but not loaded yet is its own issue, and retry reloads the page", () => {
+  const { calls, show } = setup();
+  const state = show(snap({ authenticated: true, accounts: [google, embedded] }));
+  assert.equal(state.issue, "wallet-loading");
+  assert.equal(state.address, null);
+  state.retry();
+  assert.deepEqual(calls, ["reload"]);
+});
+
+test("a user with both wallets gets the wallet of the newest sign-in", () => {
+  const { wallet, show } = setup();
+  const wallets = [wallet(EMBEDDED, "Privy"), wallet(PHANTOM)];
+  const at = (iso: string) => new Date(iso);
+  const viaPhantom = show(snap({ authenticated: true, accounts: [{ ...google, latestVerifiedAt: at("2026-12-01") }, embedded, { ...phantom, latestVerifiedAt: at("2026-12-14") }], wallets }));
+  assert.equal(viaPhantom.address, PHANTOM);
+  assert.equal(viaPhantom.via, "phantom");
+  const viaGoogle = show(snap({ authenticated: true, accounts: [{ ...google, latestVerifiedAt: at("2026-12-14") }, embedded, { ...phantom, latestVerifiedAt: at("2026-12-01") }], wallets }));
+  assert.equal(viaGoogle.address, EMBEDDED);
+  assert.equal(viaGoogle.via, "google");
+  const phantomOnly = show(snap({ authenticated: true, accounts: [embedded, { ...phantom, latestVerifiedAt: at("2026-12-14") }], wallets }));
+  assert.equal(phantomOnly.address, PHANTOM);
+});
+
+test("without sign-in dates, a connected Phantom wins over the embedded wallet, and an absent one does not", () => {
+  const { wallet, show } = setup();
+  const connected = show(snap({ authenticated: true, accounts: [google, embedded, phantom], wallets: [wallet(EMBEDDED, "Privy"), wallet(PHANTOM)] }));
+  assert.equal(connected.via, "phantom");
+  const absent = show(snap({ authenticated: true, accounts: [google, embedded, phantom], wallets: [wallet(EMBEDDED, "Privy")] }));
+  assert.equal(absent.via, "google");
+  assert.equal(absent.address, EMBEDDED);
+});
+
+test("only a linked wallet of client type phantom counts as Phantom", () => {
+  const { wallet, show } = setup();
+  const solflare: LinkedAccount = { ...phantom, walletClientType: "solflare" };
+  const state = show(snap({ authenticated: true, accounts: [solflare], wallets: [wallet(PHANTOM, "Solflare")] }));
+  assert.equal(state.address, null);
+  assert.equal(state.via, null);
 });
 
 test("a state kept across an await refuses to sign after the wallet changed or the user signed out", async () => {
   const { calls, wallet, show, change } = setup();
   const kept = show(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(PHANTOM)] }));
   const tx = partlySigned(PHANTOM_KEY.publicKey);
+  change(snap({ authenticated: true, accounts: [phantom], wallets: [wallet(OTHER)] }));
+  await assert.rejects(kept.signTransaction(tx), { message: SIGN_ERROR.changed });
   change(snap({ authenticated: true, accounts: [otherPhantom], wallets: [wallet(OTHER)] }));
   await assert.rejects(kept.signTransaction(tx), { message: SIGN_ERROR.changed });
   change(snap({ wallets: [wallet(PHANTOM)] }));
@@ -224,17 +277,20 @@ test("signed in while Privy still makes the embedded wallet: not ready, and sign
 
 test("a closed funding or export modal and a failed sign-out are not unhandled errors", async () => {
   const fail = () => Promise.reject(new Error("closed"));
-  const { show } = setup({ fund: fail, exportKey: fail, logout: fail });
-  const state = show(snap({ authenticated: true, accounts: [embedded] }));
+  const { wallet, show } = setup({ fund: fail, exportKey: fail, logout: fail });
+  const state = show(snap({ authenticated: true, accounts: [embedded], wallets: [wallet(EMBEDDED, "Privy")] }));
   state.fund();
   state.exportWallet();
   state.signOut();
   await tick();
 });
 
-test("the embedded wallet wins over a linked Phantom, and Ethereum wallets are ignored", () => {
-  assert.deepEqual(activeWallet([phantom, embedded]), { address: EMBEDDED, via: "google" });
-  assert.deepEqual(activeWallet([{ ...embedded, walletClientType: "privy-v2" }]), { address: EMBEDDED, via: "google" });
-  assert.equal(activeWallet([ethereum, google]), null);
-  assert.equal(activeWallet([{ type: "wallet", chainType: "solana" }]), null);
+test("the embedded wallet follows the SDK rule: client type privy, userCanSign not false, lowest walletIndex", () => {
+  assert.equal(embeddedWallet([phantom, embedded])?.address, EMBEDDED);
+  assert.equal(embeddedWallet([{ ...embedded, walletClientType: "privy-v2" }]), null);
+  assert.equal(embeddedWallet([{ ...embedded, userCanSign: false }]), null);
+  assert.equal(embeddedWallet([{ ...embedded, userCanSign: true }])?.address, EMBEDDED);
+  assert.equal(embeddedWallet([{ ...embedded, address: OTHER, walletIndex: 2 }, { ...embedded, walletIndex: 0 }])?.address, EMBEDDED);
+  assert.equal(embeddedWallet([ethereum, google]), null);
+  assert.equal(embeddedWallet([{ type: "wallet", chainType: "solana", walletClientType: "privy" }]), null);
 });

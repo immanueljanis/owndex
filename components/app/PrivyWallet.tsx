@@ -29,6 +29,7 @@ type Props = { appId: string; onState(state: WalletState): void };
 /**
  * Reads the Privy hooks and sends the matching `WalletState` to `onState`. When the SDK is not ready after `READY_TIMEOUT_MS`, the state is unavailable.
  * `latest` holds the newest snapshot, so a `signTransaction` from an older state checks the wallet of now.
+ * A sign-in request waits in `loginWanted` until the SDK is ready and the user is signed out, so "sign in again" works after the sign-out ends.
  */
 function Bridge({ onState }: Pick<Props, "onState">) {
   const { ready, error, authenticated, user, login, logout } = usePrivy();
@@ -38,12 +39,19 @@ function Bridge({ onState }: Pick<Props, "onState">) {
   const { depositFunds } = useDepositFunds();
   const sdkReady = ready && solana.ready;
   const [late, setLate] = useState(false);
+  const [loginWanted, setLoginWanted] = useState(false);
 
   useEffect(() => {
     if (sdkReady) return;
     const timer = setTimeout(() => setLate(true), READY_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [sdkReady]);
+
+  useEffect(() => {
+    if (!loginWanted || !sdkReady || authenticated) return;
+    setLoginWanted(false);
+    login();
+  }, [loginWanted, sdkReady, authenticated, login]);
 
   const snapshot = useMemo(
     () => ({ ready: sdkReady, failed: error !== null || (late && !sdkReady), authenticated, accounts: user?.linkedAccounts ?? [], wallets: solana.wallets }),
@@ -58,14 +66,14 @@ function Bridge({ onState }: Pick<Props, "onState">) {
     () =>
       toWalletState(snapshot, {
         current: () => latest.current,
-        login: () => login(),
+        login: () => setLoginWanted(true),
         logout,
         sign: async (wallet, transaction) => (await signTransaction({ transaction, wallet, chain: "solana:mainnet" })).signedTransaction,
         fund: (address) => depositFunds({ destination: { asset: USDC_MINT, chain: SOLANA_MAINNET, wallet: address }, fiat: {} }),
         exportKey: (address) => exportWallet({ address }),
         reload: reloadPage,
       }),
-    [snapshot, login, logout, signTransaction, exportWallet, depositFunds],
+    [snapshot, logout, signTransaction, exportWallet, depositFunds],
   );
 
   useEffect(() => onState(value), [value, onState]);

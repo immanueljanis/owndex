@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { BrandLogo } from "../../../../components/app/BrandLogo.tsx";
-import { SignInButton, signInControl } from "../../../../components/app/SignInButton.tsx";
+import { ISSUE_TEXT, SignInButton, signInControl } from "../../../../components/app/SignInButton.tsx";
 import { amount, shortAddress, usd } from "../../../../lib/client/format.ts";
 import { useWallet } from "../../../../lib/client/wallet.tsx";
 import { useWalletView, type WalletViewState } from "../../../../lib/client/wallet-view.ts";
@@ -102,6 +102,29 @@ export default function WalletPage() {
       <section className="fade narrow" aria-busy="true" aria-label="Loading your wallet">
         <h1>Wallet</h1>
         <div className="skel wallet-skel" />
+      </section>
+    );
+  }
+
+  const issue = wallet.issue ? ISSUE_TEXT[wallet.issue] : null;
+  if (issue?.signedIn) {
+    return (
+      <section className="fade empty narrow">
+        <span className="lg xl" aria-hidden="true">
+          {WALLET_ICON}
+        </span>
+        <h1>Your wallet</h1>
+        <p className="sub" role="status">
+          {issue.message}
+        </p>
+        {issue.action && (
+          <button type="button" className="btn" onClick={wallet.retry}>
+            {issue.action}
+          </button>
+        )}
+        <button type="button" className="link" onClick={wallet.signOut}>
+          Sign out
+        </button>
       </section>
     );
   }

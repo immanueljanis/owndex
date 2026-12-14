@@ -1,15 +1,29 @@
 import { getTransactionDecoder } from "@solana/kit";
-import type { WalletState } from "./wallet.tsx";
+import type { WalletIssue, WalletState } from "./wallet.tsx";
 
-/** The parts of a Privy linked account that pick the wallet. Privy marks its embedded wallets with the client type `privy` or `privy-v2`. */
-export type LinkedAccount = { type: string; address?: string; chainType?: string; walletClientType?: string };
+/**
+ * The parts of a Privy linked account that pick the wallet. `latestVerifiedAt` is the last time the account was used to sign in or link.
+ * `userCanSign` and `walletIndex` are set on embedded wallets.
+ */
+export type LinkedAccount = {
+  type: string;
+  address?: string;
+  chainType?: string;
+  walletClientType?: string;
+  userCanSign?: boolean;
+  walletIndex?: number | null;
+  latestVerifiedAt?: Date | null;
+};
+
+/** A Solana wallet connected in this browser, as the Privy SDK lists it. `standardWallet.name` is the wallet app, for example `Phantom` or `Privy`. */
+export type SolanaWallet = { address: string; standardWallet: { name: string }; disconnect(): Promise<void> };
 
 /**
  * What the Privy SDK knows at one moment. `ready` is true when the SDK and its Solana wallet list are both loaded.
  * `failed` is true when the SDK could not start, for example when the app id is wrong or the origin is not allowed,
- * or when it was not ready after `READY_TIMEOUT_MS`. `wallets` are the Solana wallets connected in this browser.
+ * or when it was not ready after `READY_TIMEOUT_MS`. `accounts` are linked to the user. `wallets` are connected in this browser now.
  */
-export type PrivySnapshot<W extends { address: string }> = {
+export type PrivySnapshot<W extends SolanaWallet> = {
   ready: boolean;
   failed: boolean;
   authenticated: boolean;
@@ -19,9 +33,10 @@ export type PrivySnapshot<W extends { address: string }> = {
 
 /**
  * The Privy calls behind the wallet actions. `current` gives the latest snapshot, also to a state that was made from an older one.
+ * `login` opens the sign-in once the SDK is ready and the user is signed out, so it also works right after `logout`.
  * `fund` and `exportKey` open Privy modals and reject when the user closes them. `reload` reloads the page.
  */
-export type PrivyActions<W extends { address: string }> = {
+export type PrivyActions<W extends SolanaWallet> = {
   current(): PrivySnapshot<W>;
   login(): void;
   logout(): Promise<void>;
@@ -30,9 +45,6 @@ export type PrivyActions<W extends { address: string }> = {
   exportKey(address: string): Promise<void>;
   reload(): void;
 };
-
-/** The error of `signTransaction` when the wallet of the user is not connected in this browser, or Phantom shows another account. */
-export const NOT_CONNECTED = "Your wallet is not connected. Open it, connect it again and try again.";
 
 /** The errors of `signTransaction`. Each one stops before the transaction can be sent. */
 export const SIGN_ERROR = {
@@ -88,25 +100,61 @@ export function unavailable(reload: () => void): WalletState {
   return { ...OUT, issue: "unavailable", retry: reload };
 }
 
+type SolanaAccount = LinkedAccount & { address: string };
+
+const solanaAccounts = (accounts: LinkedAccount[]) => accounts.filter((a): a is SolanaAccount => a.type === "wallet" && a.chainType === "solana" && !!a.address);
+
+const verifiedAt = (a: LinkedAccount) => a.latestVerifiedAt?.getTime() ?? -1;
+
+/** The client type of a connected wallet, made from its name as the SDK does it: `Phantom` gives `phantom`, and the embedded wallet gives `privy`. */
+const clientType =(w: SolanaWallet) => w.standardWallet.name.toLowerCase().split(" ").join("_");
+
 /**
- * The Solana wallet of the user: the Privy embedded wallet when there is one (Google sign-in), else the first linked
- * external Solana wallet (Phantom). Ethereum wallets and other accounts are ignored.
+ * The embedded Solana wallet of the user, by the rule of the SDK: client type `privy`, and `userCanSign` not false.
+ * With more than one, the lowest `walletIndex` wins. `privy-v2` is a recovery method, not a client type, so it does not count.
  */
-export function activeWallet(accounts: LinkedAccount[]): { address: string; via: "google" | "phantom" } | null {
-  const solana = accounts.filter((a): a is LinkedAccount & { address: string } => a.type === "wallet" && a.chainType === "solana" && !!a.address);
-  const embedded = solana.find((a) => a.walletClientType === "privy" || a.walletClientType === "privy-v2");
-  if (embedded) return { address: embedded.address, via: "google" };
-  return solana[0] ? { address: solana[0].address, via: "phantom" } : null;
+export function embeddedWallet(accounts: LinkedAccount[]): SolanaAccount | null {
+  const embedded = solanaAccounts(accounts).filter((a) => a.walletClientType === "privy" && a.userCanSign !== false);
+  return embedded.sort((a, b) => (a.walletIndex ?? 0) - (b.walletIndex ?? 0))[0] ?? null;
 }
 
-/** The wallet of a snapshot: signed out, signed in without a Solana wallet yet, or the active wallet and its connected signer, if any. */
-type Picked<W> = { kind: "out" } | { kind: "none" } | { kind: "wallet"; address: string; via: "google" | "phantom"; signer: W | null };
+/**
+ * Whether the current sign-in used Phantom. The SDK sets `latestVerifiedAt` on the account of each sign-in, so the newer of the Google account
+ * and the linked Phantom wallets decides. Without dates, a connected linked Phantom wins, else the embedded wallet.
+ */
+function signedInWithPhantom(accounts: LinkedAccount[], phantoms: SolanaAccount[], connected: (address: string) => boolean, hasEmbedded: boolean): boolean {
+  if (phantoms.length === 0) return false;
+  const lastGoogle = Math.max(-1, ...accounts.filter((a) => a.type === "google_oauth").map(verifiedAt));
+  const lastPhantom = Math.max(-1, ...phantoms.map(verifiedAt));
+  if (lastGoogle >= 0 || lastPhantom >= 0) return lastPhantom > lastGoogle;
+  return !hasEmbedded || phantoms.some((p) => connected(p.address));
+}
 
-function pick<W extends { address: string }>(snap: PrivySnapshot<W>): Picked<W> {
+/** The wallet of a snapshot: signed out, signed in without a Solana wallet, a wallet that cannot sign now, or the active wallet and its connected signer. */
+type Picked<W> = { kind: "out" } | { kind: "none" } | { kind: "issue"; issue: WalletIssue } | { kind: "wallet"; address: string; via: "google" | "phantom"; signer: W };
+
+/**
+ * Picks the wallet of the current sign-in. A Phantom sign-in uses a linked Phantom wallet that is also connected now, the newest first.
+ * When Phantom shows an account that is not linked, the issue is `phantom-other`, and when no Phantom is connected, `phantom-off`.
+ * A Google sign-in uses the embedded wallet, and `wallet-loading` while it is not in the connected list yet.
+ */
+function pick<W extends SolanaWallet>(snap: PrivySnapshot<W>): Picked<W> {
   if (snap.failed || !snap.ready || !snap.authenticated) return { kind: "out" };
-  const active = activeWallet(snap.accounts);
-  if (!active) return { kind: "none" };
-  return { kind: "wallet", ...active, signer: snap.wallets.find((w) => w.address === active.address) ?? null };
+  const connected = (address: string) => snap.wallets.find((w) => w.address === address);
+  const embedded = embeddedWallet(snap.accounts);
+  const phantoms = solanaAccounts(snap.accounts)
+    .filter((a) => a.walletClientType === "phantom")
+    .sort((a, b) => verifiedAt(b) - verifiedAt(a));
+  if (signedInWithPhantom(snap.accounts, phantoms, (address) => connected(address) !== undefined, embedded !== null)) {
+    for (const { address } of phantoms) {
+      const signer = connected(address);
+      if (signer) return { kind: "wallet", address, via: "phantom", signer };
+    }
+    return { kind: "issue", issue: snap.wallets.some((w) => clientType(w) === "phantom") ? "phantom-other" : "phantom-off" };
+  }
+  if (!embedded) return { kind: "none" };
+  const signer = connected(embedded.address);
+  return signer ? { kind: "wallet", address: embedded.address, via: "google", signer } : { kind: "issue", issue: "wallet-loading" };
 }
 
 /** The signature slots of a serialized transaction, keyed by the address of each required signer, or null when the bytes are not a transaction. */
@@ -123,11 +171,10 @@ function signatureSlots(tx: Uint8Array): Readonly<Record<string, Uint8Array | nu
  * It refuses when the user signed out or the active wallet is no longer `address`, and when `address` is not a required signer.
  * The embedded wallet returns the transaction unchanged when the address is not a signer, so it also refuses an empty signature slot.
  */
-async function signFor<W extends { address: string }>(act: PrivyActions<W>, address: string, tx: Uint8Array): Promise<Uint8Array> {
+async function signFor<W extends SolanaWallet>(act: PrivyActions<W>, address: string, tx: Uint8Array): Promise<Uint8Array> {
   const now = pick(act.current());
   if (now.kind === "out") throw new Error(SIGN_ERROR.signedOut);
   if (now.kind !== "wallet" || now.address !== address) throw new Error(SIGN_ERROR.changed);
-  if (!now.signer) throw new Error(NOT_CONNECTED);
   const before = signatureSlots(tx);
   if (!before) throw new Error(SIGN_ERROR.unreadable);
   if (!Object.hasOwn(before, address)) throw new Error(SIGN_ERROR.notSigner);
@@ -140,16 +187,21 @@ async function signFor<W extends { address: string }>(act: PrivyActions<W>, addr
  * Maps the Privy state to the `WalletState` of the app.
  * A failed SDK gives the unavailable state. While the SDK loads, sign-in waits.
  * A signed-in user without a Solana wallet yet is not ready, because Privy is still making the embedded wallet.
+ * A wallet that cannot sign now gives its issue and no address. `retry` reloads the page for `wallet-loading`, and else signs out and opens the sign-in.
  * `signTransaction` signs with the connected wallet of the active address only and never sends the transaction.
  * `fund` and `exportWallet` ignore a closed modal. `exportWallet` does nothing for Phantom, which keeps its own key.
  */
-export function toWalletState<W extends { address: string }>(snap: PrivySnapshot<W>, act: PrivyActions<W>): WalletState {
+export function toWalletState<W extends SolanaWallet>(snap: PrivySnapshot<W>, act: PrivyActions<W>): WalletState {
   if (snap.failed) return unavailable(act.reload);
   if (!snap.ready) return LOADING;
   const picked = pick(snap);
   if (picked.kind === "out") return { ...OUT, canSignIn: true, signIn: act.login };
   const signOut = () => void act.logout().catch(nothing);
   if (picked.kind === "none") return { ...LOADING, signOut };
+  if (picked.kind === "issue") {
+    const signInAgain = () => void act.logout().then(act.login, nothing);
+    return { ...OUT, issue: picked.issue, signOut, retry: picked.issue === "wallet-loading" ? act.reload : signInAgain };
+  }
   const { address, via } = picked;
   return {
     ...OUT,
