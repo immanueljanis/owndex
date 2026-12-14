@@ -414,7 +414,7 @@ body.home .nav{top:12px;left:12px;right:12px}
 .st-stage .st-cap{align-self:stretch;margin:0;display:flex;flex-direction:column;justify-content:space-between;padding:5vh 0 7vh}
 .st-stage .st-cap .wl-eye{margin:0}
 .st-stage .st-cap{justify-content:flex-end}
-.floats{position:absolute;inset:0;pointer-events:none;z-index:1}
+.floats{position:absolute;inset:0;pointer-events:none;z-index:1;container-type:inline-size}
 .fl{position:absolute;left:var(--x);top:var(--y);width:var(--s);height:var(--s);margin:calc(var(--s)/-2) 0 0 calc(var(--s)/-2);border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 calc(var(--s)*.09) #FFFFFF59,0 14px 28px -12px #04185A66;opacity:0;transform:scale(.6);transition:opacity .7s var(--d),transform .9s cubic-bezier(.2,.8,.2,1) var(--d)}
 .fl img{width:50%;height:50%;object-fit:contain;display:block;animation:flt var(--t) ease-in-out var(--d) infinite alternate}
 body.intro .fl{opacity:1;transform:none}
@@ -437,13 +437,11 @@ body.intro .fl{opacity:1;transform:none}
 .fl.b .fc{top:auto;bottom:-10px;--fy:0px}
 @media (max-width:900px){
 .fl{display:none}
-.fl.m{display:flex;--s:44px!important;left:var(--mx);top:max(112px,16vh)}
-.fl.m .fc{top:calc(100% + 10px);bottom:auto;left:-8px;right:auto;--fx:-6px;--fy:0px}
-.fl.mr .fc{left:auto;right:-8px;--fx:6px}
+.fl.m{display:flex;--s:44px!important;left:calc(var(--mx) * 1%);top:max(112px,16vh)}
+.fl.m .fc{--cw:min(232px,100cqw - 16px);width:var(--cw);top:calc(100% + 10px);bottom:auto;right:auto;left:calc((100cqw - var(--cw)) / 2 - var(--mx) * 1cqw + var(--s) / 2);--fx:0px;--fy:0px}
 }
 @media (max-width:900px) and (max-height:700px){.fl.m{display:none}}
 .fl.open .fc{opacity:1;visibility:visible;--fx:0px;pointer-events:auto;transition-delay:0s}
-@media (hover:hover){.floats:not([data-hush]) .fl:hover .fc{opacity:1;visibility:visible;--fx:0px;pointer-events:auto;transition-delay:0s}}
 @media (prefers-reduced-motion:reduce){.floats .fl .fc{--fx:0px!important}}
 .fc-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .fc-n{font:500 13px/1.25 var(--font-sans),sans-serif;color:#0B1230;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

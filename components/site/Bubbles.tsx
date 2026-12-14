@@ -1,15 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef } from "react";
+import { bubbleReducer, cardKind, NO_BUBBLE, place, shownCard, type Float } from "../../lib/client/bubbles.ts";
 import { pct, usd } from "../../lib/client/format.ts";
 import type { BrandCard, Live } from "../../lib/client/landing.ts";
 import { BRAND, brandHref, logoSrc, type BrandKey } from "./brands.ts";
 import type { CssVars } from "./css.ts";
 import { Spark } from "./Spark.tsx";
 
-type Float = { slug: string; key: BrandKey; short: string; x: number; y: number; size: number; delay: number; seconds: number; m?: number };
-
-const FLOATS: Float[] = [
+const FLOATS: (Float & { key: BrandKey })[] = [
   { slug: "apple", key: "aapl", short: "Apple", x: 9, y: 23, size: 66, delay: 0, seconds: 5.5, m: 14 },
   { slug: "netflix", key: "nflx", short: "Netflix", x: 5, y: 50, size: 54, delay: 0.35, seconds: 6.4 },
   { slug: "cocacola", key: "ko", short: "Coca-Cola", x: 17, y: 72, size: 78, delay: 0.7, seconds: 7.3, m: 38 },
@@ -23,20 +22,11 @@ const FLOATS: Float[] = [
 ];
 
 /**
- * The side and the edge a card opens toward, so a card near the top or the bottom of the hero stays inside it.
- * A bubble with a mobile place `m` also shows on a narrow screen, in one row, and its card opens below it toward the middle.
- */
-function place(f: Float, open: boolean): string {
-  const m = f.m ?? -1;
-  return ["fl", f.x > 50 && "r", f.y < 25 && "t", f.y > 75 && "b", m >= 0 && "m", m > 50 && "mr", open && "open"].filter(Boolean).join(" ");
-}
-
-/**
  * The card of one bubble. A brand with a pool on Solana gets a link to its page to own it from $1.
  * A brand with no pool says it is not for sale yet. A brand with no numbers says so and shows no CoinGecko credit.
  * Every card links to the five answers of the brand.
  */
-function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string }) {
+function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard | null; id: string }) {
   const href = brandHref(BRAND[f.key]);
   if (!card) {
     return (
@@ -67,7 +57,7 @@ function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string })
         <span>Past year</span>
         <span>Data by CoinGecko</span>
       </span>
-      {card.level === "none" ? (
+      {cardKind(card) === "unsold" ? (
         <>
           <p className="fc-msg">Not for sale on Owndex yet.</p>
           <a className="fc-alt" href={href}>
@@ -83,18 +73,18 @@ function Card({ f, card, id }: { f: Float; card: BrandCard | null; id: string })
 
 /**
  * The floating brand bubbles of the hero. A mouse shows a card on hover. A click, a tap, Enter or Space opens it and keeps it open.
- * A second click or a tap outside the bubbles closes it. Only one card stays open at a time.
- * Escape closes the open card and also hides a hover card until the pointer leaves that bubble, and focus inside a card goes back to its bubble.
+ * A second click, a tap outside the bubbles, or the bubbles fading out as the story starts closes it. One card shows at a time.
+ * Escape closes the card on show and hides it until the mouse leaves that bubble, and focus inside a card goes back to its bubble.
  */
 export function Bubbles({ live }: { live: Live }) {
-  const [open, setOpen] = useState<string | null>(null);
-  const [hush, setHush] = useState(false);
+  const [state, dispatch] = useReducer(bubbleReducer, NO_BUBBLE);
+  const floats = useRef<HTMLDivElement>(null);
+  const shown = shownCard(state);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setHush(true);
-      setOpen(null);
+      dispatch({ type: "escape" });
       document.activeElement?.closest(".fl")?.querySelector<HTMLElement>(".fl-b")?.focus();
     };
     document.addEventListener("keydown", onKey);
@@ -102,32 +92,42 @@ export function Bubbles({ live }: { live: Live }) {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!state.open) return;
     const onDown = (event: PointerEvent) => {
-      if (!(event.target instanceof Element && event.target.closest(".fl"))) setOpen(null);
+      if (!(event.target instanceof Element && event.target.closest(".fl"))) dispatch({ type: "outside" });
     };
+    const fade = new MutationObserver(() => {
+      if (floats.current?.inert) dispatch({ type: "outside" });
+    });
+    if (floats.current) fade.observe(floats.current, { attributes: true, attributeFilter: ["inert"] });
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [open]);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      fade.disconnect();
+    };
+  }, [state.open]);
 
   return (
-    <div className="floats" data-hush={hush || undefined}>
+    <div className="floats" ref={floats}>
       {FLOATS.map((f) => {
-        const isOpen = open === f.slug;
-        const style: CssVars = { "--x": `${f.x}%`, "--y": `${f.y}%`, "--mx": `${f.m ?? f.x}%`, "--s": `${f.size}px`, "--d": `${f.delay.toFixed(2)}s`, "--t": `${f.seconds}s` };
+        const isShown = shown === f.slug;
+        const style: CssVars = { "--x": `${f.x}%`, "--y": `${f.y}%`, "--mx": f.m ?? f.x, "--s": `${f.size}px`, "--d": `${f.delay.toFixed(2)}s`, "--t": `${f.seconds}s` };
         return (
-          <div key={f.slug} className={place(f, isOpen)} style={style} onPointerLeave={() => setHush(false)}>
+          <div
+            key={f.slug}
+            className={place(f, isShown)}
+            style={style}
+            onPointerEnter={(event) => event.pointerType === "mouse" && dispatch({ type: "enter", slug: f.slug })}
+            onPointerLeave={(event) => event.pointerType === "mouse" && dispatch({ type: "leave", slug: f.slug })}
+          >
             <button
               type="button"
               className="fl-b"
               id={`fb-${f.slug}`}
               aria-label={`${f.short} price`}
-              aria-expanded={isOpen}
+              aria-expanded={isShown}
               aria-controls={`fc-${f.slug}`}
-              onClick={() => {
-                setHush(false);
-                setOpen(isOpen ? null : f.slug);
-              }}
+              onClick={() => dispatch({ type: "click", slug: f.slug })}
             >
               <img src={logoSrc(f.slug)} alt="" width={f.size} height={f.size} />
             </button>

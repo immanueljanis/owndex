@@ -178,6 +178,7 @@ function setupStory(reduce: boolean): Feature {
     if (floats) {
       floats.style.opacity = (1 - out).toFixed(3);
       floats.classList.toggle("off", out > 0.3);
+      floats.inert = out > 0.3;
       floats.style.visibility = out >= 1 ? "hidden" : "";
       floats.style.transform = reduce ? "" : `scale(${(1 + out * 0.15).toFixed(3)})`;
     }
