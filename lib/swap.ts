@@ -389,8 +389,8 @@ function outcomeUnknown(): AppError {
 }
 
 /**
- * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed,
- * not found (null) and failed (`undefined`).
+ * Looks up the fee payer signature first. The lookup has four states: landed (confirmed or finalized), processed, not
+ * found (null) and failed (`undefined`).
  * Landed gives its result without a Jupiter call, even after the block height passed. Processed throws OUTCOME_UNKNOWN
  * and keeps the order, with no Jupiter call, because a processed transaction can still confirm and a second Jupiter
  * call could answer a failure for a swap that then lands.
@@ -401,16 +401,16 @@ function outcomeUnknown(): AppError {
  * because the swap can land before the blockhash expires, and from then on no block can take it. Not found again, from
  * a node at or past the check's slot (`notFoundSince`), ends the order with ORDER_EXPIRED and gives its cap counts back
  * once, because the transaction can never land; landed gives its result; any other answer is an unknown outcome. A
- * landed result that a settle pass stored during the run wins over the expired marker and is returned.
- * A failed or processed lookup, before or after the height read, throws OUTCOME_UNKNOWN and keeps the order.
- * With a valid block height, not found goes on to Jupiter, which is safe because the chain lands one signature at most
- * once, but only while Jupiter never answered Failed for the order: after such an answer, a valid height throws
- * OUTCOME_UNKNOWN with no send, so only the lookup and the dead rule end the order. A resend follows only a send whose
- * answer never came (a timeout or a transport error). A failed lookup goes on to Jupiter only before the first send:
- * after a send, Jupiter could answer a failure for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and
- * keeps the order. `sent` is stored in the order row before the Jupiter call, and a failure to store it answers BUSY
- * with no send. A run that lost its claim, or whose order a settle pass closed meanwhile, throws OUTCOME_UNKNOWN there
- * with no send (`markSent`). Every Jupiter Failed answer, whatever its code, is an unknown outcome, because a broadcast by the user
+ * landed result that a settle pass stored during the run wins over the expired marker and is returned. A failed or
+ * processed lookup, before or after the height read, throws OUTCOME_UNKNOWN and keeps the order. With a valid block
+ * height, not found goes on to Jupiter, which is safe because the chain lands one signature at most once, but only
+ * while Jupiter never answered Failed for the order: after such an answer, a valid height throws OUTCOME_UNKNOWN with
+ * no send, so only the lookup and the dead rule end the order. A resend follows only a send whose answer never came (a
+ * timeout or a transport error). A failed lookup goes on to Jupiter only before the first send: after a send, Jupiter
+ * could answer a failure for a swap that the first send landed, so it throws OUTCOME_UNKNOWN and keeps the order.
+ * `sent` is stored in the order row before the Jupiter call, and a failure to store it answers BUSY with no send. A run
+ * that lost its claim, or whose order a settle pass closed meanwhile, throws OUTCOME_UNKNOWN there with no send
+ * (`markSent`). Every Jupiter Failed answer, whatever its code, is an unknown outcome, because a broadcast by the user
  * or an earlier send can land while Jupiter answers a failure: it marks the order in its row, throws OUTCOME_UNKNOWN
  * and keeps the order, and the next call or a settle pass decides by the lookup and the dead rule. A landed result that
  * a settle pass stored while Jupiter answered wins over Jupiter's answer (`afterJupiter`), and so does one stored
@@ -659,13 +659,13 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
  * One settle pass. First it moves the pending orders past their 2 minutes to the settle list and deletes what ended
  * (`tidySettle`), then it deletes the oldest 20 placing rows that a stopped process left and gives their counts back
  * (`sweepPlacings`). A database failure ends the pass. With an empty settle list the pass ends there, with no RPC call.
- * Else one block height read: when it fails, the whole pass ends with nothing dropped. An order whose `lastValidBlockHeight` is
- * at or above that height is not ready: it waits without an RPC call, and when it entered the list 10 minutes or more
- * before `now` (the time the pass started), it leaves with its counts kept, so a far-future height never keeps an order
- * for ever. The 20 oldest ready orders that no pass of another replica holds (`claimReady`) then get one blockhash
- * check and one status lookup each at most (`settleOne`). Orders that are not ready never take a batch slot, so they
- * cannot stall the orders behind them. A pass begins no order `SETTLE_BUDGET_MS` (90 seconds) or more after its start,
- * so it ends inside its lease, and the orders that are left wait for the next pass.
+ * Else one block height read: when it fails, the whole pass ends with nothing dropped. An order whose
+ * `lastValidBlockHeight` is at or above that height is not ready: it waits without an RPC call, and when it entered the
+ * list 10 minutes or more before `now` (the time the pass started), it leaves with its counts kept, so a far-future
+ * height never keeps an order for ever. The 20 oldest ready orders that no pass of another replica holds (`claimReady`)
+ * then get one blockhash check and one status lookup each at most (`settleOne`). Orders that are not ready never take a
+ * batch slot, so they cannot stall the orders behind them. A pass begins no order `SETTLE_BUDGET_MS` (90 seconds) or
+ * more after its start, so it ends inside its lease, and the orders that are left wait for the next pass.
  */
 async function settlePass(deps: SwapDeps, now: number): Promise<void> {
   const settling = await tidySettle(deps.db, now);
@@ -692,9 +692,9 @@ async function settlePass(deps: SwapDeps, now: number): Promise<void> {
  * Starts the settle step of one call. `started` resolves once the start statement (`startSettle`) ran, before the first
  * step of the pass that it may allow, so a swap call waits for no cleanup of other orders. `done` resolves when the
  * pass ends. While a pass of this process runs, a call runs no statement and joins that pass. A pass runs only when the
- * shared start time allows it (5 seconds or more after the last pass of any replica), so a flood of calls
- * costs one block height read per 5 seconds at most. It never rejects: a failed pass goes to the server log with its
- * error code (a failed database step logged its own line), and its orders wait for the next pass.
+ * shared start time allows it (5 seconds or more after the last pass of any replica), so a flood of calls costs one
+ * block height read per 5 seconds at most. It never rejects: a failed pass goes to the server log with its error code
+ * (a failed database step logged its own line), and its orders wait for the next pass.
  */
 function beginSettle(deps: SwapDeps): { started: Promise<void>; done: Promise<void> } {
   const now = deps.now();
