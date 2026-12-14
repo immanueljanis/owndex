@@ -1,3 +1,4 @@
+import type { BrandKey } from "../../components/site/brands.ts";
 import type { BrandData, LiquidityLevel } from "../brand.ts";
 
 /** The numbers of one brand that the landing page shows. All of them come from CoinGecko through `getBrand`. */
@@ -13,7 +14,7 @@ export type BrandCard = {
 };
 
 /** The brands of the landing page that show live numbers. A brand that failed to load is null. */
-export type Live = Record<"ko" | "aapl" | "mcd" | "nflx" | "meta", BrandCard | null>;
+export type Live = Record<BrandKey, BrandCard | null>;
 
 const SERIES_POINTS = 52;
 
@@ -75,6 +76,13 @@ export function storyStep(p: number): number {
   if (p < 0.48) return 1;
   if (p < 0.64) return 2;
   return p < 0.82 ? 3 : 4;
+}
+
+const STORY_AT = [0.25, 0.4, 0.56, 0.73, 0.91];
+
+/** The scroll progress, 0 to 1, in the middle of story step `k`. Step 0 starts after the caption fades in at 0.18. A step out of range gives the nearest step. */
+export function storyAt(k: number): number {
+  return STORY_AT[Math.min(STORY_AT.length - 1, Math.max(0, Math.round(k)))];
 }
 
 /** The brand wall step, 0 to 2, for a scroll progress `p` of 0 to 1. */

@@ -1,27 +1,11 @@
 import { Fragment, type CSSProperties } from "react";
-import { amount, pct, usd } from "../../lib/client/format.ts";
+import { amount, usd } from "../../lib/client/format.ts";
 import { easeWord, type BrandCard, type Live } from "../../lib/client/landing.ts";
 import { logoSrc } from "./brands.ts";
+import { Bubbles } from "./Bubbles.tsx";
 import { Change } from "./Change.tsx";
-import type { CssVars } from "./css.ts";
-import { Spark } from "./Spark.tsx";
 
-type Float = { slug: string; x: number; y: number; size: number; delay: number; seconds: number; card?: keyof Live };
-
-const FLOATS: Float[] = [
-  { slug: "apple", x: 9, y: 23, size: 66, delay: 0, seconds: 5.5, card: "aapl" },
-  { slug: "netflix", x: 5, y: 50, size: 54, delay: 0.35, seconds: 6.4, card: "nflx" },
-  { slug: "cocacola", x: 17, y: 72, size: 78, delay: 0.7, seconds: 7.3, card: "ko" },
-  { slug: "spotify", x: 25, y: 13, size: 48, delay: 1.05, seconds: 8.2 },
-  { slug: "nike", x: 8, y: 84, size: 50, delay: 1.4, seconds: 5.5 },
-  { slug: "starbucks", x: 80, y: 21, size: 60, delay: 1.75, seconds: 6.4 },
-  { slug: "tesla", x: 94, y: 40, size: 48, delay: 2.1, seconds: 7.3 },
-  { slug: "mcdonalds", x: 88, y: 60, size: 70, delay: 2.45, seconds: 8.2, card: "mcd" },
-  { slug: "google", x: 75, y: 85, size: 56, delay: 2.8, seconds: 5.5 },
-  { slug: "nvidia", x: 95, y: 80, size: 44, delay: 3.15, seconds: 6.4 },
-];
-
-const HEADLINE = ["Own", "what", "you"];
+const HEADLINE = ["Own", "the", "Brands"];
 
 const STEPS: ReadonlyArray<readonly [string, string, string]> = [
   ["01", "Point at any brand", "Open the camera and aim it at a can, a logo or an app on your screen."],
@@ -39,40 +23,6 @@ function money(n: number): string {
 
 function wordDelay(i: number): CSSProperties {
   return { transitionDelay: `${(0.25 + 0.09 * i).toFixed(2)}s` };
-}
-
-function FloatCard({ card, id }: { card: BrandCard; id: string }) {
-  const first = card.series[0];
-  const last = card.series[card.series.length - 1];
-  const up = (card.change1yPct ?? last - first) >= 0;
-  return (
-    <span className="fc">
-      <span className="fc-top">
-        <span className="fc-n">{card.name}</span>
-        <span className="fc-t">{card.symbol}</span>
-      </span>
-      <span className="fc-p">
-        <b>{usd(card.price)}</b>
-        {card.change1yPct === null ? null : <span className={up ? "fc-c" : "fc-c dn"}>{pct(card.change1yPct, 1)}</span>}
-      </span>
-      <Spark values={card.series} width={178} height={42} color={up ? "#0B7A3E" : "#C0362C"} id={id} strokeWidth={1.8} />
-      <span className="fc-f">
-        <span>Past year</span>
-        <span>Data by CoinGecko</span>
-      </span>
-    </span>
-  );
-}
-
-function FloatBadge({ f, live }: { f: Float; live: Live }) {
-  const card = f.card ? live[f.card] : null;
-  const style: CssVars = { "--x": `${f.x}%`, "--y": `${f.y}%`, "--s": `${f.size}px`, "--d": `${f.delay.toFixed(2)}s`, "--t": `${f.seconds}s` };
-  return (
-    <span className={f.x > 50 ? "fl r" : "fl"} style={style}>
-      <img src={logoSrc(f.slug)} alt="" width={f.size} height={f.size} />
-      {card ? <FloatCard card={card} id={`fg-${f.slug}`} /> : null}
-    </span>
-  );
 }
 
 function Arrow() {
@@ -138,7 +88,6 @@ function BuyPane({ own }: { own: string | null }) {
         <span>$1</span>
         <span className="on">$5</span>
         <span>$10</span>
-        <span>$20</span>
       </div>
       {own ? (
         <div className="rc-row">
@@ -218,8 +167,13 @@ export function Hero({ live }: { live: Live }) {
                     </span>{" "}
                   </Fragment>
                 ))}
+              </span>
+              <span className="ln">
                 <span className="w" style={wordDelay(HEADLINE.length)}>
-                  <em>buy.</em>
+                  You
+                </span>{" "}
+                <span className="w" style={wordDelay(HEADLINE.length + 1)}>
+                  <em>{"Already\u00A0Buy"}</em>
                 </span>
               </span>
             </h1>
@@ -235,16 +189,9 @@ export function Hero({ live }: { live: Live }) {
                 See how it works
               </a>
             </div>
-            <div className="store-note" style={{ transitionDelay: "0.91s" }}>
-              No app to install. Start from $1.
-            </div>
           </div>
         </div>
-        <div className="floats" aria-hidden="true">
-          {FLOATS.map((f) => (
-            <FloatBadge key={f.slug} f={f} live={live} />
-          ))}
-        </div>
+        <Bubbles live={live} />
         <div className="sky-scroll" aria-hidden="true">
           <i />
           Scroll to see it work
@@ -263,6 +210,10 @@ export function Hero({ live }: { live: Live }) {
           </div>
           <div className="st-phone">
             <img src="/phone-scan-3.webp" alt="Owndex camera pointed at a Coca-Cola can" width={953} height={1651} />
+            <div className="st-stat" aria-hidden="true">
+              <i />
+              Scanning
+            </div>
             <div className="st-hint">Point at a brand</div>
             <div className="scx st-scan" aria-hidden="true">
               <div className="scx-box">
@@ -283,9 +234,11 @@ export function Hero({ live }: { live: Live }) {
               <DonePane ko={live.ko} own={own} />
             </div>
           </div>
-          <div className="st-prog" aria-hidden="true">
-            {STEPS.map(([n]) => (
-              <i key={n} />
+          <div className="st-prog" role="group" aria-label="Story steps">
+            {STEPS.map(([n, title], k) => (
+              <button type="button" key={n} aria-label={`Step ${k + 1}: ${title}`}>
+                <i />
+              </button>
             ))}
           </div>
         </div>

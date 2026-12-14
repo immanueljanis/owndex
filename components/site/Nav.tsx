@@ -29,7 +29,7 @@ export function Nav() {
           Owndex
         </a>
         <nav className="links" aria-label="Main">
-          <details className="dd">
+          <details className="dd" name="nav-menu">
             <summary>
               Brands <Caret />
             </summary>
@@ -41,7 +41,7 @@ export function Nav() {
               ))}
             </div>
           </details>
-          <details className="dd">
+          <details className="dd" name="nav-menu">
             <summary>
               Learn <Caret />
             </summary>

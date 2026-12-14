@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BrandData } from "../brand.ts";
-import { brandCard, clamp01, downsample, easeWord, sparkPath, storyStep, wallStep } from "./landing.ts";
+import { brandCard, clamp01, downsample, easeWord, sparkPath, storyAt, storyStep, wallStep } from "./landing.ts";
 
 function brand(over: Partial<BrandData["price"]> = {}, chart: Array<[number, number]> = [[1, 10], [2, 12]]): BrandData {
   return {
@@ -71,4 +71,11 @@ test("the wall steps split the scroll in three and stay in range", () => {
   assert.deepEqual([-1, 0, 0.33, 0.34, 0.66, 0.67, 1, 2].map(wallStep), [0, 0, 0, 1, 1, 2, 2, 2]);
   assert.equal(clamp01(-3), 0);
   assert.equal(clamp01(7), 1);
+});
+
+test("a picked story step scrolls to a point inside that step, after the caption shows", () => {
+  for (let k = 0; k < 5; k++) assert.equal(storyStep(storyAt(k)), k);
+  assert.ok(storyAt(0) >= 0.18);
+  assert.equal(storyAt(-1), storyAt(0));
+  assert.equal(storyAt(9), storyAt(4));
 });

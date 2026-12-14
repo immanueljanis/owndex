@@ -1,4 +1,4 @@
-/** CoinGecko ids of the brands that the landing page links to and shows live numbers for. */
+/** CoinGecko ids of the brands that the landing page links to and shows live numbers for, keyed by lower-case ticker. */
 export const BRAND = {
   ko: "coca-cola",
   aapl: "apple",
@@ -6,7 +6,15 @@ export const BRAND = {
   nflx: "netflix",
   sbux: "starbucks",
   meta: "meta-platforms",
+  spot: "spotify",
+  nke: "nike",
+  tsla: "tesla",
+  googl: "alphabet-class-a",
+  nvda: "nvidia",
 } as const;
+
+/** The key of one landing brand. */
+export type BrandKey = keyof typeof BRAND;
 
 /** The app page of a brand. */
 export function brandHref(id: string): string {
