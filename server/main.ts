@@ -1,3 +1,4 @@
+import { closeDb, failureCode } from "../lib/db.ts";
 import { intEnv } from "../lib/env.ts";
 import { createApiServer } from "./http.ts";
 
@@ -10,7 +11,9 @@ const server = createApiServer();
 
 /**
  * Stops the service on SIGTERM or SIGINT. The server stops taking connections, each running request may finish
- * for up to 8 seconds, and each connection closes as soon as it is idle. The process then exits with 0.
+ * for up to 8 seconds, and each connection closes as soon as it is idle. Then `closeDb` ends the database pool, so
+ * PostgreSQL sees each connection close at once, and the process exits with 0. A pool that fails to end logs one line
+ * with the error code; the exit then ends its connections.
  * After 8 seconds it closes every connection that is left and exits with 1, before Docker's default stop timeout of
  * 10 seconds kills the container. A second signal ends the process at once.
  */
@@ -18,7 +21,11 @@ function shutdown(signal: NodeJS.Signals): void {
   if (closing) process.exit(1);
   closing = true;
   console.log(`${signal}: closing the API server`);
-  server.close(() => process.exit(0));
+  server.close(() => {
+    closeDb()
+      .catch((err) => console.error(`Closing the database pool failed (${failureCode(err)})`))
+      .finally(() => process.exit(0));
+  });
   setInterval(() => server.closeIdleConnections(), IDLE_SWEEP_MS).unref();
   setTimeout(() => {
     console.error(`Requests still running after ${SHUTDOWN_GRACE_MS} ms, closing them`);
