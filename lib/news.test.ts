@@ -762,7 +762,9 @@ test("getNews ignores a report that is not a list of url and reason pairs, anoth
     "news: no usable answer, stop_reason tool_use",
     "news: kept 0 of 5 reported items, report calls 1",
     "news: no usable answer, stop_reason tool_use",
+    "news: no usable answer, stop_reason tool_use",
     "news: kept 0 of 1 reported items, report calls 1",
+    "news: no usable answer, stop_reason tool_use",
   ]);
 });
 
@@ -791,7 +793,7 @@ test("getNews makes one model call and reads the report_news call whatever the s
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: no usable answer, stop_reason pause_turn"]]);
 });
 
-test("getNews gives no items on a refusal or another stop without the report, and caches that answer 10 minutes only", async (t) => {
+test("getNews gives no items on a refusal, a stop without the report or a report whose items are all dropped, and caches that answer 10 minutes only", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 11, 9) });
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PAGE-TEXT";
@@ -800,6 +802,8 @@ test("getNews gives no items on a refusal or another stop without the report, an
     message("max_tokens", [...searched("srvtoolu_1", [result(URLS[0])]), report([why(URLS[0])])]),
     message("end_turn", [...searched("srvtoolu_1", [result(URLS[0])]), { type: "text", text: `${secret} ${URLS[0]}` }]),
     message("tool_use", [...searched("srvtoolu_1", [result(URLS[0])]), { type: "tool_use", id: "toolu_1", name: "report_news", input: { list: [why(URLS[0])] } }]),
+    message("tool_use", [...searched("srvtoolu_1", [result(URLS[0])]), report([why(URLS[4])])]),
+    message("tool_use", [{ type: "web_search_tool_result", tool_use_id: "s", content: [null, 5] }, report([why(URLS[0])])]),
   ];
   for (const reply of replies) {
     clearCache();
@@ -816,6 +820,10 @@ test("getNews gives no items on a refusal or another stop without the report, an
     ["news: no usable answer, stop_reason refusal"],
     ["news: no usable answer, stop_reason max_tokens"],
     ["news: no usable answer, stop_reason end_turn"],
+    ["news: no usable answer, stop_reason tool_use"],
+    ["news: kept 0 of 1 reported items, report calls 1"],
+    ["news: no usable answer, stop_reason tool_use"],
+    ["news: kept 0 of 1 reported items, report calls 1"],
     ["news: no usable answer, stop_reason tool_use"],
   ]);
   for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
@@ -910,6 +918,19 @@ test("GET /api/news/[id] answers 200 with the CoinGecko items when the model API
   assert.equal(res.status, 200);
   assert.deepEqual((await res.json()).items.map((item: { title: string }) => item.title), ["Coca-Cola insight"]);
   assert.equal(requests.length, 1);
+});
+
+test("getNews with an AI_BASE_URL that is not https throws CONFIG_MISSING and spends no budget", async () => {
+  process.env.NEWS_DAILY_CAP = "1";
+  process.env.AI_BASE_URL = "http://api.example.com/anthropic";
+  const { client, calls } = fakeClient(answer([result(URLS[0])], [why(URLS[0])]));
+  await assert.rejects(getNews("coca-cola", deps(client)), { code: "CONFIG_MISSING" });
+  await assert.rejects(getNews("coca-cola", deps(client)), { code: "CONFIG_MISSING" });
+  assert.equal(calls.length, 0);
+  delete process.env.AI_BASE_URL;
+  assert.equal((await getNews("coca-cola", deps(client))).items.length, 1);
+  await assert.rejects(getNews("starbucks", deps(client)), { code: "BUSY" });
+  assert.equal(calls.length, 1);
 });
 
 test("getNews without AI_API_KEY throws CONFIG_MISSING and spends no budget", async () => {

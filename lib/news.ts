@@ -1,8 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { cached } from "./cache.ts";
 import { ATTRIBUTION, cgGet as realCgGet } from "./cg.ts";
-import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, spendAiBudget, type AiClient } from "./ai.ts";
-import { optionalEnv, requireEnv } from "./env.ts";
+import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, requireAiConfig, spendAiBudget, type AiClient } from "./ai.ts";
+import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
 import { DAY_MS, isRecord } from "./parse.ts";
@@ -107,21 +107,22 @@ function httpsHost(url: string): string | null {
 
 /**
  * Adds every usable result of every successful `web_search_tool_result` block to `results`, keyed by its exact url.
- * A result is usable when its url is a string of at most 2048 characters and its title is a string.
+ * A result is usable when it is an object, its url is a string of at most 2048 characters and its title is a string.
  */
 function collectResults(content: Block[], results: Map<string, SearchResult>): void {
   for (const block of content) {
     if (block.type !== "web_search_tool_result" || !Array.isArray(block.content)) continue;
     for (const result of block.content) {
-      if (typeof result.url !== "string" || result.url.length > MAX_URL_LENGTH || typeof result.title !== "string") continue;
+      if (!isRecord(result) || typeof result.url !== "string" || result.url.length > MAX_URL_LENGTH || typeof result.title !== "string") continue;
       if (!results.has(result.url)) results.set(result.url, result);
     }
   }
 }
 
 /**
- * Builds the news items from the `items` lists of every `report_news` call, in order, or returns null when no
- * `report_news` call has an `items` list. An item is kept only when its url is exactly the url of a search result of
+ * Builds the news items from the `items` lists of every `report_news` call, in order. Returns null, so the caller marks
+ * the answer partial, when no `report_news` call has an `items` list, or when the calls report items and every one is
+ * dropped: that answer is as unusable as a missing report. An item is kept only when its url is exactly the url of a search result of
  * this answer, uses https, is not a duplicate or a url in `knownUrls`, and has a reason. Title and date come from the
  * search result and the source from its hostname; only `whyItMatters` comes from the model. At most `wanted` items are
  * kept, across all calls.
@@ -155,11 +156,11 @@ function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>
   if (items.length < reported.length || calls.length > 1) {
     console.error(`news: kept ${items.length} of ${reported.length} reported items, report calls ${calls.length}`);
   }
-  return items;
+  return reported.length > 0 && items.length === 0 ? null : items;
 }
 
 /**
- * Asks the model for `wanted` news items about one company in one request, after the key check and one budget unit.
+ * Asks the model for `wanted` news items about one company in one request, after `requireAiConfig` and one budget unit.
  * Thinking is disabled, because the DeepSeek docs show web search with thinking disabled. `tool_choice` is left at
  * `auto`, which DeepSeek supports in both modes. A `report_news` call is read whatever the stop reason, except
  * `refusal` and `max_tokens` (its input can be cut), because an OpenAI-style layer can end a tool call with `end_turn`.
@@ -168,7 +169,7 @@ function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>
  * document `pause_turn`, so it gets no continuation. An SDK failure logs the HTTP status only and throws UPSTREAM_ERROR.
  */
 async function fetchNews(entry: RwaEntry, injected: AiClient | undefined, wanted: number, knownUrls: Set<string | null>): Promise<NewsItem[] | null> {
-  requireEnv("AI_API_KEY");
+  requireAiConfig();
   const client = injected ?? aiClient();
   const model = optionalEnv("NEWS_MODEL") ?? DEFAULT_MODEL;
   const today = new Date().toISOString().slice(0, 10);
@@ -295,7 +296,7 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
  * for the missing count, without a link that a CoinGecko item already has. A model failure (CONFIG_MISSING, BUSY or
  * UPSTREAM_ERROR) with CoinGecko items returns those items, logs the error code, and marks the answer partial. Without
  * CoinGecko items the failure is thrown. The answer has the CoinGecko attribution when it holds a CoinGecko item.
- * A failed CoinGecko read, or a model answer without a `report_news` call, also marks the answer partial, so the
+ * A failed CoinGecko read, or a model answer without a usable `report_news` call, also marks the answer partial, so the
  * failure does not stay for 6 hours.
  * A BUSY answer of the CoinGecko budget skips the model, because a model call should not make up for a budget that is
  * used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
@@ -333,11 +334,12 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * 2026-12-14) says that the server-side web searches of a model call are not billed since 2026-11-18, and that their
  * results go into the model context and are billed as input tokens. So the searches cost the tokens of their results.
  * A full answer is cached for 6 hours per brand, also when a real `report_news` call has an empty list. An answer after
- * a model failure or a model answer without a `report_news` call, and any answer built while a CoinGecko read failed (a
+ * a model failure or a model answer without a usable `report_news` call, and any answer built while a CoinGecko read failed (a
  * coin id that CoinGecko does not know is no failure), is cached for 10 minutes only. A failure without CoinGecko items is not cached. Concurrent misses for one brand share one load.
  * Web links come only from the web search results of the same turn, never from model text, so the model cannot invent a
- * link. Without `deps.client` the key comes from AI_API_KEY. The key is checked before any budget unit is spent,
- * also with a fake client, so a missing key throws CONFIG_MISSING and spends nothing.
+ * link. Without `deps.client` the key comes from AI_API_KEY. `requireAiConfig` checks the key and AI_BASE_URL before any
+ * budget unit is spent, also with a fake client, so a missing key or a refused AI_BASE_URL throws CONFIG_MISSING and
+ * spends nothing.
  */
 export async function getNews(id: string, deps: NewsDeps = {}): Promise<NewsAnswer> {
   const entry = (await (deps.loadRwaList ?? loadRwaEntries)()).find((e) => e.id === id);
