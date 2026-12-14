@@ -1,9 +1,7 @@
-/** Scan screen. The camera, search, upload and sample photos arrive in the next slice. */
+import { ScanScreen } from "../../../components/app/scan/ScanScreen.tsx";
+import "./scan.css";
+
+/** Find a brand: scan with the camera, type a name, upload a photo or try a sample name. */
 export default function ScanPage() {
-  return (
-    <section className="fade">
-      <h1>Find a brand</h1>
-      <p className="sub">Point your camera at something you buy.</p>
-    </section>
-  );
+  return <ScanScreen />;
 }
