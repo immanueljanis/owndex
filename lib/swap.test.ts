@@ -2367,6 +2367,57 @@ test("the claim of a process that stopped ends with its lease after 3 minutes, a
   assert.equal(calls.execute.length, 1);
 });
 
+test("a settle pass begins no order 90 seconds or more after its start, and the next pass takes the rest", async () => {
+  let now = NOW;
+  const { deps, calls } = fake({
+    now: () => now,
+    getBlockHeight: async () => LAST_VALID + 1,
+    isBlockhashValid: async () => {
+      now += 45000;
+      return false;
+    },
+  });
+  for (let i = 0; i < 3; i++) await createOrder(buy("5", newWallet()), deps);
+  now += 120000;
+  await settleOrders(deps);
+  assert.equal(calls.status.length, 2);
+  assert.deepEqual(await state(), { caps: 2, pending: 0, results: 2, settling: 1 });
+  assert.deepEqual((await db.query("SELECT 1 FROM swap_orders WHERE settle_until IS NOT NULL OR settle_claim IS NOT NULL")).rows, []);
+  await settleOrders(deps);
+  assert.deepEqual(await state(), { caps: 0, pending: 0, results: 3, settling: 0 });
+});
+
+test("a settle pass that outlived its lease never releases the order that a later pass of another replica holds", REPLICA_TEST, async () => {
+  let now = NOW;
+  const checks: ((valid: boolean) => void)[] = [];
+  const { deps } = fake({
+    now: () => now,
+    getBlockHeight: async () => LAST_VALID + 1,
+    isBlockhashValid: () => new Promise<boolean>((resolve) => checks.push(resolve)),
+  });
+  const later = await replica("settle-later");
+  const third = await replica("settle-third");
+  await createOrder(buy(), deps);
+  const holder = async () => (await db.query("SELECT settle_claim, settle_until::float8 AS until FROM swap_orders")).rows[0];
+  now += 120000;
+  const slow = settleOrders(deps);
+  await until(() => checks.length === 1);
+  now += 120000;
+  const pass = later.settleOrders(deps);
+  await until(() => checks.length === 2);
+  const held = await holder();
+  checks[0](true);
+  await slow;
+  assert.deepEqual(await holder(), held);
+  now += 5000;
+  await third.settleOrders(deps);
+  assert.equal(checks.length, 2);
+  checks[1](false);
+  await pass;
+  assert.deepEqual(await holder(), { settle_claim: null, until: null });
+  assert.deepEqual(await state(), { caps: 0, pending: 0, results: 1, settling: 0 });
+});
+
 test("a swap call that allows no settle pass runs one statement on swap_settle and changes no order row", async () => {
   let now = NOW;
   const statements: string[] = [];

@@ -39,6 +39,7 @@ import {
   storedAnswer,
   swapStateSize as storedSizes,
   tidySettle,
+  SETTLE_BUDGET_MS,
   SETTLE_GIVE_UP_MS,
   type Answer,
   type SwapOrder,
@@ -655,7 +656,8 @@ async function settleOne(order: SwapOrder, now: number, deps: SwapDeps): Promise
  * before `now` (the time the pass started), it leaves with its counts kept, so a far-future height never keeps an order
  * for ever. The 20 oldest ready orders that no pass of another replica holds (`claimReady`) then get one blockhash
  * check and one status lookup each at most (`settleOne`). Orders that are not ready never take a batch slot, so they
- * cannot stall the orders behind them.
+ * cannot stall the orders behind them. A pass begins no order `SETTLE_BUDGET_MS` (90 seconds) or more after its start,
+ * so it ends inside its lease, and the orders that are left wait for the next pass.
  */
 async function settlePass(deps: SwapDeps, now: number, passing: () => void): Promise<void> {
   const settling = await tidySettle(deps.db, now);
@@ -665,13 +667,17 @@ async function settlePass(deps: SwapDeps, now: number, passing: () => void): Pro
   const height = await deps.getBlockHeight();
   if (!Number.isSafeInteger(height)) throw new AppError("UPSTREAM_ERROR", "Solana RPC returned an invalid block height");
   await dropUnready(deps.db, height, now);
-  const ready = await claimReady(deps.db, height, now);
+  const { claim, orders } = await claimReady(deps.db, height, now);
   try {
-    for (const order of ready) await settleOne(order, now, deps);
+    for (const order of orders) {
+      if (deps.now() - now >= SETTLE_BUDGET_MS) break;
+      await settleOne(order, now, deps);
+    }
   } finally {
     await releaseSettle(
       deps.db,
-      ready.map((order) => order.requestId),
+      claim,
+      orders.map((order) => order.requestId),
     );
   }
 }

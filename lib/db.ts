@@ -121,7 +121,7 @@ export const SCHEMA_STEPS: readonly string[] = [
     "cap_day text NOT NULL, cap_keys text[] NOT NULL, counts text NOT NULL CHECK (counts IN ('held', 'kept', 'refunded')), " +
     "message text, payer_signature text, blockhash text, last_valid_block_height bigint, signed_at bigint, settle_since bigint, " +
     "started boolean NOT NULL DEFAULT false, sent boolean NOT NULL DEFAULT false, jupiter_failed boolean NOT NULL DEFAULT false, " +
-    "claim text, claimed_until bigint, settle_until bigint, result jsonb, result_expires_at bigint)",
+    "claim text, claimed_until bigint, settle_claim text, settle_until bigint, result jsonb, result_expires_at bigint)",
   "CREATE INDEX IF NOT EXISTS swap_orders_open ON swap_orders (wallet) WHERE phase <> 'closed'",
   "CREATE INDEX IF NOT EXISTS swap_orders_signature ON swap_orders (payer_signature)",
   "CREATE TABLE IF NOT EXISTS swap_answers (signature text PRIMARY KEY, result jsonb NOT NULL, expires_at bigint NOT NULL)",

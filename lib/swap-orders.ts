@@ -78,6 +78,13 @@ export const CLAIM_LEASE_MS = 180000;
 export const SETTLE_LEASE_MS = 120000;
 
 /**
+ * How long after its start a settle pass still begins to check an order. The 30 seconds from here to the end of its
+ * lease cover the last order: a blockhash check and a lookup of 8 seconds each, and the database step after them. A
+ * batch of 20 orders with slow RPC calls can need more time; the next pass takes the orders that are left.
+ */
+export const SETTLE_BUDGET_MS = 90000;
+
+/**
  * The age at which a row of an order that is still being placed counts as left by a stopped process: a settle pass
  * deletes it and gives its cap counts back. A placement (mint check, Jupiter order, two guards) ends well before it.
  */
@@ -113,7 +120,7 @@ const OVERFLOW =
   "UPDATE swap_orders SET phase = 'closed' WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
   "ORDER BY settle_since DESC, signed_at DESC, request_id COLLATE \"C\" DESC OFFSET $1::int FOR UPDATE SKIP LOCKED)";
 const READY =
-  "UPDATE swap_orders SET settle_until = $3::bigint WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
+  "UPDATE swap_orders SET settle_claim = $5, settle_until = $3::bigint WHERE request_id IN (SELECT request_id FROM swap_orders WHERE phase = 'settling' " +
   "AND last_valid_block_height < $1::bigint AND (settle_until IS NULL OR settle_until <= $2::bigint) " +
   "ORDER BY settle_since, signed_at, request_id COLLATE \"C\" LIMIT $4::int FOR UPDATE SKIP LOCKED) RETURNING *";
 const REMEMBER =
@@ -500,28 +507,36 @@ export async function dropUnready(db: Db, height: number, now: number): Promise<
 
 /**
  * Takes the 20 oldest ready orders of the settle list (`lastValidBlockHeight` below `height`) that no other pass holds,
- * with `FOR UPDATE SKIP LOCKED`, and holds them for `SETTLE_LEASE_MS`. Oldest first: by the time each entered the list,
- * then the signing time and the request id.
+ * with `FOR UPDATE SKIP LOCKED`, and holds them for `SETTLE_LEASE_MS` from `now` (the start of the pass) under a new
+ * claim id. Oldest first: by the time each entered the list, then the signing time and the request id.
  */
-export function claimReady(db: Db, height: number, now: number): Promise<SwapOrder[]> {
+export function claimReady(db: Db, height: number, now: number): Promise<{ claim: string; orders: SwapOrder[] }> {
   return step(db, "settle claim", async () => {
-    const { rows } = await db.query(READY, [height, now, now + SETTLE_LEASE_MS, SETTLE_BATCH]);
+    const claim = randomUUID();
+    const { rows } = await db.query(READY, [height, now, now + SETTLE_LEASE_MS, SETTLE_BATCH, claim]);
     const key = (order: SwapOrder) => [order.settleSince ?? 0, order.signedAt, order.requestId] as const;
-    return (rows as Row[])
+    const orders = (rows as Row[])
       .map((row) => orderOf(row, now))
       .sort((a, b) => {
         const [x, y] = [key(a), key(b)];
         return x[0] - y[0] || x[1] - y[1] || (x[2] < y[2] ? -1 : x[2] > y[2] ? 1 : 0);
       });
+    return { claim, orders };
   });
 }
 
 /**
- * Ends the hold of a settle pass on its orders. It never rejects; a hold that could not end lives until its lease ends.
+ * Ends the hold of a settle pass on its orders, only where its claim id still holds them: an order that a later pass
+ * took after the lease ended stays with that pass. It never rejects; a hold that could not end lives until its lease
+ * ends.
  */
-export function releaseSettle(db: Db, requestIds: string[]): Promise<void> {
+export function releaseSettle(db: Db, claim: string, requestIds: string[]): Promise<void> {
   if (requestIds.length === 0) return Promise.resolve();
-  return quietly(step(db, "settle release", () => db.query("UPDATE swap_orders SET settle_until = NULL WHERE request_id = ANY($1)", [requestIds])));
+  return quietly(
+    step(db, "settle release", () =>
+      db.query("UPDATE swap_orders SET settle_claim = NULL, settle_until = NULL WHERE request_id = ANY($1) AND settle_claim = $2", [requestIds, claim]),
+    ),
+  );
 }
 
 /**
