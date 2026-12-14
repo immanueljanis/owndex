@@ -105,11 +105,26 @@ export function poolDb(pool: pg.Pool): Db {
  * Each step must also work with the code of the previous release, because the old and the new replicas share the
  * database during a deploy: expand, then contract. A release adds a table, a column or an index that the old code
  * ignores. Only a later release, after no running replica reads it any more, drops the old one.
+ * Steps 4 to 9 hold the swap state of lib/swap-orders.ts: `swap_orders` (one row per order, from the cap take to 7
+ * days after it), `swap_answers` (answers read from the chain for a fee payer signature) and `swap_settle` (one row,
+ * the start time of the last settle pass of all replicas).
  */
 export const SCHEMA_STEPS: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS daily_counts (day date NOT NULL, key text NOT NULL, count integer NOT NULL CHECK (count >= 0), PRIMARY KEY (day, key))",
   "CREATE UNLOGGED TABLE IF NOT EXISTS rate_windows (key text PRIMARY KEY, ends_at bigint NOT NULL, count integer NOT NULL)",
   "CREATE INDEX IF NOT EXISTS rate_windows_ends ON rate_windows (ends_at)",
+  "CREATE TABLE IF NOT EXISTS swap_orders (" +
+    "request_id text PRIMARY KEY, wallet text NOT NULL, " +
+    "phase text NOT NULL CHECK (phase IN ('placing', 'pending', 'settling', 'closed')), created_at bigint NOT NULL, " +
+    "cap_day text NOT NULL, cap_keys text[] NOT NULL, counts text NOT NULL CHECK (counts IN ('held', 'kept', 'refunded')), " +
+    "message text, payer_signature text, blockhash text, last_valid_block_height bigint, signed_at bigint, settle_since bigint, " +
+    "started boolean NOT NULL DEFAULT false, sent boolean NOT NULL DEFAULT false, jupiter_failed boolean NOT NULL DEFAULT false, " +
+    "claim text, claimed_until bigint, settle_until bigint, result jsonb, result_expires_at bigint)",
+  "CREATE INDEX IF NOT EXISTS swap_orders_open ON swap_orders (wallet) WHERE phase <> 'closed'",
+  "CREATE INDEX IF NOT EXISTS swap_orders_signature ON swap_orders (payer_signature)",
+  "CREATE TABLE IF NOT EXISTS swap_answers (signature text PRIMARY KEY, result jsonb NOT NULL, expires_at bigint NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS swap_settle (id integer PRIMARY KEY CHECK (id = 1), last_pass_at bigint)",
+  "INSERT INTO swap_settle (id) VALUES (1) ON CONFLICT (id) DO NOTHING",
 ];
 
 /**
