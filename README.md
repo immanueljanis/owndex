@@ -6,7 +6,18 @@ Point your phone camera at something you buy. Owndex finds the company behind it
 
 Built for the Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track.
 
-This repository holds the server, a Next.js 16 app with a JSON API under `/api`. The web interface is not part of it yet.
+This repository holds the server, a Next.js 16 app with a JSON API under `/api`, and the web interface.
+
+## Web interface
+
+The web interface is static HTML in `public/`. Two rewrites in `next.config.ts` serve it at clean paths:
+
+| Path | File | What it is |
+| --- | --- | --- |
+| `/` | `public/landing.html` | The landing page. |
+| `/app` | `public/app.html` | The app: scan, then the chart and the buy panel, then My brands and Wallet. |
+
+The app still runs on demo data saved in the browser (`localStorage` key `owndex-demo-v1`). It does not call the API yet.
 
 ## Setup
 
