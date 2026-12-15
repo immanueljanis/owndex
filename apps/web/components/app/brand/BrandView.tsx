@@ -19,9 +19,14 @@ import { useBest, useBrand, useHolding, useProfile, type ProfileState } from "./
 function Loading() {
   return (
     <div className="bp" role="status" aria-label="Loading the company">
+      <div className="bp-hero">
+        <div className="bp-hero-in">
+          <div className="bp-sk-band bp-sk-name" />
+          <div className="bp-sk-band bp-sk-price" />
+        </div>
+      </div>
+      <div className="skel bp-chart bp-sk-chart" />
       <div className="bp-main">
-        <div className="skel bp-sk-head" />
-        <div className="skel bp-sk-chart" />
         <div className="skel bp-sk-text" />
         <div className="skel bp-sk-text short" />
       </div>
@@ -98,9 +103,10 @@ function Loaded({ brand }: { brand: BrandResponse }) {
   }, [brand.id, brand.symbol, brand.name]);
   return (
     <div className="bp fade">
-      <div className="bp-main">
+      <PriceChart brand={brand}>
         <Head brand={brand} profile={profile} />
-        <PriceChart brand={brand} />
+      </PriceChart>
+      <div className="bp-main">
         <About brand={brand} best={best} profile={profile} />
         <News id={brand.id} name={brand.name} />
         <AskBox id={brand.id} name={brand.name} />
@@ -114,9 +120,10 @@ function Loaded({ brand }: { brand: BrandResponse }) {
 }
 
 /**
- * The page of one brand, read as company intelligence: the price and its one-year line first, then what the company is
- * and its figures in plain sentences, then the news and the question box, so a person buys with understanding. The order
- * panel sits beside them on a laptop and at the end on a phone, where a bar keeps the buy action one tap away.
+ * The page of one brand, read as company intelligence: the name and the price on the sky band, the one-year line in the
+ * first card over the lower edge of the band, then what the company is and its figures in plain sentences, then the news
+ * and the question box, so a person buys with understanding. The order panel sits beside them on a laptop, also over the
+ * band, and at the end on a phone, where a bar keeps the buy action one tap away.
  * It loads the brand, shows a skeleton, a not-found message or a retry message, and saves the brand to the scan history once it loads.
  */
 export function BrandView({ id }: { id: string }) {
