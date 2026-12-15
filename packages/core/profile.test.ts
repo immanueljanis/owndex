@@ -14,10 +14,15 @@ const LIST: RwaEntry[] = [
 ];
 const META = {
   whatItDoes: "Meta runs social apps where people share photos, videos and messages.",
-  knownFor: ["Facebook", "Instagram", "WhatsApp", "Threads", "Quest"],
+  products: [
+    { name: "Facebook", about: "A social network for friends and groups.", slug: "facebook" },
+    { name: "WhatsApp", about: "A free app for messages and calls.", slug: "whatsapp" },
+    { name: "Quest", about: "Virtual reality headsets.", slug: null },
+  ],
   sector: "Social media",
   howItMakesMoney: "It sells ads that businesses show to people in its apps.",
 };
+const PROFILE = { ...META, knownFor: ["Facebook", "WhatsApp", "Quest"] };
 
 const saved = { COINGECKO_API_KEY: process.env.COINGECKO_API_KEY, AI_API_KEY: process.env.AI_API_KEY, AI_BASE_URL: process.env.AI_BASE_URL, PROFILE_DAILY_CAP: process.env.PROFILE_DAILY_CAP, AI_DAILY_CAP: process.env.AI_DAILY_CAP };
 
@@ -68,7 +73,7 @@ function deps(client: never) {
 
 test("getProfile asks once with a forced report_profile call and answers the checked profile", async () => {
   const { client, calls } = fakeClient(reported(META));
-  assert.deepEqual(await getProfile("meta-platforms", deps(client)), META);
+  assert.deepEqual(await getProfile("meta-platforms", deps(client)), PROFILE);
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "deepseek-flash");
@@ -77,7 +82,8 @@ test("getProfile asks once with a forced report_profile call and answers the che
   assert.deepEqual(params.tool_choice, { type: "tool", name: "report_profile" });
   assert.equal(params.tools.length, 1);
   assert.deepEqual(Object.keys(params.tools[0]).sort(), ["description", "input_schema", "name"]);
-  assert.deepEqual(params.tools[0].input_schema.required, ["whatItDoes", "knownFor", "sector", "howItMakesMoney"]);
+  assert.deepEqual(params.tools[0].input_schema.required, ["whatItDoes", "products", "sector", "howItMakesMoney"]);
+  assert.deepEqual(params.tools[0].input_schema.properties.products.items.required, ["name", "about", "slug"]);
   assert.equal(params.messages.length, 1);
   assert.equal(params.messages[0].content, "Describe Meta Platforms (stock ticker META).");
   assert.match(params.system, /no opinion and no advice/);
@@ -104,12 +110,46 @@ test("getProfile cleans and cuts every text, keeps at most 6 names without repea
   const profile = await getProfile("coca-cola", deps(client));
   assert.equal(profile.whatItDoes, `Makes soft drinks. ${long}`.slice(0, 300));
   assert.deepEqual(profile.knownFor, ["Coca-Cola", "Sprite", "Fanta", "Dasani", "Minute Maid", "Powerade"]);
+  assert.deepEqual(profile.products, profile.knownFor.map((name) => ({ name, about: null, slug: null })));
   assert.equal(profile.sector, null);
   assert.equal(profile.howItMakesMoney, null);
-  assert.deepEqual(Object.keys(profile).sort(), ["howItMakesMoney", "knownFor", "sector", "whatItDoes"]);
-  const { client: listless } = fakeClient(reported({ whatItDoes: "Sells drinks.", knownFor: "Coca-Cola", sector: "x".repeat(80) }));
+  assert.deepEqual(Object.keys(profile).sort(), ["howItMakesMoney", "knownFor", "products", "sector", "whatItDoes"]);
+  const { client: listless } = fakeClient(reported({ whatItDoes: "Sells drinks.", knownFor: "Coca-Cola", products: { name: "Sprite" }, sector: "x".repeat(80) }));
   clearCache();
-  assert.deepEqual(await getProfile("coca-cola", deps(listless)), { whatItDoes: "Sells drinks.", knownFor: [], sector: "x".repeat(60), howItMakesMoney: null });
+  assert.deepEqual(await getProfile("coca-cola", deps(listless)), { whatItDoes: "Sells drinks.", knownFor: [], products: [], sector: "x".repeat(60), howItMakesMoney: null });
+});
+
+test("getProfile keeps a product slug only in the slug format of the logo route, cuts each line, and keeps the first of a repeated name", async () => {
+  const { client } = fakeClient(
+    reported({
+      whatItDoes: "Meta runs social apps.",
+      products: [
+        { name: "Instagram", about: ` Photos\nand short videos. ${"y".repeat(120)}`, slug: " Instagram " },
+        { name: "Messenger", about: 5, slug: "facebook-messenger" },
+        { name: "Instagram", about: "A repeat.", slug: "instagram" },
+        { name: "Threads", about: "Short text posts.", slug: "threads app" },
+        { name: "Quest", about: "VR headsets.", slug: 7 },
+        { name: " ", about: "No name.", slug: "meta" },
+        "WhatsApp",
+        null,
+        { name: "Horizon", about: "A virtual world.", slug: "x".repeat(65) },
+        { name: "Ray-Ban Meta", about: "Smart glasses.", slug: "meta" },
+        { name: "Seventh", about: "Over the limit.", slug: "seventh" },
+      ],
+      sector: "Social media",
+      howItMakesMoney: null,
+    }),
+  );
+  const profile = await getProfile("meta-platforms", deps(client));
+  assert.deepEqual(profile.products, [
+    { name: "Instagram", about: `Photos and short videos. ${"y".repeat(120)}`.slice(0, 100), slug: "instagram" },
+    { name: "Messenger", about: null, slug: null },
+    { name: "Threads", about: "Short text posts.", slug: null },
+    { name: "Quest", about: "VR headsets.", slug: null },
+    { name: "WhatsApp", about: null, slug: null },
+    { name: "Horizon", about: "A virtual world.", slug: null },
+  ]);
+  assert.deepEqual(profile.knownFor, ["Instagram", "Messenger", "Threads", "Quest", "WhatsApp", "Horizon"]);
 });
 
 test("getProfile refuses an input that is not an object or has no whatItDoes, a refusal, a max_tokens stop and no report, with UPSTREAM_ERROR", async (t) => {
@@ -150,7 +190,7 @@ test("getProfile checks the configuration before the budget, so a missing key or
   await assert.rejects(getProfile("meta-platforms", deps(client)), { code: "CONFIG_MISSING" });
   delete process.env.AI_BASE_URL;
   assert.equal(calls.length, 0);
-  assert.deepEqual(await getProfile("meta-platforms", deps(client)), META);
+  assert.deepEqual(await getProfile("meta-platforms", deps(client)), PROFILE);
   assert.equal(calls.length, 1);
 });
 
@@ -184,7 +224,7 @@ test("getProfile caches a profile per brand for 7 days", async (t) => {
   await getProfile("coca-cola", deps(client));
   assert.equal(calls.length, 2);
   t.mock.timers.tick(7 * DAY_MS - 1);
-  assert.deepEqual(await getProfile("meta-platforms", deps(client)), META);
+  assert.deepEqual(await getProfile("meta-platforms", deps(client)), PROFILE);
   assert.equal(calls.length, 2);
   t.mock.timers.tick(1);
   await getProfile("meta-platforms", deps(client));
@@ -206,7 +246,7 @@ test("getProfile caches an answer without a profile for 10 minutes and does not 
     throw new Error("upstream body sk-SECRET");
   }, reported(META));
   await assert.rejects(getProfile("coca-cola", deps(failing.client)), { code: "UPSTREAM_ERROR" });
-  assert.deepEqual(await getProfile("coca-cola", deps(failing.client)), META);
+  assert.deepEqual(await getProfile("coca-cola", deps(failing.client)), PROFILE);
   assert.equal(failing.calls.length, 2);
   assert.ok(log.mock.calls.some((c) => c.arguments[0] === "profile: request failed, status none"));
   assert.doesNotMatch(JSON.stringify(log.mock.calls), /SECRET/);
@@ -218,7 +258,7 @@ test("getProfile joins concurrent misses for one brand into one call", async () 
   const both = Promise.all([getProfile("meta-platforms", deps(client)), getProfile("meta-platforms", deps(client))]);
   await new Promise((resolve) => setImmediate(resolve));
   release();
-  assert.deepEqual(await both, [META, META]);
+  assert.deepEqual(await both, [PROFILE, PROFILE]);
   assert.equal(calls.length, 1);
 });
 
