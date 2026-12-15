@@ -69,7 +69,7 @@ export function LandingAsk({ id, name }: { id: string; name: string }) {
       <p className="un-sub">Ask in your own words. Answers use the data on its page.</p>
       <div className="un-chips" role="group" aria-labelledby="un-ask-title">
         {SUGGESTED.map((q) => (
-          <button key={q} type="button" disabled={thinking} aria-pressed={asked === q} onClick={() => void send(q)}>
+          <button key={q} type="button" className={asked === q ? "on" : undefined} disabled={thinking} onClick={() => void send(q)}>
             {q}
           </button>
         ))}
