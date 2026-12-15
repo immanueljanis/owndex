@@ -41,7 +41,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
           onChange={(e) => onText(e.target.value)}
         />
         <span className="tr-cur">
-          <i aria-hidden="true">$</i>USDC
+          <img src="/usdc.png" alt="" width={22} height={22} />USDC
         </span>
       </label>
       <div className="tr-chips">

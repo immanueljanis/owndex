@@ -173,7 +173,7 @@ h2{font:500 22px/1.15 var(--font);letter-spacing:-.025em;margin:0 0 4px}
 .tr-in:focus-within{border-color:var(--ink)}
 .tr-in input{flex:1;min-width:0;border:0;outline:0;font:500 24px var(--font);color:var(--ink);background:none}
 .tr-cur{display:flex;align-items:center;gap:6px;font:500 14px var(--font)}
-.tr-cur i{width:22px;height:22px;border-radius:50%;background:#2775CA;color:#fff;font:600 12px var(--font);display:grid;place-items:center;font-style:normal}
+.tr-cur img{width:22px;height:22px;border-radius:50%;display:block}
 .tr-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px;margin-top:10px}
 .tr-chips button{height:44px;border-radius:var(--r-btn);border:1px solid var(--line);font:500 14px var(--font);color:var(--ink-2)}
 .tr-chips button.on{border-color:var(--ink);color:var(--ink);background:var(--soft)}
