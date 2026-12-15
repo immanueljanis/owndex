@@ -1,9 +1,16 @@
 .wh-t h1{margin:0}
 .wall-count{margin:0;color:var(--ink-2);font-size:14px}
-.wall-sign{flex-wrap:wrap}
-.wall-sign button{min-height:44px}
 .tile .nm{overflow-wrap:anywhere}
 .tile .stamp{text-transform:uppercase}
 .wall-skel{min-height:150px;border-radius:var(--r-card)}
 .wall-msg{margin:0 0 14px;padding:14px 16px;border-radius:var(--r-cta);background:var(--soft);color:var(--ink-2);font-size:14px}
-.wall-legal{padding:16px 8px 0}
+.wall-legal{padding:16px 2px 0;text-align:left}
+/* The band only tucks under the top of the tiles: the app-wide overlap cut the first row in half */
+.wall{--lap:24px}
+.wall-acts{display:flex;align-items:center;gap:10px}
+.wall-in{height:44px;padding:0 18px;border-radius:var(--r-btn);background:#fff;color:var(--ink);font:500 14px var(--font);box-shadow:var(--sh-sm)}
+.wall-note{margin:6px 0 0;color:#fff;font-size:14px}
+/* Name on top, status or value at the foot, so a tile has no empty bottom */
+.wall .tile{min-height:132px}
+.wall .tile>:last-child{margin-top:auto}
+@media (min-width:960px){.wall{--lap:32px}.wall .tile{min-height:140px}}

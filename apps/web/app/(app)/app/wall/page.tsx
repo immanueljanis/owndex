@@ -128,24 +128,22 @@ export default function WallPage() {
   if (wall.tiles.length === 0) return <Empty signedIn={signedIn} note={signInControl(wallet).note} />;
 
   return (
-    <section className="fade">
+    <section className="fade wall">
       <div className="band">
         <div className="wh">
           <div className="wh-t">
             <h1>My brands</h1>
             <span className="wh-n">{wall.tiles.length}</span>
           </div>
-          <Link className="wh-scan" href="/app" aria-label="Scan a brand">
-            {SCAN_ICON}
-            Scan a brand
-          </Link>
-        </div>
-        {kind === "signed-out" && wallet.ready && (
-          <div className="wh-sign wall-sign">
-            <span>{signInControl(wallet).note ?? "You are not signed in, so we cannot tell which of these you own."}</span>
-            <SignInButton>Sign in to see what you own</SignInButton>
+          <div className="wall-acts">
+            {kind === "signed-out" && wallet.ready && <SignInButton className="wall-in">Sign in</SignInButton>}
+            <Link className="wh-scan" href="/app" aria-label="Scan a brand">
+              {SCAN_ICON}
+              Scan a brand
+            </Link>
           </div>
-        )}
+        </div>
+        {kind === "signed-out" && wallet.ready && <p className="wall-note">{signInControl(wallet).note ?? "Sign in to see which of these you own."}</p>}
         {signedIn && (
           <div className="wh-bar">
             <p className="wall-count">
