@@ -4,6 +4,7 @@ import { Hero } from "../../components/site/Hero.tsx";
 import { Nav } from "../../components/site/Nav.tsx";
 import { Owner } from "../../components/site/Owner.tsx";
 import { SiteMotion } from "../../components/site/SiteMotion.tsx";
+import { Understand } from "../../components/site/Understand.tsx";
 import { Wall } from "../../components/site/Wall.tsx";
 import { loadLive } from "./live.ts";
 
@@ -23,6 +24,7 @@ export default async function LandingPage() {
         <div className="ia">
           <Features live={live} />
           <div className="wrap">
+            <Understand ko={live.ko} />
             <Wall />
             <Owner live={live} />
           </div>

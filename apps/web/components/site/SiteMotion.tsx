@@ -9,6 +9,8 @@ const REVEAL: ReadonlyArray<readonly [string, string, number]> = [
   [".ia-logos", "", 0],
   [".ia-head", "", 0],
   [".ia-feats .ft", "scale", 0.12],
+  [".un-head", "", 0],
+  [".un-sheet", "scale", 0],
   [".wl-l>*", "", 0.08],
   [".wl-r", "right", 0],
   [".mp-head", "", 0],
