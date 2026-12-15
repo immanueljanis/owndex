@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { NewsAnswer } from "@owndex/core/news.ts";
 import { api } from "../../lib/api.ts";
-import { topNews } from "../../lib/landing-news.ts";
+import { sourceLine, topNews } from "../../lib/landing-news.ts";
 import { newsView, type NewsView } from "../../lib/news-view.ts";
 
 const SHOWN = 2;
@@ -33,7 +33,7 @@ function Body({ view, name }: { view: NewsView | null; name: string }) {
             ) : (
               row.title
             )}
-            <span>{row.date ? `${row.source}, ${row.date}` : row.source}</span>
+            <span>{sourceLine(row)}</span>
           </p>
         </li>
       ))}

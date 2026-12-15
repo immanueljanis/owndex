@@ -60,6 +60,16 @@ function daysAgo(days: number): string {
   return new Date(Date.now() - days * DAY_MS).toISOString();
 }
 
+/** The UTC date of `days` ago as YYYY-MM-DD, the form that `report_news` asks for. */
+function day(days: number): string {
+  return daysAgo(days).slice(0, 10);
+}
+
+/** The ISO time that a web item gets for the date `day(days)`: midnight UTC of that day. */
+function dayIso(days: number): string {
+  return `${day(days)}T00:00:00.000Z`;
+}
+
 function insight(title: string, days: number, description = `What ${title} means.`) {
   return { title, description, related_coin_ids: ["coca-cola-xstock"], posted_at: daysAgo(days) };
 }
@@ -110,7 +120,7 @@ function message(stopReason: string, content: unknown[]) {
   };
 }
 
-function result(url: string, title = `Title of ${url}`, pageAge: string | null = "December 9, 2026") {
+function result(url: string, title = `Title of ${url}`, pageAge: string | null = null) {
   return { type: "web_search_result", url, title, page_age: pageAge, encrypted_content: "enc" };
 }
 
@@ -133,7 +143,7 @@ function answer(results: unknown[], items: unknown[]) {
 }
 
 function why(url: string) {
-  return { url, whyItMatters: `Why ${url} matters.` };
+  return { url, publishedAt: day(2), whyItMatters: `Why ${url} matters.` };
 }
 
 /**
@@ -172,9 +182,9 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items, report calls 1"]]);
   assert.deepEqual(answered, {
     items: [
-      { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
-      { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[1]} matters.`, from: "web" },
-      { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[2]} matters.`, from: "web" },
+      { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+      { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[1]} matters.`, from: "web" },
+      { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[2]} matters.`, from: "web" },
     ],
   });
   assert.deepEqual(cg.calls.sort(), ["/insights coca-cola-xstock", "/news coca-cola-xstock"]);
@@ -193,7 +203,10 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.deepEqual(Object.keys(params.tools[1]).sort(), ["description", "input_schema", "name"]);
   assert.ok(!("strict" in params.tools[1]));
   assert.equal(params.tools[1].input_schema.additionalProperties, false);
-  assert.deepEqual(params.tools[1].input_schema.properties.items.items.required, ["url", "whyItMatters"]);
+  assert.deepEqual(params.tools[1].input_schema.properties.items.items.required, ["url", "publishedAt", "whyItMatters"]);
+  assert.match(params.system, /Use only pages written in English\./);
+  assert.match(params.system, /Report the publication date of each page/);
+  assert.match(JSON.stringify(params.messages[0].content), /news items in English from the last 30 days/);
   assert.equal(params.tools.length, 2);
   assert.equal(params.messages.length, 1);
   assert.equal(params.messages[0].role, "user");
@@ -215,9 +228,9 @@ test("getNews answers from 3 CoinGecko items with no model call, no key and no b
   const answered = await getNews("coca-cola", deps(client, cg.cgGet));
   assert.deepEqual(answered, {
     items: [
-      { title: "Insight one", url: null, source: "CoinGecko", publishedAt: daysAgo(1), whyItMatters: "What Insight one means.", from: "coingecko" },
-      { title: "Insight two", url: null, source: "CoinGecko", publishedAt: daysAgo(2), whyItMatters: "What Insight two means.", from: "coingecko" },
-      { title: "News one", url: "https://www.kucoin.com/a", source: "Tree News", publishedAt: daysAgo(3), whyItMatters: null, from: "coingecko" },
+      { title: "Insight one", url: null, source: "CoinGecko", publishedAt: daysAgo(1), image: null, whyItMatters: "What Insight one means.", from: "coingecko" },
+      { title: "Insight two", url: null, source: "CoinGecko", publishedAt: daysAgo(2), image: null, whyItMatters: "What Insight two means.", from: "coingecko" },
+      { title: "News one", url: "https://www.kucoin.com/a", source: "Tree News", publishedAt: daysAgo(3), image: "https://assets.coingecko.com/a.png", whyItMatters: null, from: "coingecko" },
     ],
     attribution: ATTRIBUTION,
   });
@@ -285,7 +298,7 @@ test("getNews returns the CoinGecko items when the model is busy or fails, logs 
   });
   const busy = await getNews("starbucks", deps(client, cg.cgGet));
   assert.deepEqual(busy, {
-    items: [{ title: "Starbucks news", url: "https://a.example/sbux", source: "Tree News", publishedAt: daysAgo(1), whyItMatters: null, from: "coingecko" }],
+    items: [{ title: "Starbucks news", url: "https://a.example/sbux", source: "Tree News", publishedAt: daysAgo(1), image: "https://assets.coingecko.com/a.png", whyItMatters: null, from: "coingecko" }],
     attribution: ATTRIBUTION,
   });
   assert.equal(calls.length, 0);
@@ -338,6 +351,29 @@ test("getNews drops a CoinGecko entry without a usable title, date or https link
   assert.deepEqual(await getNews("starbucks", deps(client, cg.cgGet)), { items: [] });
 });
 
+test("getNews keeps the image of a CoinGecko item only when it is an https url on a CoinGecko image host", async () => {
+  const images = [
+    "https://assets.coingecko.com/articles/images/1/large/a.jpg?1",
+    "https://coin-images.coingecko.com/posts/images/2/large/b.png?2",
+    "http://assets.coingecko.com/articles/images/3/large/c.jpg",
+    "https://evil.example/d.jpg",
+    "https://assets.coingecko.com.evil.example/e.jpg",
+    "https://assets.coingecko.com:8443/f.jpg",
+    "https://user@assets.coingecko.com/g.jpg",
+    `https://assets.coingecko.com/${"h".repeat(2048)}`,
+    5,
+    undefined,
+  ];
+  const { client } = fakeClient(answer([], []));
+  const kept: unknown[] = [];
+  for (const [i, image] of images.entries()) {
+    clearCache();
+    const cg = fakeCg({ "/news coca-cola-xstock": [{ ...cgNews(`News ${i}`, `https://a.example/${i}`, 1), image }] });
+    kept.push((await getNews("coca-cola", deps(client, cg.cgGet))).items[0].image);
+  }
+  assert.deepEqual(kept, [images[0], images[1], null, null, null, null, null, null, null, null]);
+});
+
 test("getNews keeps CoinGecko items from the last 30 days, insights first, one per title, newest first", async () => {
   const cg = fakeCg({
     "/insights coca-cola-xstock": [insight("Too old", 31), insight("Insight A", 2), insight("Same Title", 3)],
@@ -373,10 +409,11 @@ test("getNews reads the recorded CoinGecko insights and news answers", async (t)
       url: null,
       source: "CoinGecko",
       publishedAt: "2026-12-01T22:56:27.918Z",
+      image: null,
       whyItMatters: insights[0].description,
       from: "coingecko",
     },
-    { title: news[0].title, url: news[0].url, source: "Tree News", publishedAt: "2026-12-01T22:25:00.000Z", whyItMatters: null, from: "coingecko" },
+    { title: news[0].title, url: news[0].url, source: "Tree News", publishedAt: "2026-12-01T22:25:00.000Z", image: news[0].image, whyItMatters: null, from: "coingecko" },
   ]);
   assert.equal(answered.items[2].from, "web");
   assert.equal(answered.items.length, 3);
@@ -680,22 +717,63 @@ test("getNews drops a url that is not https", async (t) => {
   assert.deepEqual(items.map((item) => item.url), ["https://apnews.com/c"]);
 });
 
-test("getNews takes title, publishedAt and source from the search result, not from the model", async () => {
-  const urls = ["https://www.apnews.com/article/one", "https://news.example.co.uk/two"];
+test("getNews takes title and source from the search result, not from the model, and the date from the result before the report", async () => {
+  const urls = ["https://www.apnews.com/article/one", "https://news.example.co.uk/two", "https://news.example.org/three"];
+  const resultDate = new Date(Date.now() - 4 * DAY_MS).toUTCString();
   const { client } = fakeClient(
     answer(
-      [result(urls[0], "AP title", null), result(urls[1], "Example title", "2 days ago")],
-      urls.map((url) => ({ ...why(url), title: "Model title", source: "evil.example", publishedAt: "2020-01-01" })),
+      [result(urls[0], "AP title", resultDate), result(urls[1], "Example title", "2 days ago"), result(urls[2], "Old title", day(40))],
+      urls.map((url) => ({ ...why(url), title: "Model title", source: "evil.example" })),
     ),
   );
   const { items } = await getNews("coca-cola", deps(client));
   assert.deepEqual(
     items.map(({ title, source, publishedAt }) => ({ title, source, publishedAt })),
     [
-      { title: "AP title", source: "apnews.com", publishedAt: null },
-      { title: "Example title", source: "news.example.co.uk", publishedAt: "2 days ago" },
+      { title: "AP title", source: "apnews.com", publishedAt: new Date(Date.parse(resultDate)).toISOString() },
+      { title: "Example title", source: "news.example.co.uk", publishedAt: dayIso(2) },
     ],
   );
+});
+
+test("getNews keeps a web item only with a date from the last 30 days and at most 1 day ahead, and drops the rest", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 12) });
+  const log = t.mock.method(console, "error", () => {});
+  const dated: Array<[string, unknown]> = [
+    ["thirty-one-days", "2026-11-14"],
+    ["just-over-thirty-days", "2026-11-15T11:59:59Z"],
+    ["two-days-ahead", "2026-12-17T12:00:01Z"],
+    ["words", "2 days ago"],
+    ["empty", ""],
+    ["number", 20261210],
+    ["missing", undefined],
+    ["today", "2026-12-15"],
+    ["thirty-days", "2026-11-15T12:00:00Z"],
+    ["tomorrow", "2026-12-16"],
+  ];
+  const urls = dated.map(([name]) => `https://apnews.com/${name}`);
+  const reports = dated.map(([, publishedAt], i) => ({ url: urls[i], whyItMatters: "It matters.", ...(publishedAt === undefined ? {} : { publishedAt }) }));
+  const { client } = fakeClient(answer(urls.map((url) => result(url)), reports));
+  const { items } = await getNews("coca-cola", deps(client));
+  assert.deepEqual(
+    items.map(({ url, publishedAt }) => ({ url, publishedAt })),
+    [
+      { url: urls[7], publishedAt: "2026-12-15T00:00:00.000Z" },
+      { url: urls[8], publishedAt: "2026-11-15T12:00:00.000Z" },
+      { url: urls[9], publishedAt: "2026-12-16T00:00:00.000Z" },
+    ],
+  );
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 10 reported items, report calls 1"]]);
+});
+
+test("getNews drops a web item whose search result date is too old, even when the report gives a recent date", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 15, 12) });
+  t.mock.method(console, "error", () => {});
+  const urls = ["https://apnews.com/old-result", "https://apnews.com/new-result"];
+  const { client } = fakeClient(answer([result(urls[0], "Old", "October 1, 2026"), result(urls[1], "New", "December 12, 2026")], urls.map(why)));
+  const answered = await getNews("coca-cola", deps(client));
+  assert.deepEqual(answered.items.map((item) => item.url), [urls[1]]);
+  assert.equal(answered.items[0].publishedAt, new Date("December 12, 2026").toISOString());
 });
 
 test("getNews drops a duplicate url and an item with no reason, removes invisible characters and cuts text to 200", async (t) => {
@@ -705,15 +783,15 @@ test("getNews drops a duplicate url and an item with no reason, removes invisibl
   const { client } = fakeClient(
     answer(
       [result(urls[0], "\u202eLine one\u2028 line\u200b two\u0007\u2029", "\u200e2 days ago\n"), result(urls[1], long), result(urls[2])],
-      [why(urls[0]), { url: urls[0], whyItMatters: "Again." }, { url: urls[2], whyItMatters: " \n\t\u200b\u2028 " }, { url: urls[1], whyItMatters: `Grows\r\n${long}` }],
+      [why(urls[0]), { ...why(urls[0]), whyItMatters: "Again." }, { ...why(urls[2]), whyItMatters: " \n\t\u200b\u2028 " }, { ...why(urls[1]), whyItMatters: `Grows\r\n${long}` }],
     ),
   );
   const { items } = await getNews("coca-cola", deps(client));
   assert.deepEqual(
     items.map(({ url, title, publishedAt, whyItMatters }) => ({ url, title, publishedAt, whyItMatters })),
     [
-      { url: urls[0], title: "Line one line two", publishedAt: "2 days ago", whyItMatters: `Why ${urls[0]} matters.` },
-      { url: urls[1], title: "x".repeat(200), publishedAt: "December 9, 2026", whyItMatters: `Grows ${long}`.slice(0, 200) },
+      { url: urls[0], title: "Line one line two", publishedAt: dayIso(2), whyItMatters: `Why ${urls[0]} matters.` },
+      { url: urls[1], title: "x".repeat(200), publishedAt: dayIso(2), whyItMatters: `Grows ${long}`.slice(0, 200) },
     ],
   );
 });
@@ -739,8 +817,8 @@ test("getNews drops a url over 2048 characters and a search result without a str
   assert.deepEqual(
     items.map(({ url, publishedAt }) => ({ url, publishedAt })),
     [
-      { url: longest, publishedAt: "December 9, 2026" },
-      { url: numberAge, publishedAt: null },
+      { url: longest, publishedAt: dayIso(2) },
+      { url: numberAge, publishedAt: dayIso(2) },
     ],
   );
   assert.equal(tooLong.length, 2049);
@@ -749,7 +827,7 @@ test("getNews drops a url over 2048 characters and a search result without a str
 
 test("getNews cuts text by code points, so an emoji at the cut stays whole", async () => {
   const title = `${"x".repeat(199)}\u{1F600}tail`;
-  const { client } = fakeClient(answer([result(URLS[0], title)], [{ url: URLS[0], whyItMatters: title }]));
+  const { client } = fakeClient(answer([result(URLS[0], title)], [{ ...why(URLS[0]), whyItMatters: title }]));
   const [item] = (await getNews("coca-cola", deps(client))).items;
   for (const text of [item.title, item.whyItMatters]) {
     assert.equal(text, `${"x".repeat(199)}\u{1F600}`);
@@ -1046,8 +1124,8 @@ test("GET /api/news/[id] answers 200 with CoinGecko and web items through the re
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(await res.json(), {
     items: [
-      { title: "Coca-Cola insight", url: null, source: "CoinGecko", publishedAt: recent.posted_at, whyItMatters: "What Coca-Cola insight means.", from: "coingecko" },
-      { title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: "December 9, 2026", whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+      { title: "Coca-Cola insight", url: null, source: "CoinGecko", publishedAt: recent.posted_at, image: null, whyItMatters: "What Coca-Cola insight means.", from: "coingecko" },
+      { title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
     ],
     attribution: ATTRIBUTION,
   });

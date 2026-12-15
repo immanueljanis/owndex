@@ -625,19 +625,31 @@ test("brandAnswers puts a brand that no version can trade at level 0 whatever it
   assert.deepEqual(answers.easy, { level: 0, reserveUsd: null });
 });
 
-test("brandAnswers gives the holders, their change over 7 days and the perps volume", () => {
-  assert.deepEqual(brandAnswers(brandData()).people, { holders: 7278, holdersChange7d: -73, perpsVolume24hUsd: 2200000 });
+test("brandAnswers gives the holders, their change over 7 days, the perps volume and the open interest", () => {
+  assert.deepEqual(brandAnswers(brandData()).people, { holders: 7278, holdersChange7d: -73, perpsVolume24hUsd: 2200000, perpsOpenInterestUsd: 9000000 });
+});
+
+test("brandAnswers: an open interest must be above 0", () => {
+  const interest = (perpsOpenInterestUsd: number | null) => brandAnswers(brandData({ people: { holders: 1, holders7dAgo: 1, perpsVolume24hUsd: 1, perpsOpenInterestUsd } })).people.perpsOpenInterestUsd;
+  assert.deepEqual([interest(5), interest(0), interest(-3), interest(null)], [5, null, null, null]);
+});
+
+test("brandAnswers counts the token versions and lists their issuers once, most liquid version first", () => {
+  const version = (issuer: string, mint: string) => ({ coinId: mint, issuer, mint, decimals: 8, priceUsd: 1, reserveUsd: 1, volume24hUsd: 0, tradable: true });
+  const versions = [version("xStocks", "a"), version("Ondo", "b"), version("xStocks", "c"), version("Backpack Securities", "d")];
+  assert.deepEqual(brandAnswers(brandData({ versions })).versions, { count: 4, issuers: ["xStocks", "Ondo", "Backpack Securities"] });
+  assert.deepEqual(brandAnswers(brandData()).versions, { count: 0, issuers: [] });
 });
 
 test("brandAnswers: the holder change needs a holder and a count 7 days back, and a perps volume must be above 0", () => {
   const people = (holders: number | null, holders7dAgo: number | null, perpsVolume24hUsd: number | null = null) =>
     brandAnswers(brandData({ people: { holders, holders7dAgo, perpsVolume24hUsd, perpsOpenInterestUsd: 5 } })).people;
-  assert.deepEqual(people(120, 100), { holders: 120, holdersChange7d: 20, perpsVolume24hUsd: null });
-  assert.deepEqual(people(100, 100), { holders: 100, holdersChange7d: 0, perpsVolume24hUsd: null });
-  assert.deepEqual(people(1, null), { holders: 1, holdersChange7d: null, perpsVolume24hUsd: null });
-  assert.deepEqual(people(0, 4), { holders: 0, holdersChange7d: null, perpsVolume24hUsd: null });
-  assert.deepEqual(people(null, null, 0), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null });
-  assert.deepEqual(people(NaN, 5, NaN), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null });
+  assert.deepEqual(people(120, 100), { holders: 120, holdersChange7d: 20, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
+  assert.deepEqual(people(100, 100), { holders: 100, holdersChange7d: 0, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
+  assert.deepEqual(people(1, null), { holders: 1, holdersChange7d: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
+  assert.deepEqual(people(0, 4), { holders: 0, holdersChange7d: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
+  assert.deepEqual(people(null, null, 0), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
+  assert.deepEqual(people(NaN, 5, NaN), { holders: null, holdersChange7d: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: 5 });
 });
 
 test("brandResponse adds the answers and the buy limits to the brand data and changes nothing else", () => {

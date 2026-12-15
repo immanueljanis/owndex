@@ -53,14 +53,17 @@ export type BrandData = {
  * least the stake. It is null when the chart gives no start price above 0 or no finite price now.
  * `easy`: the liquidity level from 0 (nothing to trade) to 3 (easy), and the USD ready to trade on Solana. A brand that no version
  * can trade is level 0 whatever its pool. `reserveUsd` is null at level 0.
- * `people`: the holders on Solana, the change in holders over 7 days, and the 24 hour perps volume in USD. `holdersChange7d` is
- * null without a holder or without a count 7 days back. `perpsVolume24hUsd` is null unless it is above 0.
+ * `people`: the holders on Solana, the change in holders over 7 days, and the 24 hour perps volume and open interest in USD.
+ * `holdersChange7d` is null without a holder or without a count 7 days back. `perpsVolume24hUsd` and `perpsOpenInterestUsd` are
+ * null unless they are above 0.
+ * `versions`: the number of Solana token versions and their issuers without repeats, most liquid version first.
  */
 export type BrandAnswers = {
   change: { day: number | null; week: number | null; year: { pct: number; sinceTs: number | null } | null };
   ifBought: { stakeUsd: number; valueUsd: number; up: boolean; sinceTs: number | null } | null;
   easy: { level: 0 | 1 | 2 | 3; reserveUsd: number | null };
-  people: { holders: number | null; holdersChange7d: number | null; perpsVolume24hUsd: number | null };
+  people: { holders: number | null; holdersChange7d: number | null; perpsVolume24hUsd: number | null; perpsOpenInterestUsd: number | null };
+  versions: { count: number; issuers: string[] };
 };
 
 /**
@@ -324,14 +327,18 @@ function ifBoughtAnswer(from: IfBought | null): BrandAnswers["ifBought"] {
   return { stakeUsd: STAKE_USD, valueUsd, up: valueUsd >= STAKE_USD, sinceTs: from.sinceFirstPoint ? from.fromTs : null };
 }
 
+function positive(n: number | null): number | null {
+  return n !== null && n > 0 ? n : null;
+}
+
 function peopleAnswer(people: BrandData["people"]): BrandAnswers["people"] {
   const holders = finite(people.holders);
   const before = finite(people.holders7dAgo);
-  const volume = people.perpsVolume24hUsd;
   return {
     holders,
     holdersChange7d: holders !== null && holders > 0 && before !== null ? holders - before : null,
-    perpsVolume24hUsd: volume !== null && volume > 0 ? volume : null,
+    perpsVolume24hUsd: positive(people.perpsVolume24hUsd),
+    perpsOpenInterestUsd: positive(people.perpsOpenInterestUsd),
   };
 }
 
@@ -344,6 +351,7 @@ export function brandAnswers(brand: BrandData): BrandAnswers {
     ifBought: ifBoughtAnswer(brand.ifBought),
     easy: { level, reserveUsd: level > 0 && reserveUsd > 0 ? reserveUsd : null },
     people: peopleAnswer(brand.people),
+    versions: { count: brand.versions.length, issuers: [...new Set(brand.versions.map((v) => v.issuer))] },
   };
 }
 

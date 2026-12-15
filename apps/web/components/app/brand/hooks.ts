@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BestResult } from "@owndex/core/best.ts";
 import type { BrandResponse } from "@owndex/core/brand.ts";
+import type { CompanyProfile } from "@owndex/core/profile.ts";
 import type { WalletView, Holding } from "@owndex/core/wallet.ts";
 import { api, type ApiError } from "../../../lib/api.ts";
 import { balancesOf } from "../../../lib/trade.ts";
@@ -29,6 +30,24 @@ export function useBrand(id: string): { state: BrandState; retry(): void } {
       setAttempt((n) => n + 1);
     },
   };
+}
+
+/** The company profile: loading, loaded, or `none` after any error, when the page shows the facts without it. */
+export type ProfileState = { status: "loading" } | { status: "ok"; profile: CompanyProfile } | { status: "none" };
+
+/** Loads the company profile of a brand once. Any error gives `none`, because the profile is extra to the page. */
+export function useProfile(id: string): ProfileState {
+  const [state, setState] = useState<ProfileState>({ status: "loading" });
+  useEffect(() => {
+    let live = true;
+    api<CompanyProfile>(`/api/profile/${encodeURIComponent(id)}`).then((r) => {
+      if (live) setState(r.ok ? { status: "ok", profile: r.data } : { status: "none" });
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  return state;
 }
 
 /** Follows `value` after it stays the same for `ms`. The first value passes at once. */

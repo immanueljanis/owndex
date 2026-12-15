@@ -90,3 +90,69 @@ export function peopleOf(name: string, people: BrandAnswers["people"]): PeopleAn
   const traders = perpsVolume24hUsd !== null ? `Traders moved ${shortUsd(perpsVolume24hUsd)} on ${name} bets today.` : null;
   return { holders: line, traders };
 }
+
+/** The sticky offset of the laptop rail under the top bar, and the space it keeps above the lower edge of the viewport, in px. */
+export const RAIL_TOP = 96;
+export const RAIL_GAP = 16;
+
+/**
+ * The sticky `top` of the laptop rail (the order panel and the question box) for a viewport and a rail height in px. A rail
+ * that fits under the top bar sticks there as one unit. A taller rail sticks by its lower edge, so its last part never goes
+ * out of reach and the rail never jumps when it grows, for example when an answer shows.
+ */
+export function railTop(viewportPx: number, railPx: number): number {
+  return Math.min(RAIL_TOP, viewportPx - railPx - RAIL_GAP);
+}
+
+/**
+ * One plain sentence about the brand. `parts` alternates plain text and a figure: each odd index is a figure that the page
+ * shows in bold. `meter` is the 0 to 3 level of the trade meter, on the sentence about buying and selling only.
+ */
+export type Fact = { id: "ifBought" | "holders" | "traders" | "easy" | "versions"; parts: string[]; meter?: 0 | 1 | 2 | 3 };
+
+function listOf(names: string[]): string {
+  return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function holdersFact(people: BrandAnswers["people"]): Fact | null {
+  const { holders, holdersChange7d: diff } = people;
+  if (holders === null) return null;
+  if (holders <= 0) return { id: "holders", parts: ["No one holds it on Solana yet."] };
+  const who = holders === 1 ? "1 person" : `${count(holders)} people`;
+  const verb = holders === 1 ? "holds" : "hold";
+  const week = diff === null ? "." : diff === 0 ? ", the same as a week ago." : `, ${count(Math.abs(diff))} ${diff > 0 ? "more" : "fewer"} than a week ago.`;
+  return { id: "holders", parts: ["", who, ` ${verb} it on Solana${week}`] };
+}
+
+function tradersFact(people: BrandAnswers["people"]): Fact | null {
+  const { perpsVolume24hUsd: volume, perpsOpenInterestUsd: open } = people;
+  if (volume === null && open === null) return null;
+  if (volume === null) return { id: "traders", parts: ["", shortUsd(open), " is riding on open bets about where its price goes."] };
+  const rest = open === null ? [" on bets about where its price goes."] : [" on bets about where its price goes, and ", shortUsd(open), " is still riding on open bets."];
+  return { id: "traders", parts: ["Today traders moved ", shortUsd(volume), ...rest] };
+}
+
+/**
+ * The facts of the brand page in plain sentences, from the answers of `/api/brand/{id}`: what $10 put in a year ago is worth,
+ * the holders and their change over a week, the bets of traders on the price, how easy it is to buy and sell, and the token
+ * versions with their issuers; the line that Owndex picks the best version shows only when a version trades. A fact with no
+ * data is left out. The words "perps", "open interest" and "liquidity" never show.
+ */
+export function factsOf(answers: Pick<BrandAnswers, "ifBought" | "people" | "easy" | "versions">): Fact[] {
+  const facts: Array<Fact | null> = [];
+  const past = answers.ifBought;
+  if (past) {
+    const when = past.sinceTs === null ? "one year ago" : monthYear(past.sinceTs);
+    facts.push({ id: "ifBought", parts: [`$${past.stakeUsd.toLocaleString("en-US")} put in ${when} is worth `, usd(past.valueUsd), " today."] });
+  }
+  facts.push(holdersFact(answers.people), tradersFact(answers.people));
+  const easy = easyOf(answers.easy);
+  facts.push({ id: "easy", parts: ["", easy.title, `. ${easy.detail}`], meter: easy.level });
+  const { count: versions, issuers } = answers.versions;
+  if (versions > 0) {
+    const what = versions === 1 ? "1 token version" : `${versions} token versions`;
+    const pick = versions > 1 && answers.easy.level > 0 ? " Owndex buys the one that gives you the most for your amount." : "";
+    facts.push({ id: "versions", parts: ["It comes as ", what, issuers.length > 0 ? `, from ${listOf(issuers)}.${pick}` : `.${pick}`] });
+  }
+  return facts.filter((fact): fact is Fact => fact !== null);
+}

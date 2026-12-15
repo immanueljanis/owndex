@@ -27,6 +27,9 @@ function recognitionClass(): (new () => Recognition) | null {
 
 const NO_SUBSCRIBE = () => () => {};
 
+/** Questions that the brand data can answer, one tap each, for people who do not know what to ask. */
+const SUGGESTIONS = ["Is it doing well this year?", "What if I had bought a year ago?", "Is it easy to sell later?"];
+
 /** Stops any answer that the browser reads aloud. */
 function stopSpeaking(): void {
   if (typeof speechSynthesis !== "undefined") speechSynthesis.cancel();
@@ -145,9 +148,11 @@ export function AskBox({ id, name }: { id: string; name: string }) {
   }
 
   return (
-    <section className="tr-card ask" aria-labelledby="ask-title">
-      <h2 id="ask-title">Ask about {name}</h2>
-      <p className="ask-sub">Ask in your own words. The answer uses the data on this page.</p>
+    <section className="bp-sec ask" aria-labelledby="ask-title">
+      <div className="bp-sec-head">
+        <h2 id="ask-title">Ask about {name}</h2>
+        <p>Ask in your own words, by text or voice. The answer uses the data on this page.</p>
+      </div>
       <form
         className="ask-form"
         onSubmit={(event) => {
@@ -187,6 +192,23 @@ export function AskBox({ id, name }: { id: string; name: string }) {
           {tooLong ? `Too long: ${length} of ${MAX_QUESTION} characters.` : length > MAX_QUESTION - 100 ? `${length} of ${MAX_QUESTION} characters` : ""}
         </p>
       </form>
+      {!view && !thinking && !listening && (
+        <ul className="ask-try" aria-label="Questions to try">
+          {SUGGESTIONS.map((q) => (
+            <li key={q}>
+              <button
+                type="button"
+                onClick={() => {
+                  setText(q);
+                  void send(q, false);
+                }}
+              >
+                {q}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="ask-out" aria-live="polite">
         {listening && <p className="ask-status">Listening. Ask your question now.</p>}
         {voiceNote && <p className="note ask-note">{voiceNote}</p>}

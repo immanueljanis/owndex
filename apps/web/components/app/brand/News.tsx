@@ -13,39 +13,76 @@ const OUT_ICON = (
   </svg>
 );
 
+/**
+ * The picture of a row: the CoinGecko image through `/api/news-image` when the item has one, else a clean source mark,
+ * the CoinGecko symbol for an insight or the first letter of the source. An image that fails to load falls back to the mark.
+ */
+function Thumb({ row }: { row: NewsRow }) {
+  const [failed, setFailed] = useState(false);
+  if (row.image && !failed) {
+    return (
+      <span className="nw-pic">
+        <img src={row.image} alt="" width={72} height={72} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      </span>
+    );
+  }
+  return (
+    <span className={`nw-pic nw-mark${row.insight ? " cg" : ""}`} aria-hidden="true">
+      {row.insight ? <img src="/coingecko.svg" alt="" width={28} height={28} /> : row.mark}
+    </span>
+  );
+}
+
 /** One item. A linked title covers the whole row as its tap target and opens the source in a new tab. */
 function Row({ row }: { row: NewsRow }) {
   return (
     <li className="nw-item">
-      <h3 className="nw-title">
-        {row.url ? (
-          <a href={row.url} target="_blank" rel="noopener noreferrer">
-            {row.title}
-            {OUT_ICON}
-            <span className="nw-vh"> (opens in a new tab)</span>
-          </a>
-        ) : (
-          row.title
-        )}
-      </h3>
-      {row.why && <p className="nw-why">{row.why}</p>}
-      <p className="nw-meta">
-        {row.web && <span className="nw-web">From the web</span>}
-        <span>{row.source}</span>
-        {row.date && <span className="nw-date">{row.date}</span>}
-      </p>
+      <Thumb row={row} />
+      <div className="nw-body">
+        <p className="nw-meta">
+          <span>{row.source}</span>
+          {row.date && (
+            <time dateTime={row.date.iso} title={row.date.full}>
+              {row.date.text}
+              <span className="nw-vh"> ({row.date.full})</span>
+            </time>
+          )}
+        </p>
+        <h3 className="nw-title">
+          {row.url ? (
+            <a href={row.url} target="_blank" rel="noopener noreferrer">
+              {row.title}
+              {OUT_ICON}
+              <span className="nw-vh"> (opens in a new tab)</span>
+            </a>
+          ) : (
+            row.title
+          )}
+        </h3>
+        {row.why && <p className="nw-why">{row.why}</p>}
+      </div>
     </li>
   );
 }
 
+/** The number of news rows that show before a person asks for more. */
+const FIRST_ROWS = 2;
+
 function Body({ view, name, onRetry }: { view: NewsView | null; name: string; onRetry(): void }) {
+  const [all, setAll] = useState(false);
   if (view === null) {
     return (
       <div role="status">
         <p className="nw-wait">Looking for recent news. This can take a few seconds.</p>
-        <div className="skel nw-sk" />
-        <div className="skel nw-sk" />
-        <div className="skel nw-sk" />
+        {[0, 1].map((i) => (
+          <div key={i} className="nw-sk">
+            <div className="skel nw-sk-pic" />
+            <div className="nw-sk-lines">
+              <div className="skel" />
+              <div className="skel" />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -62,26 +99,38 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       </div>
     );
   }
+  const more = view.rows.length - FIRST_ROWS;
   return (
     <>
-      <ul className="nw-list">
-        {view.rows.map((row, i) => (
+      <ul className="nw-list" id="nw-list">
+        {(all ? view.rows : view.rows.slice(0, FIRST_ROWS)).map((row, i) => (
           <Row key={`${i}-${row.title}`} row={row} />
         ))}
       </ul>
-      {view.credit && (
-        <p className="nw-credit">
-          <CoinGeckoCredit link />
-        </p>
+      {more > 0 && (
+        <button type="button" className="bp-more nw-more" aria-expanded={all} aria-controls="nw-list" onClick={() => setAll(!all)}>
+          {all ? "Show less" : `More news (${more})`}
+        </button>
+      )}
+      {(view.credit || view.rows.some((row) => row.web)) && (
+        <div className="nw-credit">
+          {view.rows.some((row) => row.web) && <p>Web items are found by web search, and their summaries are written with AI.</p>}
+          {view.credit && (
+            <p>
+              <CoinGeckoCredit link />
+            </p>
+          )}
+        </div>
       )}
     </>
   );
 }
 
 /**
- * Up to 3 recent news items about the brand from `/api/news/{id}`. It mounts with the loaded brand, so the news call starts
- * after the brand data and never holds up the order panel. It is the last card of the page, because an answer can take
- * 12 seconds and its height then changes: no other card moves. Every error stays inside this card.
+ * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and an image or a source mark. The
+ * first 2 show, and a "More news" button shows the rest. It mounts with the loaded brand, so the news call starts after the
+ * brand data and never holds up the order panel. An answer can take 12 seconds; the skeleton keeps the height of two rows
+ * meanwhile. Every error stays inside this section.
  */
 export function News({ id, name }: { id: string; name: string }) {
   const [view, setView] = useState<NewsView | null>(null);
@@ -96,8 +145,11 @@ export function News({ id, name }: { id: string; name: string }) {
     };
   }, [id, attempt]);
   return (
-    <section className="tr-card nw" aria-labelledby="nw-title" aria-busy={view === null}>
-      <h2 id="nw-title">In the news</h2>
+    <section className="bp-sec nw" aria-labelledby="nw-title" aria-busy={view === null}>
+      <div className="bp-sec-head">
+        <h2 id="nw-title">In the news</h2>
+        <p>What happened lately, and why it matters to an owner.</p>
+      </div>
       <Body
         view={view}
         name={name}
