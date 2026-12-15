@@ -121,7 +121,7 @@ body.home .logo{color:#fff}
 @media (max-width:900px){.ia-feats{grid-template-columns:1fr}.ia-logos{flex-wrap:wrap;gap:20px;justify-content:center}}
 body.home{background:#fff}
 .ia{padding-bottom:40px}
-.sky{margin:12px 12px 0;border-radius:24px;height:calc(100vh - 24px);max-height:880px}
+.sky{margin:12px 12px 0;border-radius:24px;height:calc(100svh - 24px);max-height:none}
 body.home .nav{top:12px;left:12px;right:12px}
 .ia-logos{display:block;padding:36px 0;overflow:hidden}
 .mq{display:flex;width:max-content;-webkit-mask:linear-gradient(90deg,#0000,#000 10%,#000 90%,#0000);mask:linear-gradient(90deg,#0000,#000 10%,#000 90%,#0000);animation:mq 60s linear infinite}
@@ -187,7 +187,8 @@ body.home .nav{top:12px;left:12px;right:12px}
 @media (max-width:900px){.wl{grid-template-columns:minmax(0,1fr)}.wl-r{padding-left:0}.wl-panel{padding:28px 20px 44px}.wf{display:none}}
 .mp{margin-top:120px}
 .mp-head{text-align:center;max-width:640px;margin:0 auto}
-.mp-head h2{font:500 clamp(34px,3.4vw,48px)/1.1 var(--font-sans),sans-serif;letter-spacing:-.03em;color:#0B1230;margin:0}
+.mp-head h2{font:500 clamp(34px,3.4vw,48px)/1.1 var(--font-sans),sans-serif;letter-spacing:-.03em;color:#0B1230;margin:0;text-wrap:balance}
+@media (max-width:600px){.mp-head h2 br{display:none}}
 .mp-head h2 em{font:400 italic 1.12em/1 var(--font-serif),serif;letter-spacing:-.01em;color:#2F54EB}
 .mp-head p{font-size:15px;line-height:1.6;color:#6A7491;margin:18px auto 0;max-width:520px}
 .mp-stage{position:relative;height:560px;margin-top:40px;border-radius:32px;background:radial-gradient(60% 70% at 50% 45%,#EEF4FF,#FFFFFF00 75%)}
@@ -213,7 +214,7 @@ body.home .nav{top:12px;left:12px;right:12px}
 .mp-item.done i{background:#12A150 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5 9-10'/%3E%3C/svg%3E") center/12px no-repeat;border-color:#12A150}
 .mp-item b{display:block;font:500 13.5px var(--font-sans),sans-serif}
 .mp-item small{font-size:11.5px;color:#6A7491}
-@media (max-width:900px){.mp-stage{height:auto;display:flex;flex-direction:column;gap:16px;padding:16px}.mp-card{position:static;width:auto}}
+@media (max-width:900px){.mp-stage{height:auto;display:flex;flex-wrap:wrap;gap:16px;padding:16px}.mp-stage .mp-card{position:static;width:auto;flex:1 1 300px}}
 @media (min-width:901px){.wl-panel{padding-left:130px}}
 .js .sky-copy>*:not(h1){opacity:0;transform:translateY(18px);filter:blur(6px)}
 .js .h-hero .w{display:inline-block;opacity:0;transform:translateY(60%) rotate(4deg);filter:blur(10px);transform-origin:0 100%}
@@ -288,6 +289,8 @@ body.home .nav{top:12px;left:12px;right:12px}
 .ob-ring.r2{animation:obspin 60s linear infinite}
 @keyframes obspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
 @media (max-width:900px){.ob{display:none}}
+/* Under 1200px the side cards would cover the orbit labels, so they sit below it */
+@media (min-width:901px) and (max-width:1199px){.mp-stage{height:auto;padding:540px 24px 0;display:flex;gap:16px;justify-content:center}.mp-stage .mp-card{position:static;width:auto;flex:0 1 340px}.ob{top:270px;left:50%}}
 .ia-head .wl-eye{margin-bottom:12px}
 :root{--sh-card:0 1px 2px #0B12300A,0 6px 20px -10px #0B123024;--sh-sm:0 1px 2px #0B12300D,0 3px 10px -6px #0B12301F;--bd:1px solid #E8ECF4}
 .mp-card,.mc,.wr,.wf,.ws{box-shadow:var(--sh-card);border:var(--bd)}

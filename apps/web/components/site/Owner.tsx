@@ -54,7 +54,7 @@ export function Owner({ live }: { live: Live }) {
       <div className="mp-head">
         <div className="wl-eye">[ Behind every brand ]</div>
         <h2>
-          Every brand leads back
+          Every brand leads back{" "}
           <br />
           to <em>a company you can own</em>
         </h2>
