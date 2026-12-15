@@ -50,7 +50,7 @@ test("downsample keeps the first and the last value and the cap", () => {
 
 test("sparkPath draws a line from the low to the high value", () => {
   const path = sparkPath([1, 3, 2], 100, 40, 0);
-  assert.deepEqual(path, { line: "M0.0 40.0 L50.0 0.0 L100.0 20.0", area: "M0.0 40.0 L50.0 0.0 L100.0 20.0 L100 40 L0 40 Z" });
+  assert.deepEqual(path, { line: "M0.0 40.0 L50.0 0.0 L100.0 20.0", area: "M0.0 40.0 L50.0 0.0 L100.0 20.0 L100 40 L0 40 Z", end: { x: 100, y: 20 } });
 });
 
 test("sparkPath gives null for a short series and a middle line for a flat one", () => {

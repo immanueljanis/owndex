@@ -1,7 +1,16 @@
 import type { BrandKey } from "./landing-brands.ts";
-import type { BrandData, LiquidityLevel } from "./brand.ts";
+import type { BrandAnswers, BrandData, LiquidityLevel } from "./brand.ts";
 
-/** The numbers of one brand that the landing page shows. All of them come from CoinGecko through `getBrand`. */
+/**
+ * The figures of the brand page answers that need no Jupiter quote: the price changes, what a past stake is worth now, and
+ * what other people do. The landing page words them as the brand page does.
+ */
+export type CardAnswers = Pick<BrandAnswers, "change" | "ifBought" | "people">;
+
+/**
+ * The numbers of one brand that the landing page shows. All of them come from CoinGecko through `getBrand`.
+ * `answers` is optional because a web service may read an API service of an older version, which sends none.
+ */
 export type BrandCard = {
   id: string;
   name: string;
@@ -11,6 +20,7 @@ export type BrandCard = {
   change1yPct: number | null;
   series: number[];
   level: LiquidityLevel;
+  answers?: CardAnswers;
 };
 
 /** The brands of the landing page that show live numbers. A brand that failed to load is null. */
@@ -46,16 +56,17 @@ export function brandCard(data: BrandData): BrandCard | null {
 
 /**
  * Turns a series into the SVG path of a line and of the area under it, inside a `width` by `height` box with `pad` space above and below.
+ * `end` is the last point of the line in box units, for a mark drawn over the chart.
  * Fewer than 2 values give null. A flat series draws a line in the middle.
  */
-export function sparkPath(values: number[], width: number, height: number, pad = 3): { line: string; area: string } | null {
+export function sparkPath(values: number[], width: number, height: number, pad = 3): { line: string; area: string; end: { x: number; y: number } } | null {
   if (values.length < 2) return null;
   const min = Math.min(...values);
   const span = Math.max(...values) - min;
   const step = width / (values.length - 1);
   const y = (v: number) => (span === 0 ? height / 2 : height - pad - ((v - min) / span) * (height - 2 * pad));
   const line = values.map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
-  return { line, area: `${line} L${width} ${height} L0 ${height} Z` };
+  return { line, area: `${line} L${width} ${height} L0 ${height} Z`, end: { x: width, y: y(values[values.length - 1]) } };
 }
 
 const EASE_WORDS: Record<LiquidityLevel, string> = { easy: "Yes", ok: "Mostly", hard: "Not really", none: "No" };
