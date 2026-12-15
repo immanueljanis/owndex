@@ -2,7 +2,7 @@
 
 **Own what you buy.**
 
-Point your phone camera at something you buy. Owndex finds the company behind it, explains its stock in plain words with CoinGecko data, and lets you own a piece of it as a tokenized stock on Solana, paid in USDC.
+Point any camera, on a phone or a laptop, at something you buy. Owndex finds the company behind it, explains its stock in plain words with CoinGecko data, and lets you own a piece of it as a tokenized stock on Solana, paid in USDC.
 
 **Live app:** [owndex.online](https://owndex.online) · **X:** [@owndex](https://x.com/owndex)
 
@@ -94,8 +94,8 @@ The details are in [Deploy](#deploy) and [Security](#security).
 Verified:
 
 - The live site serves real CoinGecko data.
-- DeepSeek brand detection read 4 of 4 test photos in 0.7 to 1.1 s.
-- CI builds both Docker images and runs 1046 tests with a real PostgreSQL.
+- DeepSeek brand detection read 4 of 4 test images in 0.7 to 1.1 s: three drawn test images (a Coca-Cola can, a Starbucks cup, a plain wall) and one product photo.
+- CI builds and starts both Docker images and runs more than 1,000 tests with a real PostgreSQL on each pull request.
 - Every swap order, cap and limit lives in PostgreSQL.
 - The fee wallet pays the network fee. A sponsored order cost the fee wallet 802727 lamports in a mainnet simulation (see [How Solana is used](#how-solana-is-used)).
 
