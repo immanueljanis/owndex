@@ -87,10 +87,11 @@ function BuyBar({ brand }: { brand: BrandResponse }) {
     // Reached once its top clears the dock and the bar (about 220px), and still reached after the page passes it
     const check = () => setPanelShown(panel.getBoundingClientRect().top < window.innerHeight - 220);
     check();
-    window.addEventListener("scroll", check, { passive: true });
+    // Capture catches a scroll of any container, not only the window
+    document.addEventListener("scroll", check, { passive: true, capture: true });
     window.addEventListener("resize", check);
     return () => {
-      window.removeEventListener("scroll", check);
+      document.removeEventListener("scroll", check, { capture: true });
       window.removeEventListener("resize", check);
     };
   }, []);

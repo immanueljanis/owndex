@@ -166,7 +166,8 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .bp-side{order:1}
   .bp-sec.ab,.bp-sec.nw{order:2}
   .bp-sec.ask{order:3}
-  .bp-bar{order:4}
+  /* Right above the panel: past it, the bar scrolls away with the page even if the script misreads the position */
+  .bp-bar{order:1}
 }
 @media (prefers-reduced-motion:reduce){.bp-bar-in{transition:none}}
 
