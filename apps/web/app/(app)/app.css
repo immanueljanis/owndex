@@ -1,8 +1,16 @@
 /*
  * The styles of the app under /app. Every value comes from `app/tokens.css`, the tokens of the landing page.
  * `--sky-2` and `--dn` are the old names of `--blue` and `--down`; the brand page still reads them.
+ * `--sky` is the hero background of the landing: its grid, its sky image at the same size and place, and a shade that keeps
+ * white text above 4.5:1. `--sky-h` is the height of the sky that the shell paints behind the top bar.
  */
-:root{--sky-2:var(--blue);--dn:var(--down)}
+:root{
+  --sky-2:var(--blue);--dn:var(--down);
+  --sky-img:clamp(640px,calc(100vh - 24px),880px);
+  --sky-shade:linear-gradient(180deg,#0A3FA800 15%,#0A3FA873 50%,#0A3FA873 100%);
+  --sky:linear-gradient(#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,var(--sky-shade),#0A5FE0 url("/sky.webp") center top/max(100%,calc(var(--sky-img) * 1.7768)) auto no-repeat;
+  --sky-h:var(--bar);
+}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font:400 15px/1.5 var(--font);color:var(--ink);background:#fff;-webkit-font-smoothing:antialiased}
@@ -13,13 +21,15 @@ input::placeholder{color:var(--ink-3)}
 
 :where(a,button,input,label,summary):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 
-.shell{min-height:100%;display:flex;flex-direction:column;background:var(--surface)}
-.top{position:sticky;top:0;z-index:20;background:#FFFFFFE6;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line-2)}
-.top-in{height:var(--bar);max-width:var(--wrap);margin:0 auto;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.logo{justify-self:start;display:flex;align-items:center;gap:10px;font:600 20px/1 var(--font);letter-spacing:-.01em;color:var(--ink);text-decoration:none}
+.shell{min-height:100%;display:flex;flex-direction:column;background:var(--surface);isolation:isolate}
+.sky{position:absolute;z-index:-1;top:12px;left:12px;right:12px;height:var(--sky-h);border-radius:var(--r-panel);background:var(--sky)}
+.top{position:relative;z-index:2;margin:12px 12px 0;color:#fff}
+.top-in{height:var(--bar);max-width:var(--wrap);margin:0 auto;padding:0 20px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.logo{justify-self:start;display:flex;align-items:center;gap:10px;font:600 20px/1 var(--font);letter-spacing:-.01em;color:#fff;text-decoration:none}
+.top :focus-visible,.band :focus-visible{outline-color:#fff}
 .acct-slot{justify-self:end;min-width:0}
-.acct{height:44px;max-width:100%;padding:0 16px;border-radius:9px;border:1px solid var(--line);background:var(--surface);color:var(--action);display:inline-flex;align-items:center;gap:8px;font:500 14px/1 var(--font);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s var(--ease)}
-.acct:hover{background:var(--soft-2)}
+.acct{height:44px;max-width:100%;padding:0 16px;border-radius:9px;border:1px solid #fff;background:#fff;color:var(--action);display:inline-flex;align-items:center;gap:8px;font:500 14px/1 var(--font);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background .15s var(--ease)}
+.acct:hover{background:#F2F4FA}
 .acct .mono{font-size:13px}
 .acct-dot{width:8px;height:8px;border-radius:50%;background:var(--up);flex:none}
 .acct-dot.warn{background:var(--warn)}
@@ -38,7 +48,7 @@ input::placeholder{color:var(--ink-3)}
 .dock .go svg,.dock .go[aria-current] svg{width:26px;height:26px;stroke:#fff}
 .dock .go:hover .ic{background:var(--action-hover)}
 .dock .go:active .ic{transform:scale(.95)}
-.banner{position:sticky;top:calc(var(--bar) + 8px);z-index:15;width:calc(100% - 36px);max-width:524px;margin:8px auto 0;border-radius:var(--r-btn);padding:10px 12px;font:500 13px var(--font);display:flex;gap:8px;align-items:center}
+.banner{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));z-index:30;transform:translateX(-50%);width:calc(100% - 36px);max-width:524px;border-radius:var(--r-btn);padding:10px 12px;font:500 13px var(--font);display:flex;gap:8px;align-items:center;box-shadow:var(--sh-cta)}
 .banner.off{background:var(--ink);color:#fff}
 
 h1{font:500 30px/1.1 var(--font);letter-spacing:-.03em;margin:8px 0 6px;text-wrap:balance}
@@ -211,9 +221,9 @@ a.tile.scan:hover{border-color:var(--ink-3)}
   .top-in{padding:0 40px;display:grid;grid-template-columns:1fr auto 1fr}
   .main,.legal{max-width:var(--wrap)}
   .dnav{display:flex;align-self:stretch;gap:32px}
-  .dnav a{display:flex;align-items:center;font:500 14px var(--font);color:var(--ink-2);text-decoration:none;box-shadow:inset 0 -2px 0 transparent;transition:color .15s var(--ease),box-shadow .2s var(--ease)}
-  .dnav a:hover{color:var(--ink)}
-  .dnav a[aria-current]{color:var(--ink);box-shadow:inset 0 -2px 0 var(--blue)}
+  .dnav a{display:flex;align-items:center;font:500 14px var(--font);color:#fff;text-decoration-line:underline;text-decoration-thickness:2px;text-decoration-color:transparent;text-underline-offset:9px;transition:text-decoration-color .2s var(--ease)}
+  .dnav a:hover{text-decoration-color:#FFFFFF8C}
+  .dnav a[aria-current]{text-decoration-color:#fff}
   .dnav .ic{display:none}
   .dock,.m-only{display:none}
   .d-only{display:block}
@@ -234,5 +244,5 @@ a.tile.scan:hover{border-color:var(--ink-3)}
   .tiles{grid-template-columns:repeat(4,1fr);gap:14px}
   .legal{padding:18px 40px 20px}
   .sheet{max-width:440px}
-  .banner{width:calc(100% - 80px);max-width:calc(var(--wrap) - 80px)}
+  .banner{bottom:24px}
 }

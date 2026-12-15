@@ -86,15 +86,20 @@ function Account() {
 }
 
 /**
- * The app frame. The top bar has the logo lockup of the landing page, the three places on a wide screen, and the account.
- * On a phone the places move to a bottom bar, with Scan as the large button in the middle. Then come the offline banner,
- * the page and the legal line.
+ * The app frame. The top bar sits on the sky of the landing hero, with the logo lockup, the three places on a wide screen, and
+ * the account. On a phone the places move to a bottom bar, with Scan as the large button in the middle. Then come the offline
+ * banner, which floats at the bottom of the screen, the page and the legal line.
+ *
+ * The sky behind the top bar is as tall as the bar. A page grows it with a `.band` element: the first child of the page root,
+ * with the page title and its short line. The band reaches up behind the top bar, and the next element overlaps its lower edge.
+ * A brand page with a `.bp-hero` gets a taller sky from the shell, and paints its hero on it.
  */
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/app";
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   return (
     <div className="shell">
+      <div className="sky" aria-hidden="true" />
       <header className="top">
         <div className="top-in">
           <Link className="logo" href="/" aria-label="Owndex home">

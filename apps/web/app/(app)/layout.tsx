@@ -15,7 +15,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#FFFFFF",
+  themeColor: "#0A5FE0",
 };
 
 /** Root layout of the web app under /app. The landing page has its own root layout. */
