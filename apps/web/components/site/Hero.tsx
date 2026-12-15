@@ -11,7 +11,7 @@ const HEADLINE = ["Own", "the", "Brands"];
 const STEPS: ReadonlyArray<readonly [string, string, string]> = [
   ["01", "Point any camera", "Open Owndex in the browser and aim the camera at a can, a logo or an app on your screen."],
   ["02", "We scan it", "One frame is enough. Owndex reads the brand and finds the company that owns it."],
-  ["03", "Read the five answers", "Who owns it, how it's doing, and what a year looks like. In plain words, no jargon."],
+  ["03", "See the company", "Who owns it, what it does, and how its stock is doing. In plain words, no jargon."],
   ["04", "Own a piece", "Start with $1 and pay with USDC. The brand lands on your wall."],
   ["05", "It's yours", "You get a plain receipt, and Coca-Cola now sits on your brand wall as a brand you own."],
 ];
@@ -166,7 +166,7 @@ function DonePane({ ko, own }: { ko: BrandCard | null; own: string | null }) {
 /**
  * The blue hero. The words and the actions sit on top, then the scroll story takes over:
  * a camera view comes up (no device frame, because any phone or laptop camera works), scans a Coca-Cola can,
- * shows five answers and an example purchase.
+ * shows the company and an example purchase.
  * The numbers on the floating cards and in the first sheet are live. The purchase sheets are labeled as examples.
  */
 export function Hero({ live }: { live: Live }) {

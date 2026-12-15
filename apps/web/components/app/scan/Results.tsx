@@ -27,7 +27,7 @@ function Retry({ onAgain, againLabel, onFile, findHref }: Actions) {
 
 /**
  * The answer to one photo. The server picks the screen through `kind`. `buyable` and `not-buyable` show the brand card with a
- * link to the 5 answers, `not-buyable` with a "Not buyable on Solana yet" line. `no-stock` and `unknown` show how to try again.
+ * link to the brand page, `not-buyable` with a "Not buyable on Solana yet" line. `no-stock` and `unknown` show how to try again.
  * The heading takes focus so a screen reader reads the answer.
  */
 export function DetectResult({ result: d, ...actions }: { result: DetectResponse } & Actions) {
@@ -59,11 +59,11 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
             </div>
           )}
           {d.kind === "not-buyable" && (
-            <p className="note warn">Not buyable on Solana yet. You can still read the 5 answers about {match.name}.</p>
+            <p className="note warn">Not buyable on Solana yet. You can still see what {match.name} does, its price and its news.</p>
           )}
           <div className="stack res-go">
             <Link className="btn" href={`/app/b/${encodeURIComponent(match.id)}`}>
-              See the 5 answers
+              Open {match.name}
             </Link>
             <button type="button" className="btn line" onClick={actions.onAgain}>
               {actions.againLabel}
