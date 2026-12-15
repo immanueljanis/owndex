@@ -1,14 +1,14 @@
 /*
  * The styles of the app under /app. Every value comes from `app/tokens.css`, the tokens of the landing page.
  * `--sky-2` and `--dn` are the old names of `--blue` and `--down`; the brand page still reads them.
- * `--sky` is the hero background of the landing: its grid, its sky image at the same size and place, and a shade that keeps
+ * `--sky-bg` is the hero background of the landing: its grid, its sky image at the same size and place, and a shade that keeps
  * white text above 4.5:1. `--sky-h` is the height of the sky that the shell paints behind the top bar.
  */
 :root{
   --sky-2:var(--blue);--dn:var(--down);
   --sky-img:clamp(640px,calc(100vh - 24px),880px);
   --sky-shade:linear-gradient(180deg,#0A3FA81F 0%,#0A3FA873 35%,#0A3FA87A 100%);
-  --sky:linear-gradient(#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,var(--sky-shade),#0A5FE0 url("/sky.webp") center top/max(100%,calc(var(--sky-img) * 1.7768)) auto no-repeat;
+  --sky-bg:linear-gradient(#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,var(--sky-shade),#0A5FE0 url("/sky.webp") center top/max(100%,calc(var(--sky-img) * 1.7768)) auto no-repeat;
   --sky-h:var(--bar);
 }
 *{box-sizing:border-box}
@@ -23,7 +23,7 @@ input::placeholder{color:var(--ink-3)}
 
 .shell{min-height:100%;display:flex;flex-direction:column;background:var(--surface);isolation:isolate}
 .shell:has(.bp-hero){--band-bg:transparent;--sky-h:calc(var(--bar) + 300px)}
-.sky{position:absolute;z-index:-1;top:12px;left:12px;right:12px;height:var(--sky-h);border-radius:var(--r-panel);background:var(--sky)}
+.sky{position:absolute;z-index:-1;top:12px;left:12px;right:12px;height:var(--sky-h);border-radius:var(--r-panel);background:var(--sky-bg)}
 .top{position:relative;z-index:2;margin:12px 12px 0;color:#fff}
 .top-in{height:var(--bar);max-width:var(--wrap);margin:0 auto;padding:0 32px;display:flex;align-items:center;justify-content:space-between;gap:16px}
 .logo{justify-self:start;display:flex;align-items:center;gap:10px;font:600 20px/1 var(--font);letter-spacing:-.01em;color:#fff;text-decoration:none}
@@ -90,7 +90,7 @@ h2{font:500 22px/1.15 var(--font);letter-spacing:-.025em;margin:0 0 4px}
 .pg-head{text-align:center;margin-bottom:20px}
 .pg-head .sub{margin-left:auto;margin-right:auto}
 
-.band{margin:calc(-1 * (var(--bar) + var(--pt))) calc(50% - 50vw + 12px) calc(-1 * var(--lap));padding:calc(var(--bar) + var(--pt) + 10px) calc(50vw - 50% - 12px + var(--bx)) calc(var(--lap) + 26px);border-radius:var(--r-panel);background:var(--sky);color:#fff}
+.band{margin:calc(-1 * (var(--bar) + var(--pt))) calc(50% - 50vw + 12px) calc(-1 * var(--lap));padding:calc(var(--bar) + var(--pt) + 10px) calc(50vw - 50% - 12px + var(--bx)) calc(var(--lap) + 26px);border-radius:var(--r-panel);background:var(--sky-bg);color:#fff}
 .band>:last-child{margin-bottom:0}
 .band+*{margin-top:0}
 .band h1,.band h2,.band .sub{text-shadow:0 2px 18px #0A3FA866}
