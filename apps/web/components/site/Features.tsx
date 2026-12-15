@@ -1,32 +1,37 @@
 import { amount, pct, usd } from "../../lib/format.ts";
 import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import type { Live } from "@owndex/core/landing-view.ts";
-import { BRAND, brandHref, logoSrc } from "@owndex/core/landing-brands.ts";
+import { BRAND, brandHref, logoSrc, markSrc } from "@owndex/core/landing-brands.ts";
 import type { CssVars } from "./css.ts";
 import { Spark } from "./Spark.tsx";
 
-const MARQUEE: ReadonlyArray<readonly [string, string]> = [
-  ["cocacola", "Coca-Cola"],
-  ["apple", "Apple"],
-  ["mcdonalds", "McDonald's"],
-  ["nike", "Nike"],
-  ["netflix", "Netflix"],
-  ["starbucks", "Starbucks"],
-  ["spotify", "Spotify"],
-  ["samsung", "Samsung"],
-  ["tesla", "Tesla"],
-  ["google", "Google"],
-  ["meta", "Meta"],
-  ["nvidia", "Nvidia"],
-  ["adidas", "Adidas"],
-  ["toyota", "Toyota"],
-  ["sony", "Sony"],
-  ["visa", "Visa"],
-  ["mastercard", "Mastercard"],
-  ["paypal", "PayPal"],
-  ["airbnb", "Airbnb"],
-  ["uber", "Uber"],
-  ["shopify", "Shopify"],
+/**
+ * The logo row. `word` marks a brand whose official logo is its wordmark: the row draws the wordmark alone, `word` px wide and
+ * about 16 px tall, instead of a 26 px square where a wordmark shrinks to a line. Each width comes from the height of the
+ * wordmark inside its 24-unit Simple Icons box (for example Samsung's is 3.7 units, so it gets more width than Coca-Cola's 7.5).
+ */
+const MARQUEE: ReadonlyArray<{ slug: string; name: string; word?: number }> = [
+  { slug: "cocacola", name: "Coca-Cola", word: 60 },
+  { slug: "apple", name: "Apple" },
+  { slug: "mcdonalds", name: "McDonald's" },
+  { slug: "nike", name: "Nike" },
+  { slug: "netflix", name: "Netflix" },
+  { slug: "starbucks", name: "Starbucks" },
+  { slug: "spotify", name: "Spotify" },
+  { slug: "samsung", name: "Samsung", word: 78 },
+  { slug: "tesla", name: "Tesla" },
+  { slug: "google", name: "Google" },
+  { slug: "meta", name: "Meta" },
+  { slug: "nvidia", name: "Nvidia" },
+  { slug: "adidas", name: "Adidas" },
+  { slug: "toyota", name: "Toyota" },
+  { slug: "sony", name: "Sony", word: 66 },
+  { slug: "visa", name: "Visa", word: 48 },
+  { slug: "mastercard", name: "Mastercard" },
+  { slug: "paypal", name: "PayPal" },
+  { slug: "airbnb", name: "Airbnb" },
+  { slug: "uber", name: "Uber", word: 48 },
+  { slug: "shopify", name: "Shopify" },
 ];
 
 const EXAMPLE_PAY = 5;
@@ -34,10 +39,10 @@ const EXAMPLE_PAY = 5;
 function MarqueeTrack({ hidden }: { hidden?: boolean }) {
   return (
     <div className="mq-track" aria-hidden={hidden || undefined}>
-      {MARQUEE.map(([slug, name]) => (
-        <span className="lg" key={slug}>
-          <img src={logoSrc(slug)} alt="" width={26} height={26} />
-          {name}
+      {MARQUEE.map(({ slug, name, word }) => (
+        <span className={word ? "lg lg-word" : "lg"} key={slug}>
+          <img src={markSrc(slug)} alt="" width={word ?? 26} height={26} style={word ? { width: word } : undefined} />
+          <span className={word ? "vh" : undefined}>{name}</span>
         </span>
       ))}
     </div>

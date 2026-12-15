@@ -25,3 +25,17 @@ export function brandHref(id: string): string {
 export function logoSrc(slug: string, color?: string): string {
   return `/api/logo/${slug}${color ? `?color=${color}` : ""}`;
 }
+
+/**
+ * Brands whose Simple Icons mark is one flat color while the official mark has several: Google's four-color G and the
+ * Mastercard circles. Their official artwork sits in `apps/web/public/logos`.
+ */
+const OWN_MARK: Record<string, string> = { google: "/logos/google.svg", mastercard: "/logos/mastercard.svg" };
+
+/** Simple Icons marks whose CDN color does not show on a white page: Sony's wordmark comes white, its official color is black. */
+const MARK_COLOR: Record<string, string> = { sony: "000000" };
+
+/** The logo address of a brand on the landing page: the official artwork when Simple Icons cannot draw it, else {@link logoSrc}. */
+export function markSrc(slug: string): string {
+  return OWN_MARK[slug] ?? logoSrc(slug, MARK_COLOR[slug]);
+}

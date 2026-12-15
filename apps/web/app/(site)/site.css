@@ -92,7 +92,6 @@ body.home .logo{color:#fff}
 .ia{background:#fff;padding:8px 0 96px}
 .ia .hl{color:#2F6BFF}
 .ia-logos{display:flex;justify-content:space-between;align-items:center;padding:40px 24px;border-bottom:1px solid #EDF0F6}
-.ia-logos span{font:600 14px/1 var(--font-sans),sans-serif;letter-spacing:.14em;color:#646E8A}
 .ia-head{text-align:center;margin:96px auto 56px;max-width:760px}
 .ia-head h2{font:500 clamp(34px,3.6vw,48px)/1.12 var(--font-sans),sans-serif;letter-spacing:-.025em;color:#0B1230;margin:0}
 .ia-head p{color:#6A7491;font-size:15px;line-height:1.6;margin:18px 0 0}
@@ -504,3 +503,5 @@ html:has(body.home){background:#fff}
 .st-src{justify-content:center;margin-top:12px;font-size:12.5px}
 .st-src svg{display:none}
 }
+.lg-word img{height:26px;object-fit:cover}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

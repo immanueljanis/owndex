@@ -5,7 +5,7 @@ import { bubbleReducer, cardKind, NO_BUBBLE, place, shownCard, type Float } from
 import { pct, usd } from "../../lib/format.ts";
 import type { BrandCard, Live } from "@owndex/core/landing-view.ts";
 import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
-import { BRAND, brandHref, logoSrc, type BrandKey } from "@owndex/core/landing-brands.ts";
+import { BRAND, brandHref, markSrc, type BrandKey } from "@owndex/core/landing-brands.ts";
 import type { CssVars } from "./css.ts";
 import { Spark } from "./Spark.tsx";
 
@@ -130,7 +130,7 @@ export function Bubbles({ live }: { live: Live }) {
               aria-controls={`fc-${f.slug}`}
               onClick={() => dispatch({ type: "click", slug: f.slug })}
             >
-              <img src={logoSrc(f.slug)} alt="" width={f.size} height={f.size} />
+              <img src={markSrc(f.slug)} alt="" width={f.size} height={f.size} />
             </button>
             <Card f={f} card={live[f.key]} id={`fc-${f.slug}`} />
           </div>
