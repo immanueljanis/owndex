@@ -1,11 +1,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { DEFAULT_MODEL } from "../lib/ai.ts";
-import { getBrand } from "../lib/brand.ts";
-import { detectBrand, handleDetect, type DetectImage } from "../lib/detect.ts";
-import { optionalEnv } from "../lib/env.ts";
-import { AppError } from "../lib/http.ts";
-import { loadRwaList } from "../lib/rwa.ts";
+import { DEFAULT_MODEL } from "@owndex/core/ai.ts";
+import { getBrand } from "@owndex/core/brand.ts";
+import { detectBrand, handleDetect, type DetectImage } from "@owndex/core/detect.ts";
+import { optionalEnv } from "@owndex/core/env.ts";
+import { AppError } from "@owndex/core/http.ts";
+import { loadRwaList } from "@owndex/core/rwa.ts";
 
 const MEDIA_TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
 

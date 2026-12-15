@@ -1,0 +1,8 @@
+{
+  "name": "@owndex/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@owndex/core": "0.1.0"
+  }
+}

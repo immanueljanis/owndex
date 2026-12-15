@@ -3,13 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "start:api": "node --conditions=react-server server/main.ts",
-    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\" \"server/**/*.test.ts\" \"scripts/**/*.test.ts\"",
-    "check": "npm test && next build && node scripts/check-secrets.ts"
+    "dev": "node --env-file-if-exists=.env node_modules/next/dist/bin/next dev apps/web",
+    "build": "node --env-file-if-exists=.env node_modules/next/dist/bin/next build apps/web",
+    "start": "node --env-file-if-exists=.env node_modules/next/dist/bin/next start apps/web",
+    "start:api": "node --conditions=react-server apps/api/main.ts",
+    "test": "node --conditions=react-server --test \"packages/core/**/*.test.ts\" \"apps/api/**/*.test.ts\" \"apps/web/lib/**/*.test.ts\" \"apps/web/proxy.test.ts\" \"scripts/**/*.test.ts\"",
+    "check": "npm test && npm run build && node scripts/check-secrets.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.18.0",
