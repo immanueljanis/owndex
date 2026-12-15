@@ -290,6 +290,8 @@ body.home .nav{top:12px;left:12px;right:12px}
 @keyframes obspin{to{transform:translate(-50%,-50%) rotate(360deg)}}
 @media (max-width:900px){.ob{display:none}}
 /* Under 1200px the side cards would cover the orbit labels, so they sit below it */
+/* Orbit centered under the heading; the cards sit level with its middle and overlap the outer ring a little */
+@media (min-width:1200px){.mp-stage{display:grid;grid-template-columns:1fr 440px 1fr;align-items:center}.mp-stage .mp-card{position:relative;left:auto;right:auto;bottom:auto;width:330px}.mp-conv{grid-column:1;justify-self:end}.mp-week{grid-column:3;justify-self:start}.ob{left:50%}}
 @media (min-width:901px) and (max-width:1199px){.mp-stage{height:auto;padding:540px 24px 0;display:flex;gap:16px;justify-content:center}.mp-stage .mp-card{position:static;width:auto;flex:0 1 340px}.ob{top:270px;left:50%}}
 .ia-head .wl-eye{margin-bottom:12px}
 :root{--sh-card:0 1px 2px #0B12300A,0 6px 20px -10px #0B123024;--sh-sm:0 1px 2px #0B12300D,0 3px 10px -6px #0B12301F;--bd:1px solid #E8ECF4}
