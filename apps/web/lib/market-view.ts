@@ -56,6 +56,19 @@ export function issuerSize(issuer: IssuerCard): string | null {
  * The products of a profile. A profile cached before products existed has only `knownFor` names: each becomes a product with
  * no line and no logo, so it still shows.
  */
+/**
+ * The logo slug of each "Known for" product, in order, or null. A slug shows once: a later product with the same slug, for
+ * example a product that uses the company's own mark, shows no logo, so the same logo never repeats in one row.
+ */
+export function knownForLogos(products: ProfileProduct[]): (string | null)[] {
+  const seen = new Set<string>();
+  return products.map(({ slug }) => {
+    if (!slug || seen.has(slug)) return null;
+    seen.add(slug);
+    return slug;
+  });
+}
+
 export function productsOf(profile: Pick<CompanyProfile, "knownFor"> & { products?: ProfileProduct[] }): ProfileProduct[] {
   return Array.isArray(profile.products) ? profile.products : profile.knownFor.map((name) => ({ name, about: null, slug: null }));
 }

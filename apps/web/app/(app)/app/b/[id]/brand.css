@@ -127,6 +127,8 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 
 .ab-tags li{flex:none;display:flex}
 .ab-chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font:500 13.5px var(--font-sans);color:var(--ink);white-space:nowrap}
+.ab-mark{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft)}
+.ab-mark img{width:14px;height:14px;object-fit:contain}
 .ab-dl{margin:10px 0 0;display:grid;gap:12px}
 .ab-dl div{display:grid;gap:2px}
 .ab-dl dt{font-size:13px;color:var(--ink-2)}

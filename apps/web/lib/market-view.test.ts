@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { MarketView, VersionMarket } from "@owndex/core/market.ts";
-import {
-  boughtVersion,
+import { boughtVersion,
   easeTile,
   holdingLine,
   issuerSize,
@@ -10,8 +9,7 @@ import {
   pastTile,
   productsOf,
   rangeView,
-  yearChange,
-} from "./market-view.ts";
+  yearChange, knownForLogos } from "./market-view.ts";
 
 const SEP_2025 = Date.UTC(2025, 8, 29);
 const JUL_2025 = Date.UTC(2025, 6, 9);
@@ -124,4 +122,10 @@ test("moreRows lists the holders, the traders today, the money in the tokens, th
   assert.deepEqual(moreRows({ ...people, perpsVolume24hUsd: null, perpsOpenInterestUsd: null }, { ...held, price: bare.price }, null), [
     { label: "Holders on Solana", value: "44,110", tip: "Adds up 2 versions on Solana, so one wallet that holds two of them counts twice." },
   ]);
+});
+
+test("knownForLogos keeps the order, shows each slug once, and gives null without a slug", () => {
+  const p = (name: string, slug: string | null) => ({ name, about: null, slug });
+  assert.deepEqual(knownForLogos([p("Facebook", "facebook"), p("Quest", "meta"), p("Threads", null), p("Meta AI", "meta")]), ["facebook", "meta", null, null]);
+  assert.deepEqual(knownForLogos([]), []);
 });

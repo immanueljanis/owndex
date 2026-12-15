@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import type { ProfileProduct } from "@owndex/core/profile.ts";
-import { productsOf } from "../../../lib/market-view.ts";
+import { knownForLogos, productsOf } from "../../../lib/market-view.ts";
 import type { ProfileState } from "./hooks.ts";
 import { Tip } from "./Tip.tsx";
 
@@ -47,9 +47,26 @@ function Lead({ text, money }: { text: string; money: string | null }) {
   );
 }
 
-/** One "Known for" chip with the product name. A product with a line shows it on hover, focus or tap. */
-function Product({ product }: { product: ProfileProduct }) {
-  return <li>{product.about ? <Tip tip={product.about} className="ab-chip">{product.name}</Tip> : <span className="ab-chip">{product.name}</span>}</li>;
+/** The logo of a product through `/api/logo/{slug}`. It shows nothing when there is no slug or the logo does not load. */
+function Mark({ slug }: { slug: string | null }) {
+  const [failed, setFailed] = useState(false);
+  if (!slug || failed) return null;
+  return (
+    <span className="ab-mark" aria-hidden="true">
+      <img src={`/api/logo/${slug}`} alt="" width={14} height={14} onError={() => setFailed(true)} />
+    </span>
+  );
+}
+
+/** One "Known for" chip: the logo when there is one, and the name. A product with a line shows it on hover, focus or tap. */
+function Product({ product, logo }: { product: ProfileProduct; logo: string | null }) {
+  const content = (
+    <>
+      <Mark slug={logo} />
+      {product.name}
+    </>
+  );
+  return <li>{product.about ? <Tip tip={product.about} className="ab-chip">{content}</Tip> : <span className="ab-chip">{content}</span>}</li>;
 }
 
 /**
@@ -69,6 +86,7 @@ function Profile({ state }: { state: ProfileState }) {
   }
   const { whatItDoes, howItMakesMoney } = state.data;
   const products = productsOf(state.data);
+  const logos = knownForLogos(products);
   return (
     <div className="ab-profile">
       <Lead text={whatItDoes} money={howItMakesMoney} />
@@ -76,8 +94,8 @@ function Profile({ state }: { state: ProfileState }) {
         <div className="ab-known">
           <h3 className="ab-k">Known for</h3>
           <ul className="ab-tags">
-            {products.map((product) => (
-              <Product key={product.name} product={product} />
+            {products.map((product, i) => (
+              <Product key={product.name} product={product} logo={logos[i]} />
             ))}
           </ul>
         </div>
