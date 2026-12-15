@@ -1,13 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { mono, sans } from "../fonts.ts";
+import { siteMeta } from "../meta.ts";
 import { serif } from "./fonts.ts";
 import "./site.css";
 
-export const metadata: Metadata = {
-  title: "Owndex: own what you buy",
-  description: "Point your camera at a brand you buy, see the company behind it, and own a piece of its stock from $1.",
-};
+export const metadata: Metadata = siteMeta();
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -27,6 +25,8 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
     <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`} suppressHydrationWarning>
       <body className="home">
         <script dangerouslySetInnerHTML={{ __html: MARK_JS_CLASS }} />
+        {/* The hero sky is a CSS background, found late without this hint, and it is the LCP on a phone */}
+        <link rel="preload" as="image" href="/sky.webp" fetchPriority="high" />
         {children}
       </body>
     </html>

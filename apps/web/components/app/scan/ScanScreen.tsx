@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect } from "react";
 import { fileBase64 } from "../../../lib/photo.ts";
 import { CAMERA_COPY } from "../../../lib/scan.ts";
@@ -138,9 +137,6 @@ export function ScanScreen() {
                     Use a photo
                   </PhotoButton>
                 </div>
-                <Link className="link" href={FIND}>
-                  No camera? Try a name →
-                </Link>
               </>
             )}
           </div>

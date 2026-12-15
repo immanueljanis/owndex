@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import type { ProfileProduct } from "@owndex/core/profile.ts";
-import { productsOf } from "../../../lib/market-view.ts";
+import { knownForLogos, productsOf } from "../../../lib/market-view.ts";
 import type { ProfileState } from "./hooks.ts";
 import { Tip } from "./Tip.tsx";
 
@@ -47,25 +47,22 @@ function Lead({ text, money }: { text: string; money: string | null }) {
   );
 }
 
-/** The logo of a product through `/api/logo/{slug}`, or its first letter when it has no slug or the logo does not load. */
-function Mark({ product }: { product: ProfileProduct }) {
+/** The logo of a product through `/api/logo/{slug}`. It shows nothing when there is no slug or the logo does not load. */
+function Mark({ slug }: { slug: string | null }) {
   const [failed, setFailed] = useState(false);
+  if (!slug || failed) return null;
   return (
     <span className="ab-mark" aria-hidden="true">
-      {product.slug && !failed ? (
-        <img src={`/api/logo/${product.slug}`} alt="" width={16} height={16} onError={() => setFailed(true)} />
-      ) : (
-        product.name.charAt(0).toUpperCase()
-      )}
+      <img src={`/api/logo/${slug}`} alt="" width={14} height={14} onError={() => setFailed(true)} />
     </span>
   );
 }
 
-/** One "Known for" chip: the logo and the name. A product with a line shows it on hover, focus or tap. */
-function Product({ product }: { product: ProfileProduct }) {
+/** One "Known for" chip: the logo when there is one, and the name. A product with a line shows it on hover, focus or tap. */
+function Product({ product, logo }: { product: ProfileProduct; logo: string | null }) {
   const content = (
     <>
-      <Mark product={product} />
+      <Mark slug={logo} />
       {product.name}
     </>
   );
@@ -74,7 +71,7 @@ function Product({ product }: { product: ProfileProduct }) {
 
 /**
  * The profile of the company from `/api/profile/{id}`: a skeleton while it loads, and nothing when it fails. The sector
- * shows in the page head, so it is not repeated here. The "Known for" chips sit on one line, which scrolls sideways on a phone.
+ * shows in the page head, so it is not repeated here. The "Known for" chips wrap, so every product shows on a phone.
  */
 function Profile({ state }: { state: ProfileState }) {
   if (state.status === "none") return null;
@@ -89,6 +86,7 @@ function Profile({ state }: { state: ProfileState }) {
   }
   const { whatItDoes, howItMakesMoney } = state.data;
   const products = productsOf(state.data);
+  const logos = knownForLogos(products);
   return (
     <div className="ab-profile">
       <Lead text={whatItDoes} money={howItMakesMoney} />
@@ -96,13 +94,13 @@ function Profile({ state }: { state: ProfileState }) {
         <div className="ab-known">
           <h3 className="ab-k">Known for</h3>
           <ul className="ab-tags">
-            {products.map((product) => (
-              <Product key={product.name} product={product} />
+            {products.map((product, i) => (
+              <Product key={product.name} product={product} logo={logos[i]} />
             ))}
           </ul>
         </div>
       )}
-      <p className="ab-ai">Summary made with AI. Not investment advice.</p>
+      <p className="ab-ai">Summary by Owndex.</p>
     </div>
   );
 }

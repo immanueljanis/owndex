@@ -55,7 +55,7 @@
 .shutter:focus-visible{outline:3px solid #fff;outline-offset:4px}
 
 .way{position:relative;text-decoration:none;color:inherit;cursor:pointer;transition:background .15s var(--ease)}
-.way:hover{background:var(--line-2)}
+@media (hover:hover){.way:hover{background:var(--line-2)}}
 .way:focus-within{outline:2px solid var(--blue);outline-offset:2px}
 .way[aria-disabled]{opacity:.5;cursor:not-allowed}
 .way.wide{width:100%;margin-top:14px}
@@ -65,16 +65,16 @@
 .link.back{text-align:left;padding:12px 0}
 
 .find-k{margin-top:22px}
-.find-out .note{margin-top:12px}
+.find-out .note{margin-top:12px;overflow-wrap:anywhere}
 .find-busy{margin-top:12px}
 .sample{transition:border-color .15s var(--ease)}
 .sample span{white-space:nowrap}
-.sample:hover{border-color:var(--ink)}
+@media (hover:hover){.sample:hover{border-color:var(--ink)}}
 .sample:disabled{opacity:.5;cursor:not-allowed}
 .side .sub{margin-bottom:14px}
 .res-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}
 .res-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 14px 6px 8px;border:1px solid var(--line);border-radius:var(--r-card);text-decoration:none;color:var(--ink);transition:border-color .15s var(--ease)}
-.res-row:hover{border-color:var(--ink)}
+@media (hover:hover){.res-row:hover{border-color:var(--ink)}}
 .res-t{display:flex;flex-direction:column;line-height:1.2;min-width:0}
 .res-t b{font-weight:500}
 .res-t small{font-size:12.5px;color:var(--ink-3)}

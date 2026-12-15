@@ -54,17 +54,17 @@ export function Owner({ live }: { live: Live }) {
       <div className="mp-head">
         <div className="wl-eye">[ Behind every brand ]</div>
         <h2>
-          Every brand leads back
+          Every brand leads back{" "}
           <br />
           to <em>a company you can own</em>
         </h2>
-        <p>Instagram is Meta. YouTube is Google. Your morning coffee might be a company you have never heard of. We trace it for you.</p>
+        <p>Instagram is Meta. YouTube is Google. Owndex finds the owner for you.</p>
       </div>
       <div className="mp-stage">
         <Orbit />
         <div className="mp-card mp-conv">
           <div className="mp-t">Who owns it?</div>
-          <div className="mp-s">Type a brand. We find who owns it.</div>
+          <div className="mp-s">Type a brand, see the owner.</div>
           <div className="mp-f">
             <span className="mp-fk">Brand</span>
             <div className="mp-fv">

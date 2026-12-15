@@ -7,7 +7,6 @@ import type { ApiError } from "../../../lib/api.ts";
 import { RAIL_TOP, railTop } from "../../../lib/brand-view.ts";
 import { boughtVersion } from "../../../lib/market-view.ts";
 import { checkAmount } from "../../../lib/order-view.ts";
-import { usd } from "../../../lib/format.ts";
 import { addScan } from "../../../lib/scans.ts";
 import { useWallet } from "../../../lib/wallet.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
@@ -76,19 +75,43 @@ function Head({ brand, profile }: { brand: BrandResponse; profile: ProfileState 
 }
 
 /**
- * On a phone, the buy action stays one tap away: a bar above the tabs that jumps to the order panel and sits on top of
- * it once the page reaches it. It shows only for a brand that a version can trade.
+ * On a phone, the buy action stays one tap away until the page reaches the order panel: a bar above the tabs that scrolls
+ * down to it. It hides once the panel is on screen or above it, so the two never stack and the bar never sends a person back
+ * up. It shows only for a brand that a version can trade.
+ * The order panel counts as reached once its top clears the dock and the bar (about 220px), and it stays reached after the page
+ * passes it. The scroll listener uses capture, so it catches a scroll of any container, not only the window.
  */
 function BuyBar({ brand }: { brand: BrandResponse }) {
+  const [panelShown, setPanelShown] = useState(false);
+  useEffect(() => {
+    const panel = document.getElementById("own");
+    if (!panel) return;
+    const check = () => setPanelShown(panel.getBoundingClientRect().top < window.innerHeight - 220);
+    check();
+    document.addEventListener("scroll", check, { passive: true, capture: true });
+    window.addEventListener("resize", check);
+    return () => {
+      document.removeEventListener("scroll", check, { capture: true });
+      window.removeEventListener("resize", check);
+    };
+  }, []);
   if (!brand.tradable) return null;
   return (
-    <div className="bp-bar">
+    <div className={`bp-bar${panelShown ? " off" : ""}`} inert={panelShown}>
       <div className="bp-bar-in">
         <span className="bp-bar-px">
-          <b>{usd(brand.price.usd)}</b>
-          <span>per share, from ${brand.order.minUsd}</span>
+          <b>From ${brand.order.minUsd}</b>
+          <span>We pay the network fee</span>
         </span>
-        <a className="bp-bar-go" href="#own">
+        <a
+          className="bp-bar-go"
+          href="#own"
+          onClick={(event) => {
+            event.preventDefault();
+            const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            document.getElementById("own")?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+          }}
+        >
           Own a piece
         </a>
       </div>
@@ -153,8 +176,8 @@ function Loaded({ brand }: { brand: BrandResponse }) {
  * The page of one brand, read as market intelligence: the name and the price on the sky band, the one-year line with its
  * range and changes in the first card over the lower edge of the band, then the brand at a glance in four small figures,
  * what a person owns after a buy, what the company is, then the news and the question box, so a person buys with understanding. On a laptop the order panel and the question box share the
- * right rail, which starts over the band and sticks as one unit. On a phone the rail has no box of its own: the question
- * box follows the news and the order panel comes last, where a bar keeps the buy action one tap away.
+ * right rail, which starts over the band and sticks as one unit. On a phone the main column and the rail have no boxes of
+ * their own, so CSS order puts the order panel right after what you own and the question box last.
  * It loads the brand, shows a skeleton, a not-found message or a retry message, and saves the brand to the scan history once it loads.
  */
 export function BrandView({ id }: { id: string }) {

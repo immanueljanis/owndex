@@ -11,8 +11,8 @@ export type NewsDate = { text: string; full: string; iso: string };
 /**
  * One news row of the brand page. `url` is null for a CoinGecko insight, which has no link, and for any link that is not
  * http or https. `date` is null when the date does not parse, and the row then shows no date. `image` is the same-origin
- * `/api/news-image` path of a CoinGecko image, or null; a row without an image shows its source mark: the CoinGecko symbol
- * for an insight (`insight`), else `mark`, the first letter or digit of the source.
+ * `/api/news-image` path of the item image (CoinGecko, or the share image of a web page), or null; a row without an image
+ * shows the CoinGecko symbol for an insight (`insight`), else no picture.
  */
 export type NewsRow = {
   title: string;
@@ -23,7 +23,6 @@ export type NewsRow = {
   web: boolean;
   insight: boolean;
   image: string | null;
-  mark: string;
 };
 
 /**
@@ -61,10 +60,28 @@ function dateOf(item: NewsItem, now: number): NewsDate | null {
   return { text: relativeDay(ms, now), full, iso: new Date(ms).toISOString() };
 }
 
+/**
+ * Some feeds repeat the headline after the source, as in "Title By Investing.com - Title". The repeat is dropped only when
+ * the part after the dash starts like the part before the source. A site name at the end ("Title | The Motley Fool", or
+ * "Title - Yonhap Infomax" when a word of it is in `source`, the host) goes too, since the row shows the source already.
+ */
+export function cleanTitle(title: string, source = ""): string {
+  const m = /^(.+?)\s+By\s+[^-]{1,40}?\s+-\s+(.+)$/.exec(title.trim());
+  if (m) {
+    const head = m[1].trim();
+    if (m[2].toLowerCase().startsWith(head.slice(0, 24).toLowerCase())) return head;
+  }
+  const tail = /^(.{20,}?)\s+(\||-|–|—)\s+([^|–—-]{2,40})$/.exec(title.trim());
+  if (!tail) return title;
+  const host = source.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const words = tail[3].toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+  return tail[2] === "|" || words.some((w) => host.includes(w)) ? tail[1].trim() : title;
+}
+
 function rowOf(item: NewsItem, now: number): NewsRow {
   const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
   return {
-    title: item.title,
+    title: cleanTitle(item.title, item.source),
     url,
     source: item.source,
     date: dateOf(item, now),
@@ -72,7 +89,6 @@ function rowOf(item: NewsItem, now: number): NewsRow {
     web: item.from === "web",
     insight: item.from === "coingecko" && item.url === null,
     image: item.image ? `/api/news-image?url=${encodeURIComponent(item.image)}` : null,
-    mark: (/[\p{L}\p{N}]/u.exec(item.source)?.[0] ?? "N").toUpperCase(),
   };
 }
 

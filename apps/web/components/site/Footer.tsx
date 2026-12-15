@@ -21,20 +21,20 @@ export function Footer() {
         </div>
         <nav className="ft2-cols" aria-label="Footer">
           <div>
-            <h4>Product</h4>
+            <h2>Product</h2>
             <a href="/app">Scan a brand</a>
             <a href="/app">Own from $1</a>
             <a href="/app/wall">My brands</a>
           </div>
           <div>
-            <h4>Brands</h4>
+            <h2>Brands</h2>
             <a href={brandHref(BRAND.ko)}>Coca-Cola</a>
             <a href={brandHref(BRAND.aapl)}>Apple</a>
             <a href={brandHref(BRAND.mcd)}>McDonald&apos;s</a>
             <a href={brandHref(BRAND.sbux)}>Starbucks</a>
           </div>
           <div>
-            <h4>Learn</h4>
+            <h2>Learn</h2>
             <a href="#how">How it works</a>
             <a href="#answers">Know the company</a>
           </div>
@@ -42,7 +42,7 @@ export function Footer() {
       </div>
       <div className="ft2-bot">
         <span>© 2026 Owndex</span>
-        <span>Not investment advice. Stock tokens are issued by third parties.</span>
+        <span>Stock tokens are issued by third parties.</span>
         <span className="ft2-cg">
           <CoinGeckoCredit link />
         </span>

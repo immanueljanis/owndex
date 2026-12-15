@@ -4,8 +4,7 @@ import { useId, useState, type PointerEvent, type ReactNode } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import { CHART_H, CHART_W, chartOf, nearestPoint, shortDate, type ChartPoint } from "../../../lib/chart.ts";
 import { pct, usd } from "../../../lib/format.ts";
-import { periodChanges, rangeView, type RangeView } from "../../../lib/market-view.ts";
-import { Spark } from "./Glance.tsx";
+import { rangeView, yearChange, type RangeView } from "../../../lib/market-view.ts";
 import type { MarketState } from "./hooks.ts";
 
 /** The 1-year range as a thin track with a dot at the price now, the low and the high at its ends, and its place in words. */
@@ -30,9 +29,9 @@ function Range({ view }: { view: RangeView }) {
  * The top of the brand page, as two blocks of the page grid. The hero sits on the sky band: `children` (the name of the
  * brand), the price now and the change today. The chart card below overlaps the lower edge of the band and holds the one
  * price line of the last year (no candles, no range buttons); its color follows the year change. Under the line, the 1-year
- * range with the price now takes the place of the date axis, and the changes over 7 days (with its 7 day line), 30 days and
- * the year sit beside it. The range and the 30 day change come from the market data: a skeleton holds their place while it
- * loads, and the dates of the line show when it fails. A pointer on the line shows the price and the date of the nearest day
+ * range with the price now takes the place of the date axis, and the change over the year sits beside it; the change of
+ * today is in the hero already. The range comes from the market data: a skeleton holds its place while it loads, and the
+ * dates of the line show when it fails. A pointer on the line shows the price and the date of the nearest day
  * in place of the price now. Keyboard and screen reader users get the start and end of the line in its label. With fewer
  * than 2 usable points the card is not shown.
  */
@@ -44,7 +43,7 @@ export function PriceChart({ brand, market, children }: { brand: BrandResponse; 
   const up = year ? year.pct >= 0 : (shape?.up ?? true);
   const price = market.status === "ok" ? market.data.price : null;
   const range = rangeView(price?.range1y ?? null);
-  const changes = periodChanges(brand.answers.change, price);
+  const yearRow = yearChange(year);
   const follow = (event: PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     setAt(shape && box.width > 0 ? nearestPoint(shape.points, ((event.clientX - box.left) / box.width) * CHART_W) : null);
@@ -99,17 +98,12 @@ export function PriceChart({ brand, market, children }: { brand: BrandResponse; 
                 <span>{shortDate(shape.last[0])}</span>
               </div>
             )}
-            {changes.length > 0 && (
-              <ul className="bp-pers" aria-label="Price changes">
-                {changes.map((change) => (
-                  <li key={change.label}>
-                    <span>{change.label}</span>
-                    <b className={change.up ? "up" : "dn"}>
-                      {change.line && <Spark values={change.line} tone={change.up ? "up" : "dn"} className="bp-pers-line" />}
-                      {change.text}
-                    </b>
-                  </li>
-                ))}
+            {yearRow && (
+              <ul className="bp-pers" aria-label="Price change">
+                <li>
+                  <span>{yearRow.label}</span>
+                  <b className={yearRow.up ? "up" : "dn"}>{yearRow.text}</b>
+                </li>
               </ul>
             )}
           </div>

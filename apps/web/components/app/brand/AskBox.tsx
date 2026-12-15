@@ -74,14 +74,17 @@ function Result({ view }: { view: AskView }) {
 }
 
 /**
- * A small question box for one brand. It sends one question at a time to `/api/ask` and shows the answer.
+ * A chat about one brand. It sends one question at a time to `/api/ask` and keeps the questions and answers of this visit.
  * Where the browser has speech recognition, a microphone button fills the box by voice and asks at once; the answer to a
  * spoken question is read aloud. Where it has none, the button is not shown.
+ * It keeps the last 20 turns of this visit in memory only; nothing is stored.
  */
 export function AskBox({ id, name }: { id: string; name: string }) {
   const [text, setText] = useState("");
-  const [view, setView] = useState<AskView | null>(null);
-  const [thinking, setThinking] = useState(false);
+  const [turns, setTurns] = useState<Array<{ q: string; view: AskView }>>([]);
+  const [pending, setPending] = useState<string | null>(null);
+  const thinking = pending !== null;
+  const log = useRef<HTMLDivElement>(null);
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const busy = useRef(false);
@@ -100,19 +103,24 @@ export function AskBox({ id, name }: { id: string; name: string }) {
     };
   }, []);
 
+  useEffect(() => {
+    const el = log.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [turns, pending]);
+
   async function send(raw: string, spoken: boolean) {
     const asked = checkQuestion(raw).question;
     if (!asked || busy.current) return;
     busy.current = true;
     stopSpeaking();
     setVoiceNote(null);
-    setThinking(true);
-    setView(null);
+    setPending(asked);
+    setText("");
     const next = askView(await post<AskAnswer>("/api/ask", { id, question: asked }));
     busy.current = false;
     if (!mounted.current) return;
-    setThinking(false);
-    setView(next);
+    setPending(null);
+    setTurns((all) => [...all, { q: asked, view: next }].slice(-20));
     if (spoken && next.kind !== "problem") speak(next.text);
   }
 
@@ -151,7 +159,37 @@ export function AskBox({ id, name }: { id: string; name: string }) {
     <section className="bp-sec ask" aria-labelledby="ask-title">
       <div className="bp-sec-head">
         <h2 id="ask-title">Ask about {name}</h2>
-        <p>Ask in your own words, by text or voice. The answer uses the data on this page.</p>
+        <p>By text or voice. Answers come from the data on this page.</p>
+      </div>
+      <div className="ask-log" ref={log} aria-live="polite">
+        {turns.map((turn, i) => (
+          <div className="ask-turn" key={i}>
+            <p className="ask-me">{turn.q}</p>
+            <Result view={turn.view} />
+          </div>
+        ))}
+        {pending && (
+          <div className="ask-turn">
+            <p className="ask-me">{pending}</p>
+            <p className="ask-status ask-typing">
+              <span className="spin sm" aria-hidden="true" />
+              Thinking
+            </p>
+          </div>
+        )}
+        {listening && <p className="ask-status">Listening. Ask your question now.</p>}
+        {voiceNote && <p className="note ask-note">{voiceNote}</p>}
+        {turns.length === 0 && !thinking && !listening && (
+          <ul className="ask-try" aria-label="Questions to try">
+            {SUGGESTIONS.map((q) => (
+              <li key={q}>
+                <button type="button" onClick={() => void send(q, false)}>
+                  {q}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <form
         className="ask-form"
@@ -160,67 +198,47 @@ export function AskBox({ id, name }: { id: string; name: string }) {
           void send(text, false);
         }}
       >
-        <div className={`ask-row${tooLong ? " over" : ""}`}>
-          <input
-            type="text"
+        <div className={`ask-box${tooLong ? " over" : ""}`}>
+          <textarea
+            rows={2}
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder="Is it doing well?"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void send(text, false);
+              }
+            }}
+            placeholder={`Ask anything about ${name}`}
             aria-label={`Your question about ${name}`}
             aria-invalid={tooLong}
             aria-describedby="ask-count"
-            autoComplete="off"
             enterKeyHint="send"
           />
-          {canListen && (
-            <button
-              type="button"
-              className={`ask-mic${listening ? " on" : ""}`}
-              onClick={toggleVoice}
-              disabled={thinking}
-              aria-pressed={listening}
-              aria-label={listening ? "Stop listening" : "Ask with your voice"}
-            >
-              {MIC_ICON}
+          <div className="ask-acts">
+            {canListen && (
+              <button
+                type="button"
+                className={`ask-mic${listening ? " on" : ""}`}
+                onClick={toggleVoice}
+                disabled={thinking}
+                aria-pressed={listening}
+                aria-label={listening ? "Stop listening" : "Ask with your voice"}
+              >
+                {MIC_ICON}
+              </button>
+            )}
+            <button type="submit" className="ask-go" disabled={!question || thinking || listening} aria-label="Ask">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
             </button>
-          )}
-          <button type="submit" className="ask-go" disabled={!question || thinking || listening}>
-            Ask
-          </button>
+          </div>
         </div>
         <p id="ask-count" className={`ask-count${tooLong ? " over" : ""}`}>
           {tooLong ? `Too long: ${length} of ${MAX_QUESTION} characters.` : length > MAX_QUESTION - 100 ? `${length} of ${MAX_QUESTION} characters` : ""}
         </p>
       </form>
-      {!view && !thinking && !listening && (
-        <ul className="ask-try" aria-label="Questions to try">
-          {SUGGESTIONS.map((q) => (
-            <li key={q}>
-              <button
-                type="button"
-                onClick={() => {
-                  setText(q);
-                  void send(q, false);
-                }}
-              >
-                {q}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="ask-out" aria-live="polite">
-        {listening && <p className="ask-status">Listening. Ask your question now.</p>}
-        {voiceNote && <p className="note ask-note">{voiceNote}</p>}
-        {thinking && (
-          <p className="ask-status">
-            <span className="spin sm" aria-hidden="true" />
-            Thinking about your question
-          </p>
-        )}
-        {view && <Result view={view} />}
-      </div>
-      <p className="ask-legal">Answers explain the data only. They are not investment advice.</p>
     </section>
   );
 }

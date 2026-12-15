@@ -11,8 +11,8 @@ const ROWS: WallRow[] = [
 
 const ITEMS: ReadonlyArray<{ title: string; text: string; icon: ReactNode }> = [
   {
-    title: "Bought and owned, side by side",
-    text: "Every brand you scan lands on your wall. See which ones you only buy, and which ones you own a piece of.",
+    title: "Bought vs. owned",
+    text: "Every brand you scan lands here. See which ones you own.",
     icon: (
       <>
         <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -23,8 +23,8 @@ const ITEMS: ReadonlyArray<{ title: string; text: string; icon: ReactNode }> = [
     ),
   },
   {
-    title: "Small steps, one dollar at a time",
-    text: "Add $1 here and there. Your wall shows how each piece is doing since the day you got it.",
+    title: "Add $1 at a time",
+    text: "Each piece shows how it has done since you bought it.",
     icon: (
       <>
         <path d="M3 17l6-6 4 4 8-8" />
@@ -33,8 +33,8 @@ const ITEMS: ReadonlyArray<{ title: string; text: string; icon: ReactNode }> = [
     ),
   },
   {
-    title: "Sell any time, in plain words",
-    text: "Changed your mind? Sell your piece back for USDC in a tap. We tell you what you get before you confirm.",
+    title: "Sell any time",
+    text: "Get USDC back in a tap. You see the amount before you confirm.",
     icon: (
       <>
         <path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" />

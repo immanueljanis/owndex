@@ -14,21 +14,22 @@ const OUT_ICON = (
 );
 
 /**
- * The picture of a row: the CoinGecko image through `/api/news-image` when the item has one, else a clean source mark,
- * the CoinGecko symbol for an insight or the first letter of the source. An image that fails to load falls back to the mark.
+ * The picture of a row: the image of the item through `/api/news-image` (a CoinGecko image or the share image of the
+ * page), else the CoinGecko symbol for an insight, else nothing. An image that fails to load falls back the same way.
  */
 function Thumb({ row }: { row: NewsRow }) {
   const [failed, setFailed] = useState(false);
   if (row.image && !failed) {
     return (
-      <span className="nw-pic">
-        <img src={row.image} alt="" width={72} height={72} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      <span className="nw-pic photo">
+        <img src={row.image} alt="" width={320} height={180} loading="lazy" decoding="async" onError={() => setFailed(true)} />
       </span>
     );
   }
+  if (!row.insight) return null;
   return (
-    <span className={`nw-pic nw-mark${row.insight ? " cg" : ""}`} aria-hidden="true">
-      {row.insight ? <img src="/coingecko.svg" alt="" width={28} height={28} /> : row.mark}
+    <span className="nw-pic nw-mark cg" aria-hidden="true">
+      <img src="/coingecko.svg" alt="" width={28} height={28} />
     </span>
   );
 }
@@ -126,7 +127,7 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       )}
       {(view.credit || view.rows.some((row) => row.web)) && (
         <div className="nw-credit">
-          {view.rows.some((row) => row.web) && <p>Web items are found by web search, and their summaries are written with AI.</p>}
+          {view.rows.some((row) => row.web) && <p>Summaries by Owndex.</p>}
           {view.credit && (
             <p>
               <CoinGeckoCredit link />
@@ -139,7 +140,7 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
 }
 
 /**
- * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and an image or a source mark. The
+ * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and its image when it has one. The
  * first 2 show on a laptop and the first 1 on a phone, and a "More news" button shows the rest. It mounts with the loaded brand, so the news call starts after the
  * brand data and never holds up the order panel. An answer can take 12 seconds; the skeleton keeps the height of the first rows
  * meanwhile. Every error stays inside this section.

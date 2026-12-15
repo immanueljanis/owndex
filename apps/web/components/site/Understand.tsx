@@ -102,7 +102,7 @@ function PlainAnswers({ ko }: { ko: BrandCard }) {
 /**
  * "Understand it first": what sets Owndex apart, shown with the real brand page of Coca-Cola. The 1-year line and the plain
  * answers come from the live landing card. The news box reads the cached news once on load. The question box makes no
- * model call until the user asks. The not-investment-advice line sits under the answers and under the question box.
+ * model call until the user asks. The not-investment-advice line lives in the site footer only.
  */
 export function Understand({ ko }: { ko: BrandCard | null }) {
   const name = "Coca-Cola";
@@ -112,10 +112,10 @@ export function Understand({ ko }: { ko: BrandCard | null }) {
         <div>
           <div className="wl-eye">[ Understand it first ]</div>
           <h2 id="un-title">
-            Know the company <em>before you own a piece.</em>
+            Know the company <em>before you buy.</em>
           </h2>
         </div>
-        <p>Owndex reads the numbers and the news for you and says what they mean in plain words. Ask it anything about the company. Then you decide, with no countdown and no hype.</p>
+        <p>The numbers and the news, in everyday words. Anything unclear? Ask.</p>
       </div>
       <div className="un-sheet">
         <div className="un-co">
@@ -153,7 +153,6 @@ export function Understand({ ko }: { ko: BrandCard | null }) {
         </div>
         <footer className="un-foot">
           <CoinGeckoCredit link />
-          <span>Plain answers explain the data only. They are not investment advice.</span>
           <a href={brandHref(BRAND.ko)}>Open the {name} page</a>
         </footer>
       </div>

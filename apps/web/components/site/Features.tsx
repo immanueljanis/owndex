@@ -72,8 +72,8 @@ function ScanCard() {
         </div>
         <div className="mc mc-chip">Found it</div>
       </div>
-      <h3>Point. Find. Done.</h3>
-      <p>Show us a can, a logo or an app. We find the company that owns it.</p>
+      <h3>Scan what you buy</h3>
+      <p>A can, a logo or an app on your screen. Owndex finds the company behind it.</p>
       <a className="ft-link" href="/app">
         Try a scan
       </a>
@@ -103,8 +103,8 @@ function AnswersCard({ ko }: { ko: Live["ko"] }) {
         </div>
         {ko?.level === "easy" ? <div className="mc mc-chip">Easy to sell</div> : null}
       </div>
-      <h3>Know the company, no jargon.</h3>
-      <p>What it does, how its stock is doing, and if it&apos;s easy to sell. In plain words.</p>
+      <h3>Know the company</h3>
+      <p>What it does, how its stock is doing and if it&apos;s easy to sell.</p>
       <a className="ft-link" href={brandHref(BRAND.ko)}>
         Open Coca-Cola
       </a>
@@ -133,8 +133,8 @@ function OwnCard({ ko }: { ko: Live["ko"] }) {
         </div>
         <div className="mc mc-chip">No network fee</div>
       </div>
-      <h3>Own it from $1.</h3>
-      <p>Pay with USDC and own a piece of the stock. We cover the network fee.</p>
+      <h3>Buy from $1</h3>
+      <p>Pay in USDC. We pay the network fee.</p>
       <a className="ft-link" href="/app">
         Start with $1
       </a>
@@ -161,9 +161,7 @@ export function Features({ live }: { live: Live }) {
           Now <em className="hl">own a piece of it.</em>
         </h2>
         <p>
-          From the can in your hand to the company behind it.
-          <br />
-          One place to find it, check it and own it.
+          No broker account and no crypto wallet. Sign in with Google.
         </p>
       </section>
 

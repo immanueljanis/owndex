@@ -5,7 +5,7 @@ import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, require
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
-import { isNewsImageUrl } from "./news-image.ts";
+import { allowPageImage, isNewsImageUrl, pageImage as realPageImage } from "./news-image.ts";
 import { DAY_MS, isRecord } from "./parse.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
@@ -13,7 +13,8 @@ import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
  * One news item. A CoinGecko insight has no url, the source "CoinGecko" and its description as `whyItMatters`.
  * A CoinGecko news item has its url and source name and no `whyItMatters`. `publishedAt` is an ISO time for every
  * item: an item without a date from the last 30 days is dropped. `image` is the CoinGecko image url of a CoinGecko item
- * when `isNewsImageUrl` accepts it, which `/api/news-image` serves; it is null for every other item.
+ * when `isNewsImageUrl` accepts it, or the share image that the page of a web item names; `/api/news-image` serves
+ * both. It is null when there is none.
  */
 export type NewsItem = {
   title: string;
@@ -32,6 +33,7 @@ type NewsDeps = {
   loadRwaList?: () => Promise<RwaEntry[]>;
   loadMintIndex?: () => Promise<Map<string, MintInfo>>;
   cgGet?: (path: string, params: Record<string, string>) => Promise<unknown>;
+  pageImage?: (url: string) => Promise<string | null>;
 };
 
 type Block = Anthropic.ContentBlock;
@@ -333,6 +335,7 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
  * failure does not stay for 6 hours.
  * A BUSY answer of the CoinGecko budget skips the model, because a model call should not make up for a budget that is
  * used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
+ * The share image of each web page is read in parallel; a page that fails keeps no image.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
   const { items: fromCoinGecko, failed, busy } = await coinGeckoItems(entry.id, deps);
@@ -352,6 +355,8 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
       partial = true;
     }
   }
+  const read = deps.pageImage ?? realPageImage;
+  web = await Promise.all(web.map(async (item) => ({ ...item, image: item.url ? await read(item.url) : null })));
   const items = [...fromCoinGecko, ...web];
   return { answer: fromCoinGecko.length > 0 ? { items, attribution: ATTRIBUTION } : { items }, partial };
 }
@@ -373,10 +378,13 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * link. Without `deps.client` the key comes from AI_API_KEY. `requireAiConfig` checks the key and AI_BASE_URL before any
  * budget unit is spent, also with a fake client, so a missing key or a refused AI_BASE_URL throws CONFIG_MISSING and
  * spends nothing.
+ * The share images of every answer, cached or not, go on the image allowlist, so the image route still serves them after a
+ * restart of the process.
  */
 export async function getNews(id: string, deps: NewsDeps = {}): Promise<NewsAnswer> {
   const entry = (await (deps.loadRwaList ?? loadRwaEntries)()).find((e) => e.id === id);
   if (!entry) throw new AppError("NOT_FOUND", "Unknown brand");
   const { answer } = await cached(`news:${id}`, (r) => (r.partial ? PARTIAL_TTL_MS : NEWS_TTL_MS), () => loadNews(entry, deps));
+  for (const item of answer.items) if (item.from === "web" && item.image) allowPageImage(item.image);
   return answer;
 }

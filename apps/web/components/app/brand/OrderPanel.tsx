@@ -13,17 +13,21 @@ const QUICK_AMOUNTS = [1, 5, 10];
 
 type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; updating: boolean; onTraded(): void };
 
+/**
+ * The buy form of the order panel. The estimate reads in shares, as "What you own" says 1 token = 1 share; the ticker would
+ * read as a second unit next to the token symbol.
+ */
 function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "updating" | "onTraded"> & { trade: Trade }) {
   const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
   const shown = check.usd === null ? null : ((fresh ?? best.best)?.best ?? null);
-  const estimate = shown ? `${amount(shown.shares)} ${brand.symbol}` : best.loading ? "…" : "–";
+  const estimate = shown ? `${amount(shown.shares)} ${shown.shares === 1 ? "share" : "shares"}` : best.loading ? "…" : "–";
   const waiting = check.usd !== null && !fresh && best.loading;
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;
   const signInOff = pick !== null && trade.signIn?.run === null;
   const label =
-    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
+    check.usd === null ? (text.trim() === "" ? "Enter an amount" : "Check the amount") : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
   return (
     <>
       <label className="tr-lbl" htmlFor="bp-amt">
@@ -33,6 +37,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
         <input
           id="bp-amt"
           inputMode="decimal"
+          maxLength={10}
           autoComplete="off"
           placeholder="0"
           value={text}
@@ -125,7 +130,7 @@ function SellForm({ brand, holding, updating, trade }: { brand: BrandResponse; h
       <div className="tr-rows">
         <div>
           <span>You sell</span>
-          <b className="mono">{plan.shares !== null ? `${amount(plan.shares)} ${brand.symbol}` : percent}</b>
+          <b className="mono">{plan.shares !== null ? `${amount(plan.shares)} ${plan.shares === 1 ? "share" : "shares"}` : percent}</b>
         </div>
         <div>
           <span>You get about</span>

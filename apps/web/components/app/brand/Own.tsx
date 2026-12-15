@@ -103,11 +103,15 @@ function HowItWorks({ version }: { version: VersionMarket }) {
 /**
  * What a person owns after a buy, for the version that Owndex buys for the amount: one token against one share in a small
  * picture ("=" for a 1:1 backing, "≈" otherwise), one line built from the issuer description, the issuer with its size,
- * the number of versions on Solana, and two disclosures: the words of the issuer and the version table. Without market
+ * the number of versions when Owndex has a choice between them, and two disclosures: the words of the issuer and the version table. Without market
  * data it keeps the version count and the table, and a stock with no Solana version and no market data shows no section.
+ * Market data lists only the versions with a pool, while the brand count includes ones that do not trade. The count prefers
+ * the versions that answered a quote for the amount, so it matches the comparison under it.
  */
 export function Own({ brand, best, market, version }: { brand: BrandResponse; best: BestState; market: MarketState; version: VersionMarket | null }) {
   const count = brand.answers.versions.count;
+  const quoted = best.best?.best ? 1 + best.best.others.length : null;
+  const trading = quoted ?? (market.status === "ok" ? market.data.versions.length : count);
   const line = version ? holdingLine(version.holding, brand.name) : null;
   if (!line && count === 0 && market.status !== "loading") return null;
   return (
@@ -115,37 +119,36 @@ export function Own({ brand, best, market, version }: { brand: BrandResponse; be
       <div className="bp-sec-head">
         <h2 id="ow-title">What you own</h2>
       </div>
-      {line ? (
-        <div className="ow-top">
-          <p className="ow-eq" aria-hidden="true">
-            <span className="ow-tok mono">1 {line.symbol}</span>
-            <b>{line.sign}</b>
-            <span className="ow-share">
-              <BrandLogo brand={brand.name} symbol={brand.symbol} image={brand.image} size="sm" />1 {brand.name} share
-            </span>
-          </p>
-          <p className="ow-line">{line.text}</p>
-        </div>
-      ) : (
-        market.status === "loading" && (
-          <div className="ow-top" role="status" aria-label="Loading what you own">
-            <div className="skel ow-sk-eq" />
-            <div className="skel ab-sk ab-sk-1" />
+      <div className="ow-card">
+        {line ? (
+          <div className="ow-top">
+            <p className="ow-eq" aria-hidden="true">
+              <span className="ow-tok mono">1 {line.symbol}</span>
+              <b>{line.sign}</b>
+              <span className="ow-share">
+                <BrandLogo brand={brand.name} symbol={brand.symbol} image={brand.image} size="sm" />1 {brand.name} share
+              </span>
+            </p>
+            <p className="ow-line">{line.text}</p>
           </div>
-        )
-      )}
-      <div className="ow-row">
-        {version && <Issuer version={version} />}
-        {count > 0 && (
-          <span className="ow-count">
-            {count === 1 ? "1 version on Solana." : `${count} versions on Solana.`}
-            {count > 1 && brand.tradable && " Owndex picks the best price."}
-          </span>
+        ) : (
+          market.status === "loading" && (
+            <div className="ow-top" role="status" aria-label="Loading what you own">
+              <div className="skel ow-sk-eq" />
+              <div className="skel ab-sk ab-sk-1" />
+            </div>
+          )
         )}
-      </div>
-      <div className="ow-more">
-        {version && <HowItWorks version={version} />}
-        {brand.tradable && count > 1 && <Versions brand={brand} best={best} />}
+        {(version || (brand.tradable && trading > 1)) && (
+          <div className="ow-row">
+            {version && <Issuer version={version} />}
+            {brand.tradable && trading > 1 && <span className="ow-count">Owndex picks the best of {trading} versions.</span>}
+          </div>
+        )}
+        <div className="ow-more">
+          {version && <HowItWorks version={version} />}
+          {brand.tradable && trading > 1 && <Versions brand={brand} best={best} />}
+        </div>
       </div>
     </section>
   );

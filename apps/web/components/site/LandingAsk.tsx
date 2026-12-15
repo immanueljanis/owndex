@@ -66,7 +66,7 @@ export function LandingAsk({ id, name }: { id: string; name: string }) {
   return (
     <div className="un-ask">
       <h3 id="un-ask-title">Ask about {name}</h3>
-      <p className="un-sub">Ask in your own words. Answers use the data on its page.</p>
+      <p className="un-sub">Answers come from the data on this page.</p>
       <div className="un-chips" role="group" aria-labelledby="un-ask-title">
         {SUGGESTED.map((q) => (
           <button key={q} type="button" className={asked === q ? "on" : undefined} disabled={thinking} onClick={() => void send(q)}>
@@ -105,9 +105,8 @@ export function LandingAsk({ id, name }: { id: string; name: string }) {
           </p>
         ) : null}
         {view ? <Answer view={view} /> : null}
-        {!asked ? <p className="un-idle">Tap a question. The answer takes a few seconds.</p> : null}
+        {!asked ? <p className="un-idle">Answers take a few seconds.</p> : null}
       </div>
-      <p className="un-legal">Answers explain the data only. They are not investment advice.</p>
     </div>
   );
 }
