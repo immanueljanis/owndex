@@ -141,7 +141,7 @@ export type MoreRow = { label: string; value: string; line?: number[] };
 export function moreRows(people: BrandAnswers["people"], market: MarketView, version: VersionMarket | null): MoreRow[] {
   const rows: MoreRow[] = [];
   const caps = market.adoption.marketCap;
-  if (caps && caps.values.length > 1) rows.push({ label: `Held as tokens, since ${monthYear(caps.fromTs)}`, value: shortUsd(caps.values[caps.values.length - 1]), line: caps.values });
+  if (caps) rows.push({ label: `Held as tokens, since ${monthYear(caps.fromTs)}`, value: shortUsd(caps.values[caps.values.length - 1]), line: caps.values });
   if (market.price.change200dPct !== null) rows.push({ label: "Change over 200 days", value: pct(market.price.change200dPct, 1) });
   const impact = version?.impact;
   if (impact && impact.spreadPct !== null) rows.push({ label: "Gap between buy and sell price", value: `${impact.spreadPct.toFixed(2)}%` });
