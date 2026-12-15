@@ -1,11 +1,9 @@
-.wh-t h1{margin:0;font:500 26px var(--font-sans);letter-spacing:-.03em}
+.wh-t h1{margin:0}
 .wall-count{margin:0;color:var(--ink-2);font-size:14px}
 .wall-sign{flex-wrap:wrap}
 .wall-sign button{min-height:44px}
 .tile .nm{overflow-wrap:anywhere}
 .tile .stamp{text-transform:uppercase}
-.wall-skel{min-height:150px;border-radius:18px}
-.wall-msg{margin:0 0 14px;padding:14px 16px;border-radius:14px;background:var(--soft);color:var(--ink-2);font-size:14px}
-.wall-error{max-width:520px;margin:0 auto;padding:40px 12px;text-align:center}
-.wall-error .btn{max-width:240px;margin:12px auto 0}
+.wall-skel{min-height:150px;border-radius:var(--r-card)}
+.wall-msg{margin:0 0 14px;padding:14px 16px;border-radius:var(--r-cta);background:var(--soft);color:var(--ink-2);font-size:14px}
 .wall-legal{padding:16px 8px 0}

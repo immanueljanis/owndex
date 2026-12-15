@@ -124,7 +124,10 @@ export function FindBox({ onFile, busy = false }: { onFile: (file: File) => void
         {SAMPLES.map((s) => (
           <button key={s.label} type="button" className="sample" disabled={opening !== null} onClick={() => void openSample(s)}>
             <BrandLogo brand={s.label} symbol={s.symbol} />
-            Try {s.label}
+            <span>
+              <span className="sr-only">Try </span>
+              {s.label}
+            </span>
           </button>
         ))}
       </div>

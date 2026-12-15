@@ -56,10 +56,8 @@ function WallTile({ tile }: { tile: Tile }) {
 function Loading() {
   return (
     <section className="fade" aria-busy="true" aria-label="Loading your brands">
-      <div className="wh">
-        <div className="wh-t">
-          <h1>My brands</h1>
-        </div>
+      <div className="band">
+        <h1>My brands</h1>
       </div>
       <div className="tiles">
         {[0, 1, 2, 3].map((i) => (
@@ -72,12 +70,16 @@ function Loading() {
 
 function Failed({ message, onRetry }: { message: string; onRetry(): void }) {
   return (
-    <section className="fade wall-error" role="alert">
-      <h1>My brands</h1>
-      <p className="sub">{message}</p>
-      <button className="btn line" onClick={onRetry}>
-        Try again
-      </button>
+    <section className="fade narrow" role="alert">
+      <div className="pg-head band">
+        <h1>My brands</h1>
+      </div>
+      <div className="card empty">
+        <p className="sub">{message}</p>
+        <button className="btn line" onClick={onRetry}>
+          Try again
+        </button>
+      </div>
     </section>
   );
 }
@@ -85,20 +87,25 @@ function Failed({ message, onRetry }: { message: string; onRetry(): void }) {
 /** The wall without a tile. `note` explains why the sign-in cannot open now, or is null when it can. */
 function Empty({ signedIn, note }: { signedIn: boolean; note: string | null }) {
   return (
-    <section className="fade wall-empty">
-      <span className="lg xl" aria-hidden="true">
-        {GRID_ICON}
-      </span>
-      <h1>No brands yet</h1>
-      <p className="sub">
-        {signedIn
-          ? "You do not own a brand yet. Scan something you buy. Every brand starts from $1."
-          : `Scan something you buy and it shows up here. ${note ?? "Sign in to see the brands you own."}`}
-      </p>
-      <Link className="btn" href="/app">
-        Scan a brand
-      </Link>
-      {!signedIn && <SignInButton className="btn line">Sign in</SignInButton>}
+    <section className="fade narrow">
+      <div className="pg-head band">
+        <h1>My brands</h1>
+      </div>
+      <div className="card empty">
+        <span className="lg xl" aria-hidden="true">
+          {GRID_ICON}
+        </span>
+        <h2>No brands yet</h2>
+        <p className="sub">
+          {signedIn
+            ? "You do not own a brand yet. Scan something you buy. Every brand starts from $1."
+            : `Scan something you buy and it shows up here. ${note ?? "Sign in to see the brands you own."}`}
+        </p>
+        <Link className="btn" href="/app">
+          Scan a brand
+        </Link>
+        {!signedIn && <SignInButton className="btn line">Sign in</SignInButton>}
+      </div>
     </section>
   );
 }
@@ -122,36 +129,38 @@ export default function WallPage() {
 
   return (
     <section className="fade">
-      <div className="wh">
-        <div className="wh-t">
-          <h1>My brands</h1>
-          <span className="wh-n">{wall.tiles.length}</span>
+      <div className="band">
+        <div className="wh">
+          <div className="wh-t">
+            <h1>My brands</h1>
+            <span className="wh-n">{wall.tiles.length}</span>
+          </div>
+          <Link className="wh-scan" href="/app" aria-label="Scan a brand">
+            {SCAN_ICON}
+            Scan a brand
+          </Link>
         </div>
-        <Link className="wh-scan" href="/app" aria-label="Scan a brand">
-          {SCAN_ICON}
-          Scan a brand
-        </Link>
+        {kind === "signed-out" && wallet.ready && (
+          <div className="wh-sign wall-sign">
+            <span>{signInControl(wallet).note ?? "You are not signed in, so we cannot tell which of these you own."}</span>
+            <SignInButton>Sign in to see what you own</SignInButton>
+          </div>
+        )}
+        {signedIn && (
+          <div className="wh-bar">
+            <p className="wall-count">
+              You own {wall.ownedCount} of {wall.tiles.length} {wall.tiles.length === 1 ? "brand" : "brands"}
+            </p>
+            {wall.ownedCount > 0 && (
+              <div className="wh-val">
+                <span>Worth now</span>
+                <b>{usd(wall.totalUsd)}</b>
+              </div>
+            )}
+          </div>
+        )}
+        {kind === "none-owned" && <p className="wall-msg">You do not own any of these yet. Every brand starts from $1.</p>}
       </div>
-      {kind === "signed-out" && wallet.ready && (
-        <div className="wh-sign wall-sign">
-          <span>{signInControl(wallet).note ?? "You are not signed in, so we cannot tell which of these you own."}</span>
-          <SignInButton>Sign in to see what you own</SignInButton>
-        </div>
-      )}
-      {signedIn && (
-        <div className="wh-bar">
-          <p className="wall-count">
-            You own {wall.ownedCount} of {wall.tiles.length} {wall.tiles.length === 1 ? "brand" : "brands"}
-          </p>
-          {wall.ownedCount > 0 && (
-            <div className="wh-val">
-              <span>Worth now</span>
-              <b>{usd(wall.totalUsd)}</b>
-            </div>
-          )}
-        </div>
-      )}
-      {kind === "none-owned" && <p className="wall-msg">You do not own any of these yet. Every brand starts from $1.</p>}
       <div className="tiles">
         {wall.tiles.map((tile, i) => (
           <WallTile key={tile.id ?? `held-${i}`} tile={tile} />

@@ -1,0 +1,17 @@
+/*
+ * The Owndex design tokens: the colors, fonts, radii, shadows and motion of the landing page (`app/(site)/site.css`).
+ * The app imports this file, so the landing and the app read as one product. Change a value here, not in a page.
+ */
+:root{
+  --ink:#0B1230;--ink-2:#55607F;--ink-3:#646E8A;
+  --line:#DCE1EE;--line-2:#E8ECF4;--line-3:#EDF0F6;
+  --surface:#FFFFFF;--soft:#F1F4FB;--soft-2:#F5F7FC;
+  --blue:#2F54EB;--blue-2:#2445D6;--blue-soft:#EAF0FF;--sky:#0A5FE0;
+  --action:#0A0A0C;--action-hover:#17171B;
+  --up:#0B7A3E;--up-bg:#E3F6EA;--down:#B42318;--down-bg:#FDECEA;--warn:#8A5A00;--warn-bg:#FFF3D6;
+  --font:var(--font-sans),system-ui,sans-serif;--mono:var(--font-mono),ui-monospace,monospace;
+  --r-chip:9px;--r-btn:12px;--r-cta:14px;--r-card:16px;--r-panel:24px;
+  --sh-card:0 1px 2px #0B12300A,0 6px 20px -10px #0B123024;--sh-sm:0 1px 2px #0B12300D,0 3px 10px -6px #0B12301F;--sh-cta:0 12px 28px -12px #04185A99;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  --bar:72px;--wrap:1280px;
+}

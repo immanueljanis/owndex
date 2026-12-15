@@ -17,23 +17,25 @@ export function FindScreen() {
 
   return (
     <div className="fade narrow">
-      <Link className="link back" href="/app">
-        ← Back to camera
-      </Link>
-      <div className="pg-head">
+      <div className="pg-head band">
+        <Link className="link back" href="/app">
+          ← Back to camera
+        </Link>
         <h1>
           Find a <em>brand.</em>
         </h1>
         <p className="sub">Type a company you buy from, like Nike or Starbucks. A photo of a logo or a pack works too.</p>
       </div>
-      <FindBox onFile={onFile} busy={det.state.phase === "busy"} />
-      {det.state.phase === "busy" && (
-        <p className="note find-busy" role="status">
-          <span className="spin sm" />
-          Looking for a brand…
-        </p>
-      )}
-      {det.state.phase === "error" && <ErrorNote error={det.state.error} />}
+      <div className="card find-card">
+        <FindBox onFile={onFile} busy={det.state.phase === "busy"} />
+        {det.state.phase === "busy" && (
+          <p className="note find-busy" role="status">
+            <span className="spin sm" />
+            Looking for a brand…
+          </p>
+        )}
+        {det.state.phase === "error" && <ErrorNote error={det.state.error} />}
+      </div>
     </div>
   );
 }
