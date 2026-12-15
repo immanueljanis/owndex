@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { clearCache } from "./cache.ts";
-import { clearNewsImages, isNewsImageUrl } from "./news-image.ts";
+import { allowPageImage, clearNewsImages, getNewsImage, isNewsImageUrl, pageImage, shareImageOf } from "./news-image.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { GET } from "../../apps/api/routes/news-image.ts";
 
@@ -249,4 +249,35 @@ test("news-image refuses a cross-site request with 403 FORBIDDEN before any requ
   assert.equal(res.status, 403);
   assert.equal(await codeOf(res), "FORBIDDEN");
   assert.equal(calls.length, 0);
+});
+
+test("shareImageOf reads og:image, then twitter:image, in any attribute order, and resolves it against the page", () => {
+  const page = "https://www.reuters.com/business/a";
+  assert.equal(shareImageOf('<meta property="og:image" content="https://cdn.reuters.com/x.jpg?a=1&amp;b=2">', page), "https://cdn.reuters.com/x.jpg?a=1&b=2");
+  assert.equal(shareImageOf("<meta content='/img/y.png' name='twitter:image'>", page), "https://www.reuters.com/img/y.png");
+  assert.equal(shareImageOf('<meta name="twitter:image" content="https://a.com/t.jpg"><meta property="og:image" content="https://a.com/o.jpg">', page), "https://a.com/o.jpg");
+  assert.equal(shareImageOf('<meta property="og:image" content="http://a.com/o.jpg">', page), null);
+  assert.equal(shareImageOf('<meta property="og:image" content="https://10.0.0.1/o.jpg">', page), null);
+  assert.equal(shareImageOf("<title>No image</title>", page), null);
+});
+
+test("pageImage reads only an html answer and gives null for any failure", async () => {
+  const html = (body: string, type = "text/html; charset=utf-8") => async () => new Response(body, { headers: { "content-type": type } });
+  assert.equal(await pageImage("https://a.com/p", html('<head><meta property="og:image" content="https://a.com/o.jpg"></head>')), "https://a.com/o.jpg");
+  assert.equal(await pageImage("https://a.com/p", html('<meta property="og:image" content="https://a.com/o.jpg">', "application/json")), null);
+  assert.equal(await pageImage("https://a.com/p", async () => new Response("", { status: 404 })), null);
+  assert.equal(await pageImage("https://a.com/p", async () => Promise.reject(new Error("down"))), null);
+  assert.equal(await pageImage("http://a.com/p", html('<meta property="og:image" content="https://a.com/o.jpg">')), null);
+});
+
+test("news-image serves a page image only after a news answer allowed it", async () => {
+  clearNewsImages();
+  const url = "https://cdn.reuters.com/o.jpg";
+  const jpeg = async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]), { headers: { "content-type": "image/jpeg" } });
+  await assert.rejects(getNewsImage(url, { fetch: jpeg }), { code: "INVALID_INPUT" });
+  allowPageImage(url);
+  assert.equal((await getNewsImage(url, { fetch: jpeg })).type, "image/jpeg");
+  allowPageImage("https://127.0.0.1/o.jpg");
+  await assert.rejects(getNewsImage("https://127.0.0.1/o.jpg", { fetch: jpeg }), { code: "INVALID_INPUT" });
+  clearNewsImages();
 });

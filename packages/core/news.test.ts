@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { AppError } from "./http.ts";
 import { clearCache } from "./cache.ts";
+import { clearNewsImages, getNewsImage } from "./news-image.ts";
 import { clearRateLimits, enforceBudget } from "./rate-limit.ts";
 import type { MintInfo } from "./mint-index.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
@@ -169,10 +170,23 @@ function fakeClient(...replies: unknown[]) {
  * finds no CoinGecko item, so the model is asked for all 3 items.
  */
 function deps(client: never, cg: ReturnType<typeof fakeCg>["cgGet"] = fakeCg().cgGet, index: Map<string, MintInfo> = INDEX) {
-  return { client, loadRwaList: async () => LIST, loadMintIndex: async () => index, cgGet: cg };
+  return { client, loadRwaList: async () => LIST, loadMintIndex: async () => index, cgGet: cg, pageImage: async () => null };
 }
 
 const URLS = [1, 2, 3, 4, 5].map((n) => `https://www.reuters.com/business/coca-cola-${n}`);
+
+test("getNews gives a web item the share image of its page and lets the image route serve it", async (t) => {
+  t.mock.method(console, "error", () => {});
+  clearNewsImages();
+  const { client } = fakeClient(answer([result(URLS[0]), result(URLS[1])], [why(URLS[0]), why(URLS[1])]));
+  const images: Record<string, string> = { [URLS[0]]: "https://cdn.reuters.com/a.jpg" };
+  const answered = await getNews("coca-cola", { ...deps(client), pageImage: async (url: string) => images[url] ?? null });
+  assert.deepEqual(answered.items.map((item) => item.image), ["https://cdn.reuters.com/a.jpg", null]);
+  const jpeg = async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]), { headers: { "content-type": "image/jpeg" } });
+  assert.equal((await getNewsImage("https://cdn.reuters.com/a.jpg", { fetch: jpeg })).type, "image/jpeg");
+  await assert.rejects(getNewsImage("https://cdn.reuters.com/other.jpg", { fetch: jpeg }), { code: "INVALID_INPUT" });
+  clearNewsImages();
+});
 
 test("getNews keeps at most 3 items", async (t) => {
   const log = t.mock.method(console, "error", () => {});
