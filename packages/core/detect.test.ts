@@ -16,6 +16,8 @@ const KO_ANSWER = {
   brand: "Coca-Cola",
   parentCompany: "The Coca-Cola Company",
   ticker: "KO",
+  product: "Coca-Cola can",
+  via: "logo" as const,
   item: "330 ml can of Coca-Cola",
   itemPriceUsd: 1.5,
   confidence: 0.9,
@@ -25,12 +27,24 @@ const AAPL_ANSWER = {
   brand: "Apple",
   parentCompany: "Apple Inc.",
   ticker: "AAPL",
-  item: "Apple logo",
+  product: "iPhone",
+  via: "product" as const,
+  item: "iPhone",
   itemPriceUsd: null,
-  confidence: 0.8,
+  confidence: 0.6,
   box: { x: 0.6, y: 0.1, width: 0.25, height: 0.25 },
 };
-const EMPTY: Detection = { brand: null, parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0, box: null };
+const EMPTY: Detection = {
+  brand: null,
+  parentCompany: null,
+  ticker: null,
+  product: null,
+  via: null,
+  item: null,
+  itemPriceUsd: null,
+  confidence: 0,
+  box: null,
+};
 const KO: Detection = KO_ANSWER;
 const AAPL: Detection = AAPL_ANSWER;
 const rwaList = readFileSync(new URL("./__fixtures__/rwas-list.json", import.meta.url), "utf8");
@@ -129,11 +143,15 @@ test("detectBrand forces the report_detection tool and returns its list", async 
   const { brands } = tool.input_schema.properties;
   assert.equal(brands.type, "array");
   assert.equal(brands.maxItems, 3);
-  assert.deepEqual(brands.items.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence", "box"]);
-  assert.deepEqual(Object.keys(brands.items.properties), ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence", "box"]);
+  const fields = ["product", "via", "brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence", "box"];
+  assert.deepEqual(brands.items.required, fields);
+  assert.deepEqual(Object.keys(brands.items.properties), fields);
   assert.equal(brands.items.additionalProperties, false);
   assert.deepEqual(brands.items.properties.box.anyOf[0].required, ["x", "y", "width", "height"]);
+  assert.deepEqual(brands.items.properties.via.anyOf[0].enum, ["logo", "product", "text"]);
   assert.match(params.system, /^You identify the brands of consumer products in a photo/);
+  assert.match(params.system, /When no logo shows, name the brand from the product\. For example an iPhone or AirPods mean Apple/);
+  assert.match(params.system, /when only the product shape gives the brand, give a lower confidence/);
   assert.deepEqual(params.messages[0].content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } });
   assert.deepEqual(params.messages[0].content[1], { type: "text", text: "Which brands does this photo show?" });
 });
@@ -233,6 +251,36 @@ test("detectBrand keeps an item without a box, with box null", async (t) => {
     const { client } = fakeClient(answer(item));
     assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, box: null }], JSON.stringify(item));
   }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("detectBrand reads product and via field by field: bad text and an unknown via become null", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { product: _product, ...noProduct } = AAPL_ANSWER;
+  const { via: _via, ...noVia } = AAPL_ANSWER;
+  const cases: Array<[unknown, Partial<Detection>]> = [
+    [noProduct, { product: null }],
+    [{ ...AAPL_ANSWER, product: 5 }, { product: null }],
+    [{ ...AAPL_ANSWER, product: ["iPhone"] }, { product: null }],
+    [{ ...AAPL_ANSWER, product: " ​ " }, { product: null }],
+    [{ ...AAPL_ANSWER, product: `  i​Phone\n${"x".repeat(120)}` }, { product: `iPhone ${"x".repeat(93)}` }],
+    [noVia, { via: null }],
+    [{ ...AAPL_ANSWER, via: null }, { via: null }],
+    [{ ...AAPL_ANSWER, via: "shape" }, { via: null }],
+    [{ ...AAPL_ANSWER, via: "logo or product" }, { via: null }],
+    [{ ...AAPL_ANSWER, via: 1 }, { via: null }],
+    [{ ...AAPL_ANSWER, via: ["product"] }, { via: null }],
+    [{ ...AAPL_ANSWER, via: " Product " }, { via: "product" }],
+    [{ ...AAPL_ANSWER, via: "TEXT" }, { via: "text" }],
+    [{ ...AAPL_ANSWER, via: "logo" }, { via: "logo" }],
+  ];
+  for (const [input, change] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...AAPL, ...change }], JSON.stringify(input));
+  }
+  const productOnly = { ...EMPTY, product: "iPhone", via: "product", confidence: 0.4 };
+  const { client } = fakeClient(answer(productOnly));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], "a product without a brand names no brand");
   assert.equal(log.mock.callCount(), 0);
 });
 
