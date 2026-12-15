@@ -36,10 +36,13 @@ for (const [net, bits] of [
 }
 
 /** True for an IP address that is on the public internet. Anything that does not parse as an address is false. */
+/**
+ * True for an address on the public internet. An IPv4-mapped IPv6 address is refused: DNS never needs to give one, and a
+ * BlockList rule for it would also match every IPv4 address.
+ */
 export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 0) return false;
-  // A mapped IPv4 address never needs to come from DNS; a BlockList rule for it would also match every IPv4 address
   if (family === 6 && address.toLowerCase().startsWith("::ffff:")) return false;
   return !BLOCKED.check(address, family === 4 ? "ipv4" : "ipv6");
 }

@@ -78,16 +78,16 @@ function Head({ brand, profile }: { brand: BrandResponse; profile: ProfileState 
  * On a phone, the buy action stays one tap away until the page reaches the order panel: a bar above the tabs that scrolls
  * down to it. It hides once the panel is on screen or above it, so the two never stack and the bar never sends a person back
  * up. It shows only for a brand that a version can trade.
+ * The order panel counts as reached once its top clears the dock and the bar (about 220px), and it stays reached after the page
+ * passes it. The scroll listener uses capture, so it catches a scroll of any container, not only the window.
  */
 function BuyBar({ brand }: { brand: BrandResponse }) {
   const [panelShown, setPanelShown] = useState(false);
   useEffect(() => {
     const panel = document.getElementById("own");
     if (!panel) return;
-    // Reached once its top clears the dock and the bar (about 220px), and still reached after the page passes it
     const check = () => setPanelShown(panel.getBoundingClientRect().top < window.innerHeight - 220);
     check();
-    // Capture catches a scroll of any container, not only the window
     document.addEventListener("scroll", check, { passive: true, capture: true });
     window.addEventListener("resize", check);
     return () => {

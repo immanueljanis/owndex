@@ -335,6 +335,7 @@ async function coinGeckoItems(rwaId: string, deps: NewsDeps): Promise<{ items: N
  * failure does not stay for 6 hours.
  * A BUSY answer of the CoinGecko budget skips the model, because a model call should not make up for a budget that is
  * used up: the answer holds the CoinGecko items that were read and is partial, and without any the BUSY answer is thrown.
+ * The share image of each web page is read in parallel; a page that fails keeps no image.
  */
 async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: NewsAnswer; partial: boolean }> {
   const { items: fromCoinGecko, failed, busy } = await coinGeckoItems(entry.id, deps);
@@ -354,7 +355,6 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
       partial = true;
     }
   }
-  // The share image of each web page, read in parallel; a page that fails keeps no image
   const read = deps.pageImage ?? realPageImage;
   web = await Promise.all(web.map(async (item) => ({ ...item, image: item.url ? await read(item.url) : null })));
   const items = [...fromCoinGecko, ...web];
@@ -378,12 +378,13 @@ async function loadNews(entry: RwaEntry, deps: NewsDeps): Promise<{ answer: News
  * link. Without `deps.client` the key comes from AI_API_KEY. `requireAiConfig` checks the key and AI_BASE_URL before any
  * budget unit is spent, also with a fake client, so a missing key or a refused AI_BASE_URL throws CONFIG_MISSING and
  * spends nothing.
+ * The share images of every answer, cached or not, go on the image allowlist, so the image route still serves them after a
+ * restart of the process.
  */
 export async function getNews(id: string, deps: NewsDeps = {}): Promise<NewsAnswer> {
   const entry = (await (deps.loadRwaList ?? loadRwaEntries)()).find((e) => e.id === id);
   if (!entry) throw new AppError("NOT_FOUND", "Unknown brand");
   const { answer } = await cached(`news:${id}`, (r) => (r.partial ? PARTIAL_TTL_MS : NEWS_TTL_MS), () => loadNews(entry, deps));
-  // On every answer, cached or not, so the image route still serves these after a restart of the process
   for (const item of answer.items) if (item.from === "web" && item.image) allowPageImage(item.image);
   return answer;
 }

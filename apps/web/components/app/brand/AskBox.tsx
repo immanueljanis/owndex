@@ -77,6 +77,7 @@ function Result({ view }: { view: AskView }) {
  * A chat about one brand. It sends one question at a time to `/api/ask` and keeps the questions and answers of this visit.
  * Where the browser has speech recognition, a microphone button fills the box by voice and asks at once; the answer to a
  * spoken question is read aloud. Where it has none, the button is not shown.
+ * It keeps the last 20 turns of this visit in memory only; nothing is stored.
  */
 export function AskBox({ id, name }: { id: string; name: string }) {
   const [text, setText] = useState("");
@@ -119,7 +120,6 @@ export function AskBox({ id, name }: { id: string; name: string }) {
     busy.current = false;
     if (!mounted.current) return;
     setPending(null);
-    // Keeps the last 20 turns of this visit; nothing is stored
     setTurns((all) => [...all, { q: asked, view: next }].slice(-20));
     if (spoken && next.kind !== "problem") speak(next.text);
   }

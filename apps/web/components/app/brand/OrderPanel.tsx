@@ -13,12 +13,15 @@ const QUICK_AMOUNTS = [1, 5, 10];
 
 type Props = { brand: BrandResponse; text: string; onText(text: string): void; best: BestState; holding: Holding | null; updating: boolean; onTraded(): void };
 
+/**
+ * The buy form of the order panel. The estimate reads in shares, as "What you own" says 1 token = 1 share; the ticker would
+ * read as a second unit next to the token symbol.
+ */
 function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "updating" | "onTraded"> & { trade: Trade }) {
   const check = checkAmount(text, brand.order);
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
   const shown = check.usd === null ? null : ((fresh ?? best.best)?.best ?? null);
-  // In shares, as What you own says 1 token = 1 share; the ticker read as a second unit next to the token symbol
   const estimate = shown ? `${amount(shown.shares)} ${shown.shares === 1 ? "share" : "shares"}` : best.loading ? "…" : "–";
   const waiting = check.usd !== null && !fresh && best.loading;
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;

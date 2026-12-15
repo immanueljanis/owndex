@@ -105,11 +105,11 @@ function HowItWorks({ version }: { version: VersionMarket }) {
  * picture ("=" for a 1:1 backing, "≈" otherwise), one line built from the issuer description, the issuer with its size,
  * the number of versions when Owndex has a choice between them, and two disclosures: the words of the issuer and the version table. Without market
  * data it keeps the version count and the table, and a stock with no Solana version and no market data shows no section.
+ * Market data lists only the versions with a pool, while the brand count includes ones that do not trade. The count prefers
+ * the versions that answered a quote for the amount, so it matches the comparison under it.
  */
 export function Own({ brand, best, market, version }: { brand: BrandResponse; best: BestState; market: MarketState; version: VersionMarket | null }) {
   const count = brand.answers.versions.count;
-  // Market data lists only the versions with a pool; the brand count includes ones that do not trade
-  // Prefer the versions that answered a quote for the amount, so the count matches the comparison under it
   const quoted = best.best?.best ? 1 + best.best.others.length : null;
   const trading = quoted ?? (market.status === "ok" ? market.data.versions.length : count);
   const line = version ? holdingLine(version.holding, brand.name) : null;
