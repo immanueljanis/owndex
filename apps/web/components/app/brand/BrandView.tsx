@@ -16,6 +16,7 @@ import { AskBox } from "./AskBox.tsx";
 import { Glance } from "./Glance.tsx";
 import { News } from "./News.tsx";
 import { OrderPanel } from "./OrderPanel.tsx";
+import { Own } from "./Own.tsx";
 import { PriceChart } from "./PriceChart.tsx";
 import { useBest, useBrand, useHolding, useMarket, useProfile, type ProfileState } from "./hooks.ts";
 
@@ -133,6 +134,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
       </PriceChart>
       <div className="bp-main">
         <Glance brand={brand} market={market} version={version} />
+        <Own brand={brand} best={best} market={market} version={version} />
         <About brand={brand} profile={profile} />
         <News id={brand.id} name={brand.name} />
       </div>
