@@ -159,7 +159,7 @@ const PROMPT = [
   "A brand can show as a logo, as written text, or only through the product itself: its shape, design, packaging or the interface on its screen.",
   "When no logo shows, name the brand from the product. For example an iPhone or AirPods mean Apple, a PlayStation controller means Sony,",
   "a Tesla car means Tesla, a Big Mac box means McDonald's, and a Kindle means Amazon.",
-  "For each brand give the thing you see, for example \"iPhone\" (product), how you know the brand (via): \"logo\" for a logo,",
+  "For each brand give the thing you see in one to three words, for example \"iPhone\" or \"soda can\" (product), how you know the brand (via): \"logo\" for a logo,",
   "\"text\" for a written brand name, or \"product\" when only the product itself shows it, the brand (brand), the company that owns the brand (parentCompany),",
   "the main stock ticker of that parent company when you know it (ticker), the item, for example \"330 ml can of Coca-Cola\" (item),",
   "a typical US retail price of the item in USD (itemPriceUsd), your confidence from 0 to 1 that the brand is correct (confidence),",
