@@ -3,11 +3,13 @@ ENV NODE_ENV=production
 ENV PORT=3000
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY lib ./lib
-COPY server ./server
-COPY components/site/brands.ts ./components/site/brands.ts
-RUN node --conditions=react-server --input-type=module -e "await import('./server/http.ts')"
+COPY packages/core/package.json packages/core/
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+RUN npm ci --omit=dev --ignore-scripts --workspace @owndex/api --include-workspace-root=false && npm cache clean --force
+COPY packages/core ./packages/core
+COPY apps/api ./apps/api
+RUN node --conditions=react-server --input-type=module -e "await import('./apps/api/http.ts')"
 USER node
 EXPOSE 3000
-CMD ["node", "--conditions=react-server", "server/main.ts"]
+CMD ["node", "--conditions=react-server", "apps/api/main.ts"]

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { aiClient } from "../lib/ai.ts";
+import { aiClient } from "@owndex/core/ai.ts";
 import { PUBLIC_DEFAULTS, PUBLIC_ENV_KEYS, findSecrets, secretValues } from "./check-secrets.ts";
 
 const SECRET = "SECRETVALUE123";
@@ -26,7 +26,7 @@ function runScript(cwd: string, script = SCRIPT): { status: number | null; outpu
 function gitRepo(t: TestContext, files: Record<string, string>): string {
   const dir = tempDir(t);
   execFileSync("git", ["init", "-q"], { cwd: dir });
-  for (const [name, content] of Object.entries({ ".gitignore": ".env*\n.next/\n", ...files })) {
+  for (const [name, content] of Object.entries({ ".gitignore": ".env*\napps/web/.next/\n", ...files })) {
     mkdirSync(join(dir, name, ".."), { recursive: true });
     writeFileSync(join(dir, name), content);
   }
@@ -185,7 +185,7 @@ test("the script runs and reports when it is started through a directory link", 
 });
 
 test("the script searches the client build output", (t) => {
-  const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, ".next/static/chunks/app.js": `var k="${SECRET}"` });
+  const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, "apps/web/.next/static/chunks/app.js": `var k="${SECRET}"` });
   const run = runScript(dir);
   assert.equal(run.status, 1);
   assert.match(run.output, /app\.js/);
@@ -203,7 +203,7 @@ test("the script reads values from .env.local, .env.production and .env.producti
 });
 
 test("the script searches the server-rendered pages in the build output", (t) => {
-  const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, ".next/server/app/index.html": `<p>${SECRET}</p>` });
+  const dir = gitRepo(t, { ".env": `API_KEY=${SECRET}\n`, "apps/web/.next/server/app/index.html": `<p>${SECRET}</p>` });
   const run = runScript(dir);
   assert.equal(run.status, 1);
   assert.match(run.output, /index\.html/);

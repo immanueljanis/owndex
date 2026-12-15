@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 
-const OUT = new URL("../lib/__fixtures__/", import.meta.url);
+const OUT = new URL("../packages/core/__fixtures__/", import.meta.url);
 const ORDER_URL = "https://api.jup.ag/swap/v2/order";
 const RPC_URL = "https://api.mainnet-beta.solana.com";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -11,7 +11,7 @@ const JUPITER_GAP_MS = 2600;
 const failed: string[] = [];
 
 /**
- * The route filter must match the one `quote` in lib/jupiter.ts sends.
+ * The route filter must match the one `quote` in packages/core/jupiter.ts sends.
  * The recorded no-route shape is only valid for that filter.
  */
 const EXCLUDE_ROUTERS = "jupiterz,dflow,okx";

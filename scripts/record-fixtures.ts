@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 
 const BASE = "https://pro-api.coingecko.com/api/v3";
-const OUT = new URL("../lib/__fixtures__/", import.meta.url);
+const OUT = new URL("../packages/core/__fixtures__/", import.meta.url);
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const WALLET = "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs";
 const RWA_IDS = new Set([
@@ -41,7 +41,7 @@ async function get(path: string): Promise<any> {
 }
 
 /**
- * Fetches `path`, trims the body and writes it to `lib/__fixtures__/<file>`.
+ * Fetches `path`, trims the body and writes it to `packages/core/__fixtures__/<file>`.
  * A failed endpoint writes nothing and is listed at the end.
  */
 async function record(file: string, path: string, trim: (body: any) => unknown = (body) => body): Promise<any> {

@@ -1,8 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { VersionedTransaction } from "@solana/web3.js";
-import { AppError } from "../lib/http.ts";
-import { USDC_MINT, getOrder } from "../lib/jupiter.ts";
-import { getBalance, simulateAccounts } from "../lib/solana.ts";
+import { AppError } from "@owndex/core/http.ts";
+import { USDC_MINT, getOrder } from "@owndex/core/jupiter.ts";
+import { getBalance, simulateAccounts } from "@owndex/core/solana.ts";
 
 /**
  * Records one sponsored Jupiter order for the fee-payer guard tests, then simulates it on mainnet.
@@ -11,7 +11,7 @@ import { getBalance, simulateAccounts } from "../lib/solana.ts";
  * Jupiter refuses an order whose payer holds no SOL, so the payer is a public address that holds SOL.
  * The fixture is written only when `getOrder` accepts an HTTP 200 answer with a transaction.
  */
-const OUT = new URL("../lib/__fixtures__/jup-order-tx.json", import.meta.url);
+const OUT = new URL("../packages/core/__fixtures__/jup-order-tx.json", import.meta.url);
 const KOX_MINT = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
 const TAKER = "E9LBfA9FkqXnNF86WqN4fQJmDNUEevJruvGUJ1tPDA8E";
 const PAYER = "4gtnFprfzM2CRtRZeh8BuscNFTKvkvF4Cfzb1uneuAJs";

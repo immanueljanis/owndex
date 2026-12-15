@@ -6,7 +6,7 @@ import { parseEnv } from "node:util";
 
 const MIN_VALUE_LENGTH = 8;
 const ENV_FILES = [".env", ".env.local", ".env.production", ".env.production.local"];
-const BUILD_DIRS = [".next/static", ".next/server/app"];
+const BUILD_DIRS = ["apps/web/.next/static", "apps/web/.next/server/app"];
 
 /**
  * Keys whose values are public by design: they appear in code defaults, the README or the client bundle.
@@ -81,7 +81,7 @@ function readEnvValues(): string[] {
 }
 
 /**
- * Lists the client bundle (`.next/static`) and the rendered pages and route code (`.next/server/app`) when they exist.
+ * Lists the client bundle (`apps/web/.next/static`) and the rendered pages and route code (`apps/web/.next/server/app`) when they exist.
  */
 function listBuildFiles(): string[] {
   return BUILD_DIRS.filter((dir) => existsSync(dir)).flatMap((dir) =>
@@ -102,7 +102,7 @@ function listGitFiles(): string[] {
 }
 
 /**
- * Checks that no secret value of 8 or more characters from the env files appears in the build output (`.next/static`, `.next/server/app`) or in a file that git lists.
+ * Checks that no secret value of 8 or more characters from the env files appears in the build output (`apps/web/.next/static`, `apps/web/.next/server/app`) or in a file that git lists.
  * Prints file paths only, never a value. Returns the process exit code: 0 for no match or nothing to check, 1 for a match.
  */
 function main(): number {

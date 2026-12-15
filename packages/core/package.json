@@ -1,0 +1,16 @@
+{
+  "name": "@owndex/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*.ts": "./*.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.18.0",
+    "@solana/web3.js": "1.99.0",
+    "bs58": "6.0.0",
+    "pg": "8.23.1",
+    "server-only": "0.0.1"
+  }
+}

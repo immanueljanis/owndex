@@ -3,30 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "start:api": "node --conditions=react-server server/main.ts",
-    "test": "node --conditions=react-server --test \"lib/**/*.test.ts\" \"server/**/*.test.ts\" \"scripts/**/*.test.ts\"",
-    "check": "npm test && next build && node scripts/check-secrets.ts"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "1.18.0",
-    "@hono/node-server": "2.1.11",
-    "@privy-io/react-auth": "3.53.1",
-    "@solana-program/memo": "0.16.0",
-    "@solana-program/system": "0.16.0",
-    "@solana-program/token": "0.18.0",
-    "@solana/kit": "8.6.0",
-    "@solana/web3.js": "1.99.0",
-    "bs58": "6.0.0",
-    "hono": "4.13.23",
-    "next": "16.5.1",
-    "pg": "8.23.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "server-only": "0.0.1"
+    "dev": "node scripts/dev.ts",
+    "build": "node --env-file-if-exists=.env node_modules/next/dist/bin/next build apps/web",
+    "start": "node --env-file-if-exists=.env node_modules/next/dist/bin/next start apps/web",
+    "start:api": "node --conditions=react-server apps/api/main.ts",
+    "test": "node --conditions=react-server --test \"packages/core/**/*.test.ts\" \"apps/api/**/*.test.ts\" \"apps/web/lib/**/*.test.ts\" \"apps/web/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "check": "npm test && npm run build && node scripts/check-secrets.ts"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.5.17",

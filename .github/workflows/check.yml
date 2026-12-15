@@ -35,3 +35,28 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the API image
+        run: docker build -f Dockerfile.api -t owndex-api .
+      - name: Build the web image
+        run: docker build -f Dockerfile --build-arg NEXT_PUBLIC_PRIVY_APP_ID=cm0000000000000000000test -t owndex-web .
+      - name: The API image refuses to start without DATABASE_URL
+        run: |
+          set +e
+          docker run --rm owndex-api > api.log 2>&1
+          code=$?
+          cat api.log
+          test "$code" = 1 && grep -q "Schema steps failed" api.log
+      - name: The web image starts, answers /health, and answers CONFIG_MISSING for /api without API_ORIGIN
+        run: |
+          docker run -d --name web -p 3000:3000 owndex-web
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/health && break; sleep 1; done
+          curl -s http://localhost:3000/health | grep -q '"ok":true'
+          curl -s http://localhost:3000/api/search?q=coca | grep -q 'Missing environment variable API_ORIGIN'
+          curl -s http://localhost:3000/app | grep -q '<html'
+          docker logs web
