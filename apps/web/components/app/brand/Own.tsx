@@ -104,11 +104,12 @@ function HowItWorks({ version }: { version: VersionMarket }) {
  * What a person owns after a buy, for the version that Owndex buys for the amount: one token against one share in a small
  * picture ("=" for a 1:1 backing, "≈" otherwise), one line built from the issuer description, the issuer with its size,
  * the number of versions on Solana, and two disclosures: the words of the issuer and the version table. Without market
- * data it keeps the version count and the table.
+ * data it keeps the version count and the table, and a stock with no Solana version and no market data shows no section.
  */
 export function Own({ brand, best, market, version }: { brand: BrandResponse; best: BestState; market: MarketState; version: VersionMarket | null }) {
   const count = brand.answers.versions.count;
   const line = version ? holdingLine(version.holding, brand.name) : null;
+  if (!line && count === 0 && market.status !== "loading") return null;
   return (
     <section className="bp-sec ow" aria-labelledby="ow-title">
       <div className="bp-sec-head">

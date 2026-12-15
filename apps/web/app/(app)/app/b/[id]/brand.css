@@ -226,8 +226,8 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .gl-tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
   .gl-v{font-size:23px}
   .ow-top{grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:24px;margin-top:14px}
-  .bp-main>.bp-sec:first-child{margin-top:32px}
-  .bp-sec{margin-top:26px;padding-top:24px}
+  .bp-main>.bp-sec:first-child{margin-top:28px}
+  .bp-sec{margin-top:24px;padding-top:22px}
   .bp-sec-head h2{font-size:24px}
   .ab-lead{font-size:19px}
   .ab-tags{flex-wrap:wrap;margin-right:0;padding-right:0;overflow:visible}
