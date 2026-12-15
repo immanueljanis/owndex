@@ -1,18 +1,18 @@
 /* brand page: news */
-.nw-list{list-style:none;margin:10px 0 0;padding:0}
-.nw-item{position:relative;display:grid;grid-template-columns:64px minmax(0,1fr);gap:14px;padding:16px 0;border-top:1px solid var(--line)}
+.nw-list{list-style:none;margin:6px 0 0;padding:0}
+.nw-item{position:relative;display:flow-root;padding:12px 0;border-top:1px solid var(--line)}
 .nw-item:first-child{border-top:0}
-.nw-pic{width:64px;height:64px;border-radius:14px;overflow:hidden;background:var(--soft);display:grid;place-items:center;flex:none}
+.nw-pic{float:right;width:52px;height:52px;margin:2px 0 4px 14px;border-radius:12px;overflow:hidden;background:var(--soft);display:grid;place-items:center}
 .nw-pic img{width:100%;height:100%;object-fit:cover;display:block}
-.nw-mark{font:600 22px/1 var(--font-sans);color:#3A4A7A;background:#EEF2FB}
+.nw-mark{font:600 19px/1 var(--font-sans);color:#3A4A7A;background:#EEF2FB}
 .nw-mark.cg{background:#F2F8EF}
-.nw-mark.cg img{width:28px;height:28px;object-fit:contain}
-.nw-body{min-width:0}
+.nw-mark.cg img{width:24px;height:24px;object-fit:contain}
+.nw-body{display:block}
 .nw-meta{margin:0;display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.5;color:var(--ink-2);min-width:0}
 .nw-meta>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nw-meta time{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
 .nw-meta time::before{content:"";width:3px;height:3px;border-radius:50%;background:var(--ink-3)}
-.nw-title{margin:3px 0 0;font:500 16px/1.4 var(--font-sans);letter-spacing:-.01em;color:var(--ink);text-wrap:pretty}
+.nw-title{margin:2px 0 0;font:500 15px/1.4 var(--font-sans);letter-spacing:-.01em;color:var(--ink);text-wrap:pretty}
 .nw-title a{text-decoration:none;color:inherit;border-radius:6px}
 .nw-title a::after{content:"";position:absolute;inset:0}
 .nw-title a:focus-visible{outline:2px solid var(--sky-2);outline-offset:3px}
@@ -21,9 +21,10 @@
   .nw-item:hover .nw-title a{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
   .nw-item:hover .nw-out{transform:translate(2px,-2px)}
 }
-.nw-why{margin:6px 0 0;font-size:14px;line-height:1.5;color:var(--ink-2);text-wrap:pretty}
+.nw-why{margin:4px 0 0;font-size:13.5px;line-height:1.45;color:var(--ink-2);text-wrap:pretty}
 .nw-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.nw-credit{margin:4px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--ink-2);display:grid;gap:6px}
+.nw-more{margin:2px 0 6px}
+.nw-credit{margin:0;padding-top:10px;border-top:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--ink-2);display:grid;gap:6px}
 .nw-credit p{margin:0}
 .nw-credit a{min-height:32px;border-radius:6px}
 .nw-credit a:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
@@ -33,13 +34,17 @@
 .nw-retry:hover{border-color:var(--ink)}
 .nw-retry:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
 .nw-wait{margin:14px 0 0;font-size:14px;color:var(--ink-2)}
-.nw-sk{display:grid;grid-template-columns:64px minmax(0,1fr);gap:14px;padding:16px 0}
-.skel.nw-sk-pic{width:64px;height:64px;border-radius:14px;animation-duration:2.4s}
-.nw-sk-lines{display:grid;gap:10px;align-content:center}
+.nw-sk{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:14px;padding:12px 0}
+.skel.nw-sk-pic{grid-column:2;grid-row:1;width:52px;height:52px;border-radius:12px;animation-duration:2.4s}
+.nw-sk-lines{grid-column:1;grid-row:1;display:grid;gap:10px;align-content:center}
 .nw-sk-lines .skel{height:14px;border-radius:7px;animation-duration:2.4s}
 .nw-sk-lines .skel+.skel{width:70%}
 @media (min-width:960px){
-  .nw-item,.nw-sk{grid-template-columns:88px minmax(0,1fr);gap:18px;padding:18px 0}
-  .nw-pic,.skel.nw-sk-pic{width:88px;height:88px;border-radius:16px}
-  .nw-title{font-size:17px}
+  .nw-item,.nw-sk{display:grid;grid-template-columns:72px minmax(0,1fr);gap:16px;padding:14px 0}
+  .nw-pic{float:none;margin:0}
+  .nw-body{min-width:0}
+  .skel.nw-sk-pic,.nw-sk-lines{grid-column:auto;grid-row:auto}
+  .nw-pic,.skel.nw-sk-pic{width:72px;height:72px;border-radius:14px}
+  .nw-title{font-size:16px}
+  .nw-why{font-size:14px}
 }

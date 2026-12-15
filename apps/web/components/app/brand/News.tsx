@@ -65,12 +65,16 @@ function Row({ row }: { row: NewsRow }) {
   );
 }
 
+/** The number of news rows that show before a person asks for more. */
+const FIRST_ROWS = 2;
+
 function Body({ view, name, onRetry }: { view: NewsView | null; name: string; onRetry(): void }) {
+  const [all, setAll] = useState(false);
   if (view === null) {
     return (
       <div role="status">
         <p className="nw-wait">Looking for recent news. This can take a few seconds.</p>
-        {[0, 1, 2].map((i) => (
+        {[0, 1].map((i) => (
           <div key={i} className="nw-sk">
             <div className="skel nw-sk-pic" />
             <div className="nw-sk-lines">
@@ -95,13 +99,19 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       </div>
     );
   }
+  const more = view.rows.length - FIRST_ROWS;
   return (
     <>
-      <ul className="nw-list">
-        {view.rows.map((row, i) => (
+      <ul className="nw-list" id="nw-list">
+        {(all ? view.rows : view.rows.slice(0, FIRST_ROWS)).map((row, i) => (
           <Row key={`${i}-${row.title}`} row={row} />
         ))}
       </ul>
+      {more > 0 && (
+        <button type="button" className="bp-more nw-more" aria-expanded={all} aria-controls="nw-list" onClick={() => setAll(!all)}>
+          {all ? "Show less" : `More news (${more})`}
+        </button>
+      )}
       {(view.credit || view.rows.some((row) => row.web)) && (
         <div className="nw-credit">
           {view.rows.some((row) => row.web) && <p>Web items are found by web search, and their summaries are written with AI.</p>}
@@ -117,9 +127,10 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
 }
 
 /**
- * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and an image or a source mark. It
- * mounts with the loaded brand, so the news call starts after the brand data and never holds up the order panel. An
- * answer can take 12 seconds; the skeleton keeps the height of three rows meanwhile. Every error stays inside this section.
+ * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and an image or a source mark. The
+ * first 2 show, and a "More news" button shows the rest. It mounts with the loaded brand, so the news call starts after the
+ * brand data and never holds up the order panel. An answer can take 12 seconds; the skeleton keeps the height of two rows
+ * meanwhile. Every error stays inside this section.
  */
 export function News({ id, name }: { id: string; name: string }) {
   const [view, setView] = useState<NewsView | null>(null);
