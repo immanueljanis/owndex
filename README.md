@@ -4,7 +4,9 @@
 
 Point your phone camera at something you buy. Owndex finds the company behind it, explains its stock in plain words with CoinGecko data, and lets you own a piece of it as a tokenized stock on Solana, paid in USDC.
 
-**Try it:** [owndex.online](https://owndex.online). On a phone, tap Launch app, turn on the camera and point it at a can, a logo or an app. On a laptop, type a brand name, upload a photo, or open a brand page such as [Meta](https://owndex.online/app/b/meta-platforms).
+**Live app:** [owndex.online](https://owndex.online) · **X:** [@owndex](https://x.com/owndex)
+
+**Try it:** On a phone, tap Launch app, turn on the camera and point it at a can, a logo or an app. On a laptop, type a brand name, upload a photo, or open a brand page such as [Meta](https://owndex.online/app/b/meta-platforms).
 
 Built for the Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track.
 
