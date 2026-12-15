@@ -1,6 +1,6 @@
 import type { BrandAnswers } from "@owndex/core/brand.ts";
 import { easeWord } from "@owndex/core/landing-view.ts";
-import type { Activity, Holders, HoldingNote, IssuerCard, MarketView, PriceContext, VersionMarket } from "@owndex/core/market.ts";
+import type { HoldingNote, IssuerCard, MarketView, PriceContext, VersionMarket } from "@owndex/core/market.ts";
 import type { CompanyProfile, ProfileProduct } from "@owndex/core/profile.ts";
 import { count, monthYear, pct, shortUsd, usd } from "./format.ts";
 
@@ -19,21 +19,13 @@ export function rangeView(range: PriceContext["range1y"]): RangeView | null {
   return { at, word, low: usd(range.lowUsd), high: usd(range.highUsd) };
 }
 
-/** One change beside the chart. `line` is the 7 day price line, on the 7 day change only. */
-export type PeriodChange = { label: string; text: string; up: boolean; line?: number[] };
+/** The year change under the chart. */
+export type PeriodChange = { label: string; text: string; up: boolean };
 
-/**
- * The changes beside the 1-year chart: 7 days with its 7 day line, 30 days from the market data, and the year (or since the
- * month of the first chart point). A change with no value is left out.
- */
-export function periodChanges(change: BrandAnswers["change"], price: PriceContext | null): PeriodChange[] {
-  const { year } = change;
-  const rows: Array<[string, number | null, number[] | undefined]> = [
-    ["7 days", change.week, price && price.spark7d.length > 1 ? price.spark7d : undefined],
-    ["30 days", price?.change30dPct ?? null, undefined],
-    [year && year.sinceTs !== null ? `Since ${monthYear(year.sinceTs)}` : "1 year", year?.pct ?? null, undefined],
-  ];
-  return rows.flatMap(([label, value, line]) => (value === null ? [] : [{ label, text: pct(value, 1), up: value >= 0, ...(line ? { line } : {}) }]));
+/** The change over the year (or since the month of the first chart point), the one change under the 1-year chart. */
+export function yearChange(year: BrandAnswers["change"]["year"]): PeriodChange | null {
+  if (!year) return null;
+  return { label: year.sinceTs !== null ? `Since ${monthYear(year.sinceTs)}` : "1 year", text: pct(year.pct, 1), up: year.pct >= 0 };
 }
 
 /** The version that Owndex buys for the amount: the version of the best pick, else the most liquid one. Null without data. */
@@ -68,40 +60,6 @@ export function productsOf(profile: Pick<CompanyProfile, "knownFor"> & { product
   return Array.isArray(profile.products) ? profile.products : profile.knownFor.map((name) => ({ name, about: null, slug: null }));
 }
 
-/** The holders tile: the count, the holder line, a caption with the start of the line, and a note on what the count adds up. */
-export type HoldersTile = { value: string; line: number[]; caption: string | null; note: string | null };
-
-/**
- * The holders tile from the added-up holders of the market data. The line ends at the count, which is newer than the last
- * weekly point, and the caption compares the count with the first point of the line. The note says that a count of more
- * than one version counts a wallet that holds two of them twice. No holders gives null.
- */
-export function holdersTile(holders: Holders | null): HoldersTile | null {
-  if (!holders) return null;
-  const { count: total, versions, series } = holders;
-  const note = versions > 1 ? `Adds up ${versions} versions on Solana, so one wallet that holds two of them counts twice.` : null;
-  if (total <= 0) return { value: "0", line: [], caption: "No one holds it on Solana yet.", note };
-  if (!series) return { value: count(total), line: [], caption: null, note };
-  const first = series.values[0];
-  const since = monthYear(series.fromTs);
-  const caption = first < total ? `Up from ${count(first)} in ${since}` : first > total ? `Down from ${count(first)} in ${since}` : `The same as in ${since}`;
-  return { value: count(total), line: [...series.values, total], caption, note };
-}
-
-/** The trades tile: the traders, the share of buys in all trades (0 to 1) and the counts. */
-export type TradesTile = { value: string; buyShare: number; buys: string; sells: string };
-
-/** The trades of the last 24 hours. No trade gives an even bar and the words "No trades today". */
-export function tradesTile(activity: Activity): TradesTile {
-  const total = activity.buys + activity.sells;
-  return {
-    value: total > 0 ? `${count(activity.traders)} ${activity.traders === 1 ? "trader" : "traders"}` : "No trades today",
-    buyShare: total > 0 ? activity.buys / total : 0.5,
-    buys: `${count(activity.buys)} ${activity.buys === 1 ? "buy" : "buys"}`,
-    sells: `${count(activity.sells)} ${activity.sells === 1 ? "sell" : "sells"}`,
-  };
-}
-
 const LEVELS = ["none", "hard", "ok", "easy"] as const;
 
 /**
@@ -129,15 +87,23 @@ export function pastTile(past: BrandAnswers["ifBought"]): PastTile | null {
   return { label: `$${past.stakeUsd} ${when}`, value: usd(past.valueUsd), stake: past.stakeUsd / top, now: past.valueUsd / top, up: past.up };
 }
 
-/** One row of "More numbers". `line` is a small line drawn beside the value. */
-export type MoreRow = { label: string; value: string; line?: number[] };
+/** One row of "More numbers". `line` is a small line drawn beside the value; `tip` explains the label. */
+export type MoreRow = { label: string; value: string; line?: number[]; tip?: string };
 
 /**
- * The rows behind "More numbers": the money held in the tokens with its line, the 200 day change, the buy and sell gap and
- * the venues of the version that Owndex buys, and the bets of traders. A row with no data is left out.
+ * The rows behind "More numbers": the holders on Solana (a count of several versions counts a wallet that holds two of them
+ * twice, and the tip says so), the traders today, the money held in the tokens with its line, the 200 day change, the buy and
+ * sell gap and the venues of the version that Owndex buys, and the bets of traders. A row with no data is left out.
  */
 export function moreRows(people: BrandAnswers["people"], market: MarketView, version: VersionMarket | null): MoreRow[] {
   const rows: MoreRow[] = [];
+  const holders = market.adoption.holders;
+  if (holders) {
+    const tip = holders.versions > 1 ? `Adds up ${holders.versions} versions on Solana, so one wallet that holds two of them counts twice.` : null;
+    rows.push({ label: "Holders on Solana", value: count(holders.count), ...(tip ? { tip } : {}) });
+  }
+  const activity = market.activity;
+  if (activity && activity.buys + activity.sells > 0) rows.push({ label: "Traders today", value: count(activity.traders) });
   const caps = market.adoption.marketCap;
   if (caps) rows.push({ label: `Held as tokens, since ${monthYear(caps.fromTs)}`, value: shortUsd(caps.values[caps.values.length - 1]), line: caps.values });
   if (market.price.change200dPct !== null) rows.push({ label: "Change over 200 days", value: pct(market.price.change200dPct, 1) });
