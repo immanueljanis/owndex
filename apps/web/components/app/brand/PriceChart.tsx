@@ -56,6 +56,7 @@ export function PriceChart({ brand }: { brand: BrandResponse }) {
             <path d={shape.area} fill={`url(#${gradient})`} />
             <path d={shape.line} fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           </svg>
+          {at && <span className="bp-guide" style={{ left: `${(at.x / CHART_W) * 100}%` }} aria-hidden="true" />}
           {at && (
             <span className={`bp-dot ${up ? "up" : "dn"}`} style={{ left: `${(at.x / CHART_W) * 100}%`, top: `${(at.y / CHART_H) * 100}%` }} aria-hidden="true" />
           )}

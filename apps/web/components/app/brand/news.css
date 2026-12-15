@@ -8,10 +8,10 @@
 .nw-mark.cg{background:#F2F8EF}
 .nw-mark.cg img{width:28px;height:28px;object-fit:contain}
 .nw-body{min-width:0}
-.nw-meta{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
-.nw-meta>*+*{display:inline-flex;align-items:center;gap:8px}
-.nw-meta>*+*::before{content:"";width:3px;height:3px;border-radius:50%;background:currentColor}
-.nw-meta time{color:var(--ink)}
+.nw-meta{margin:0;display:flex;align-items:center;gap:8px;font-size:12.5px;line-height:1.5;color:var(--ink-2);min-width:0}
+.nw-meta>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nw-meta time{flex:none;display:inline-flex;align-items:center;gap:8px;color:var(--ink)}
+.nw-meta time::before{content:"";width:3px;height:3px;border-radius:50%;background:var(--ink-3)}
 .nw-title{margin:3px 0 0;font:500 16px/1.4 var(--font-sans);letter-spacing:-.01em;color:var(--ink);text-wrap:pretty}
 .nw-title a{text-decoration:none;color:inherit;border-radius:6px}
 .nw-title a::after{content:"";position:absolute;inset:0}

@@ -194,6 +194,8 @@ test("facts: a late chart, one holder, a rise and no change, one version and two
 test("facts leave out a fact with no data and keep the trade level, at 0 when no version trades", () => {
   const bare = factsOf(answers({ ifBought: null, people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: null }, tradable: false }));
   assert.deepEqual(bare.map((f) => [f.id, said(f), f.meter]), [["easy", "**Not tradable**. There is nothing to trade on Solana right now.", 0]]);
+  const untradable = factsOf(answers({ tradable: false, versions: [version("xStocks", "a"), version("Ondo", "b")] })).find((f) => f.id === "versions")!;
+  assert.equal(said(untradable), "It comes as **2 token versions**, from xStocks and Ondo.");
   const onlyOpen = factsOf(answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 0, perpsOpenInterestUsd: 4_100_000 } })).find((f) => f.id === "traders")!;
   assert.equal(said(onlyOpen), "**$4.1M** is riding on open bets about where its price goes.");
   const onlyVolume = factsOf(answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 950, perpsOpenInterestUsd: null } })).find((f) => f.id === "traders")!;

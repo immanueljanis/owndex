@@ -122,7 +122,8 @@ function tradersFact(people: BrandAnswers["people"]): Fact | null {
 /**
  * The facts of the brand page in plain sentences, from the answers of `/api/brand/{id}`: what $10 put in a year ago is worth,
  * the holders and their change over a week, the bets of traders on the price, how easy it is to buy and sell, and the token
- * versions with their issuers. A fact with no data is left out. The words "perps", "open interest" and "liquidity" never show.
+ * versions with their issuers; the line that Owndex picks the best version shows only when a version trades. A fact with no
+ * data is left out. The words "perps", "open interest" and "liquidity" never show.
  */
 export function factsOf(answers: Pick<BrandAnswers, "ifBought" | "people" | "easy" | "versions">): Fact[] {
   const facts: Array<Fact | null> = [];
@@ -137,7 +138,7 @@ export function factsOf(answers: Pick<BrandAnswers, "ifBought" | "people" | "eas
   const { count: versions, issuers } = answers.versions;
   if (versions > 0) {
     const what = versions === 1 ? "1 token version" : `${versions} token versions`;
-    const pick = versions > 1 ? " Owndex buys the one that gives you the most for your amount." : "";
+    const pick = versions > 1 && answers.easy.level > 0 ? " Owndex buys the one that gives you the most for your amount." : "";
     facts.push({ id: "versions", parts: ["It comes as ", what, issuers.length > 0 ? `, from ${listOf(issuers)}.${pick}` : `.${pick}`] });
   }
   return facts.filter((fact): fact is Fact => fact !== null);
