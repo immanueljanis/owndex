@@ -99,8 +99,9 @@ function useSize() {
   return { ref, size };
 }
 
-function place(rect: Rect): CSSProperties {
-  return { left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` };
+/** The box of a label in percent of the view, and `--drop`, the px from the top of the box to a chip inside it. */
+function place(rect: Rect, drop: number): CSSProperties {
+  return { left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%`, "--drop": `${drop}px` } as CSSProperties;
 }
 
 /**
@@ -123,10 +124,10 @@ export function LiveLabels({ labels, frame, ...taps }: { labels: Label[]; frame:
     <>
       <div className="tags" ref={ref}>
         {floating.map(({ label, rect }, i) => {
-          const { at, right } = places[i];
+          const { at, right, drop } = places[i];
           const cls = ["tag", at !== "above" && at, right && "right", label.leaving && "out"].filter(Boolean).join(" ");
           return (
-            <div key={label.key} className={cls} style={place(rect)}>
+            <div key={label.key} className={cls} style={place(rect, drop)}>
               <i />
               <i />
               <i />
