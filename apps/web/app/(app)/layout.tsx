@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AppWallet } from "../../components/app/AppWallet.tsx";
 import { Shell } from "../../components/app/Shell.tsx";
 import { mono, sans } from "../fonts.ts";
+import { serif } from "../(site)/fonts.ts";
 import "../tokens.css";
 import "./app.css";
 
@@ -21,7 +22,7 @@ export const viewport: Viewport = {
 /** Root layout of the web app under /app. The landing page has its own root layout. */
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} ${mono.variable}`}>
+    <html lang="en" className={`${sans.variable} ${mono.variable} ${serif.variable}`}>
       <body>
         <AppWallet>
           <Shell>{children}</Shell>

@@ -43,7 +43,7 @@ export function ScanScreen() {
 
   return (
     <div className="fade">
-      <div className="pg-head">
+      <div className="pg-head band">
         <h1>
           Point at something <em>you buy.</em>
         </h1>
@@ -70,7 +70,7 @@ export function ScanScreen() {
             )}
             {cam.state === "asking" && (
               <div className="cam-empty">
-                <div className="spin cam-spin" />
+                <div className="spin" />
                 <div>Waiting for camera access…</div>
                 <div className="cam-sub">Tap Allow in the browser box.</div>
               </div>

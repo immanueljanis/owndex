@@ -39,21 +39,19 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
     const parent = parentLine(d);
     const guess = guessLine(d);
     return (
-      <div className="split found-split">
-        <div className="l">
-          <div className="fade hero-res">
-            <BrandLogo brand={d.brand ?? match.name} symbol={match.symbol} size="xl" />
-            <div className="k">{d.brand ? `${match.name} · ${match.symbol}` : match.symbol}</div>
-            <h1 className="res-h" ref={heading} tabIndex={-1}>
-              {d.brand ?? match.name}
-            </h1>
-            {parent && <p className="sub">{parent}</p>}
-            {guess && <div className="guess">{guess}</div>}
-          </div>
+      <div className="fade">
+        <div className="band hero-res">
+          <BrandLogo brand={d.brand ?? match.name} symbol={match.symbol} size="xl" />
+          <div className="k">{d.brand ? `${match.name} · ${match.symbol}` : match.symbol}</div>
+          <h1 className="res-h" ref={heading} tabIndex={-1}>
+            {d.brand ?? match.name}
+          </h1>
+          {parent && <p className="sub">{parent}</p>}
+          {guess && <div className="guess">{guess}</div>}
         </div>
-        <div className="r">
+        <div className="narrow found-r">
           {d.priceUsd != null && (
-            <div className="card price-card fade">
+            <div className="card price-card">
               <div>
                 <div className="k">{match.symbol}, 1 share</div>
                 <div className="big">{usd(d.priceUsd)}</div>
@@ -78,19 +76,23 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
 
   const parent = parentLine(d);
   return (
-    <div className="fade hero-res narrow res-none">
-      <div className="lg xl dash" aria-hidden="true">
-        <span className="res-q">?</span>
+    <div className="fade narrow res-none">
+      <div className="band hero-res">
+        <div className="lg xl dash" aria-hidden="true">
+          <span className="res-q">?</span>
+        </div>
+        <h2 className="res-h" ref={heading} tabIndex={-1}>
+          {d.kind === "no-stock" ? `No stock for ${d.brand} yet` : "Not sure what that is"}
+        </h2>
+        <p className="sub">
+          {d.kind === "no-stock"
+            ? `${parent ? `${parent}. ` : ""}We found no stock token for it on Solana, so there is nothing to own here.`
+            : "Try a clearer photo of the logo or the pack, type the name, or use a photo."}
+        </p>
       </div>
-      <h2 className="res-h" ref={heading} tabIndex={-1}>
-        {d.kind === "no-stock" ? `No stock for ${d.brand} yet` : "Not sure what that is"}
-      </h2>
-      <p className="sub">
-        {d.kind === "no-stock"
-          ? `${parent ? `${parent}. ` : ""}We found no stock token for it on Solana, so there is nothing to own here.`
-          : "Try a clearer photo of the logo or the pack, type the name, or use a photo."}
-      </p>
-      <Retry {...actions} />
+      <div className="card">
+        <Retry {...actions} />
+      </div>
     </div>
   );
 }
