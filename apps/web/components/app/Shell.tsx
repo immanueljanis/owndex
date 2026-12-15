@@ -3,48 +3,42 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore, type ReactNode } from "react";
-import { currentOf, type Tab } from "../../lib/nav.ts";
+import { shortAddress } from "../../lib/format.ts";
+import { TAB_HREF, currentOf, type Tab } from "../../lib/nav.ts";
+import { useWallet } from "../../lib/wallet.tsx";
 import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import { OwndexMark } from "../OwndexMark.tsx";
+import { ISSUE_TEXT, SignInButton } from "./SignInButton.tsx";
 
-const TABS: Array<{ t: Tab; href: string; label: string; icon: ReactNode }> = [
-  {
-    t: "scan",
-    href: "/app",
-    label: "Scan",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
-        <circle cx="12" cy="12" r="3.5" />
-      </svg>
-    ),
-  },
-  {
-    t: "wall",
-    href: "/app/wall",
-    label: "My brands",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="4" y="4" width="7" height="7" rx="2" />
-        <rect x="13" y="4" width="7" height="7" rx="2" />
-        <rect x="4" y="13" width="7" height="7" rx="2" />
-        <rect x="13" y="13" width="7" height="7" rx="2" strokeDasharray="3 2" />
-      </svg>
-    ),
-  },
-  {
-    t: "wallet",
-    href: "/app/wallet",
-    label: "Wallet",
-    icon: (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 7a2 2 0 0 1 2-2h11v4" />
-        <rect x="4" y="7" width="16" height="12" rx="2.5" />
-        <circle cx="16" cy="13" r="1.3" />
-      </svg>
-    ),
-  },
-];
+const LABEL: Record<Tab, string> = { scan: "Scan", wall: "My brands", wallet: "Wallet" };
+
+const ICON: Record<Tab, ReactNode> = {
+  scan: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" />
+      <circle cx="12" cy="12" r="3.5" />
+    </svg>
+  ),
+  wall: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="4" width="7" height="7" rx="2" />
+      <rect x="13" y="4" width="7" height="7" rx="2" />
+      <rect x="4" y="13" width="7" height="7" rx="2" />
+      <rect x="13" y="13" width="7" height="7" rx="2" strokeDasharray="3 2" />
+    </svg>
+  ),
+  wallet: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7a2 2 0 0 1 2-2h11v4" />
+      <rect x="4" y="7" width="16" height="12" rx="2.5" />
+      <circle cx="16" cy="13" r="1.3" />
+    </svg>
+  ),
+};
+
+/** The places in the order of the top bar. The bottom bar puts Scan in the middle, under the thumb. */
+const TOP_ORDER: Tab[] = ["scan", "wall", "wallet"];
+const DOCK_ORDER: Tab[] = ["wall", "scan", "wallet"];
 
 function subscribeOnline(onChange: () => void): () => void {
   window.addEventListener("online", onChange);
@@ -55,28 +49,67 @@ function subscribeOnline(onChange: () => void): () => void {
   };
 }
 
+/** The link to one place. `aria-current` marks it, and the styles read that attribute, so the mark and the screen reader agree. */
+function PlaceLink({ path, tab, className }: { path: string; tab: Tab; className?: string }) {
+  return (
+    <Link href={TAB_HREF[tab]} className={className} aria-current={currentOf(path, tab)}>
+      <span className="ic">{ICON[tab]}</span>
+      {LABEL[tab]}
+    </Link>
+  );
+}
+
 /**
- * The app frame: top bar, offline banner, page, legal line and bottom tabs.
- * `account` fills the right side of the top bar.
+ * The right side of the top bar. Signed in, it is the short wallet address and opens the wallet. Signed in with a wallet issue,
+ * it opens the wallet page, which explains the issue. Else it is the sign-in button, which also shows the loading, not set up
+ * and unavailable states.
  */
-export function Shell({ children, account }: { children: ReactNode; account?: ReactNode }) {
+function Account() {
+  const wallet = useWallet();
+  if (wallet.address) {
+    return (
+      <Link className="acct" href="/app/wallet" aria-label={`Your wallet, ${shortAddress(wallet.address)}`}>
+        <i className="acct-dot" aria-hidden="true" />
+        <span className="mono">{shortAddress(wallet.address)}</span>
+      </Link>
+    );
+  }
+  if (wallet.issue && ISSUE_TEXT[wallet.issue].signedIn) {
+    return (
+      <Link className="acct" href="/app/wallet">
+        <i className="acct-dot warn" aria-hidden="true" />
+        Check wallet
+      </Link>
+    );
+  }
+  return <SignInButton className="acct">Sign in</SignInButton>;
+}
+
+/**
+ * The app frame. The top bar has the logo lockup of the landing page, the three places on a wide screen, and the account.
+ * On a phone the places move to a bottom bar, with Scan as the large button in the middle. Then come the offline banner,
+ * the page and the legal line.
+ */
+export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/app";
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   return (
     <div className="shell">
       <header className="top">
-        <Link className="logo" href="/" aria-label="Owndex home">
-          <OwndexMark size={18} />
-          Owndex
-        </Link>
-        <nav className="dnav" aria-label="App">
-          {TABS.map((x) => (
-            <Link key={x.t} href={x.href} className={currentOf(path, x.t) ? "on" : undefined} aria-current={currentOf(path, x.t)}>
-              {x.label}
-            </Link>
-          ))}
-        </nav>
-        <div>{account}</div>
+        <div className="top-in">
+          <Link className="logo" href="/" aria-label="Owndex home">
+            <OwndexMark size={21} />
+            Owndex
+          </Link>
+          <nav className="dnav" aria-label="App">
+            {TOP_ORDER.map((t) => (
+              <PlaceLink key={t} path={path} tab={t} />
+            ))}
+          </nav>
+          <div className="acct-slot">
+            <Account />
+          </div>
+        </div>
       </header>
       {!online && <div className="banner off">You are offline. Answers and orders wait until you are back.</div>}
       <main className="main">{children}</main>
@@ -87,12 +120,9 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
           <CoinGeckoCredit link />
         </b>
       </div>
-      <nav className="tabs" aria-label="App">
-        {TABS.map((x) => (
-          <Link key={x.t} href={x.href} className={currentOf(path, x.t) ? "on" : undefined} aria-current={currentOf(path, x.t)}>
-            {x.icon}
-            {x.label}
-          </Link>
+      <nav className="dock" aria-label="App">
+        {DOCK_ORDER.map((t) => (
+          <PlaceLink key={t} path={path} tab={t} className={t === "scan" ? "go" : undefined} />
         ))}
       </nav>
     </div>
