@@ -184,6 +184,51 @@ export function mergeLabels(previous: readonly Label[], brands: readonly Detecte
   return [...next, ...gone];
 }
 
+/** One answer of the live scan: its brands and the size of the video frame that their boxes refer to. */
+export type Answer = { brands: readonly DetectedBrand[]; frame: Size };
+
+/**
+ * The labels on the camera. `held` is an answer that came while a finger was down on a chip (`pressed`). `opening` is the
+ * key of the chip that a tap opens.
+ */
+export type LiveView = { labels: Label[]; frame: Size | null; held: Answer | null; pressed: boolean; opening: string | null };
+
+export type LiveEvent =
+  | { type: "answer"; answer: Answer }
+  | { type: "press"; down: boolean }
+  | { type: "open"; key: string }
+  | { type: "settle" }
+  | { type: "clear" };
+
+export const EMPTY_VIEW: LiveView = { labels: [], frame: null, held: null, pressed: false, opening: null };
+
+/**
+ * The next state of the labels. An answer replaces the labels (`mergeLabels`) and the frame, unless a finger is down on a
+ * chip: then the answer is held, so no chip moves under the finger, and the release applies the latest held answer. After
+ * a tap opens a chip, answers are dropped and that chip stays, not leaving, until the page changes. `settle` removes the
+ * labels that finished leaving, but not while a finger is down. A lift without a press, such as a mouse that leaves a chip,
+ * changes nothing. `clear` empties all.
+ */
+export function liveView(view: LiveView, event: LiveEvent): LiveView {
+  switch (event.type) {
+    case "answer":
+      if (view.opening) return view;
+      if (view.pressed) return { ...view, held: event.answer };
+      return { ...view, labels: mergeLabels(view.labels, event.answer.brands), frame: event.answer.frame, held: null };
+    case "press":
+      if (event.down) return { ...view, pressed: true };
+      if (!view.pressed) return view;
+      if (!view.held || view.opening) return { ...view, pressed: false, held: null };
+      return liveView({ ...view, pressed: false }, { type: "answer", answer: view.held });
+    case "open":
+      return { ...view, opening: event.key, held: null, labels: view.labels.map((l) => (l.key === event.key ? { ...l, leaving: false } : l)) };
+    case "settle":
+      return view.pressed ? view : { ...view, labels: view.labels.filter((l) => !l.leaving) };
+    case "clear":
+      return EMPTY_VIEW;
+  }
+}
+
 export type PauseReason = "idle" | "hidden" | "RATE_LIMITED" | "BUSY" | "CONFIG_MISSING";
 
 /** Why the live scan paused, in plain words, under "Tap to keep scanning". */

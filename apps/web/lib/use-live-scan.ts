@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from "react";
 import type { DetectResponse } from "@owndex/core/detect.ts";
 import { post } from "./api.ts";
-import { IDLE_MS, STEADY_GAP_MS, THUMB, TICK_MS, brandsOf, mergeLabels, pauseFor, shouldSend, underCap, type Label, type PauseReason } from "./live-scan.ts";
+import { EMPTY_VIEW, IDLE_MS, STEADY_GAP_MS, THUMB, TICK_MS, brandsOf, liveView, pauseFor, shouldSend, underCap, type PauseReason } from "./live-scan.ts";
 import { frameBase64, grayThumb } from "./photo.ts";
-import { scanOf, type Size } from "./scan.ts";
+import { scanOf } from "./scan.ts";
 import { addScan } from "./scans.ts";
 
 const FIRST_LOOK_MS = 600;
@@ -18,9 +18,12 @@ function wait(ms: number): Promise<void> {
  * camera every 2.5 seconds: two small grayscale thumbnails 300 ms apart. It sends the frame to `/api/detect` only when
  * `shouldSend` says the camera is steady and the scene changed since the last frame sent, at most 12 times in any 60
  * seconds, and never while a request runs. Each request is one paid model call.
- * `labels` follow the latest answer (`mergeLabels`); a brand that the next answer lacks is marked leaving, then removed
+ * `labels` follow the latest answer (`liveView`); a brand that the next answer lacks is marked leaving, then removed
  * after its fade. `frame` is the size of the video frame that the boxes of the labels refer to. Each matched brand goes
  * into the scan history. The scan never opens a page.
+ * `press(true)` says a finger is down on a chip and `press(false)` that it lifted: an answer that comes between waits for
+ * the lift, so the chip does not move under the finger. `open(key)` marks the chip that a tap opens (`opening`): the scan
+ * sends no frame after it and drops a late answer, so the chip stays as it is until the page changes.
  * It pauses after 60 seconds without a call to `touch`, `resume` or `scanNow`, while the tab is hidden (and resumes when the
  * tab shows again), and on RATE_LIMITED, BUSY and CONFIG_MISSING, with the reason in `paused`. A paused error forgets the
  * last frame sent, so `resume` scans the same scene again. Another failed request leaves a `note` and keeps that frame as
@@ -28,8 +31,7 @@ function wait(ms: number): Promise<void> {
  * same limit of 12 per minute.
  */
 export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: boolean) {
-  const [labels, setLabels] = useState<Label[]>([]);
-  const [frame, setFrame] = useState<Size | null>(null);
+  const [view, dispatch] = useReducer(liveView, EMPTY_VIEW);
   const [sending, setSending] = useState(false);
   const [paused, setPaused] = useState<PauseReason | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -38,11 +40,12 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
   const inFlight = useRef(false);
   const lastTap = useRef(0);
   const alive = useRef(true);
+  const opened = useRef(false);
 
   const send = useCallback(
     async (thumb: Uint8Array | null) => {
       const video = videoRef.current;
-      if (!video || inFlight.current) return;
+      if (!video || inFlight.current || opened.current) return;
       const now = Date.now();
       if (!underCap(sends.current, now)) {
         setNote("Many scans this minute. The next one starts soon.");
@@ -57,7 +60,7 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
       setSending(true);
       try {
         const r = await post<DetectResponse>("/api/detect", { image: { base64, mediaType: "image/jpeg" } });
-        if (!alive.current) return;
+        if (!alive.current || opened.current) return;
         if (!r.ok) {
           const reason = pauseFor(r.error.code);
           if (reason) lastSent.current = null;
@@ -67,8 +70,7 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
         }
         const brands = brandsOf(r.data);
         setNote(null);
-        setFrame(size);
-        setLabels((previous) => mergeLabels(previous, brands));
+        dispatch({ type: "answer", answer: { brands, frame: size } });
         for (const brand of brands) {
           const scan = scanOf(brand);
           if (scan) addScan(scan);
@@ -92,7 +94,7 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
     lastTap.current = Date.now();
     if (on) return;
     lastSent.current = null;
-    setLabels([]);
+    dispatch({ type: "clear" });
     setNote(null);
   }, [on]);
 
@@ -101,7 +103,7 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
     let stopped = false;
     let timer = 0;
     const look = async () => {
-      if (stopped) return;
+      if (stopped || opened.current) return;
       if (document.hidden) {
         setPaused("hidden");
         return;
@@ -138,11 +140,12 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, []);
 
+  const { labels, frame, opening, pressed } = view;
   useEffect(() => {
-    if (!labels.some((l) => l.leaving)) return;
-    const timer = setTimeout(() => setLabels((current) => current.filter((l) => !l.leaving)), LEAVE_MS);
+    if (pressed || !labels.some((l) => l.leaving)) return;
+    const timer = setTimeout(() => dispatch({ type: "settle" }), LEAVE_MS);
     return () => clearTimeout(timer);
-  }, [labels]);
+  }, [labels, pressed]);
 
   const touch = useCallback(() => {
     lastTap.current = Date.now();
@@ -161,5 +164,12 @@ export function useLiveScan(videoRef: RefObject<HTMLVideoElement | null>, on: bo
     void send(video ? grayThumb(video, THUMB) : null);
   }, [send, videoRef]);
 
-  return { labels, frame, sending, paused, note, touch, resume, scanNow };
+  const press = useCallback((down: boolean) => dispatch({ type: "press", down }), []);
+
+  const open = useCallback((key: string) => {
+    opened.current = true;
+    dispatch({ type: "open", key });
+  }, []);
+
+  return { labels, frame, opening, sending, paused, note, touch, resume, scanNow, press, open };
 }

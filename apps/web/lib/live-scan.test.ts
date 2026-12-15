@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { DetectedBrand, DetectResponse } from "@owndex/core/detect.ts";
 import {
   CHANGE,
+  EMPTY_VIEW,
   MAX_SENDS_PER_MINUTE,
   STEADY,
   brandsOf,
@@ -12,11 +13,13 @@ import {
   labelLine,
   labelName,
   labelParts,
+  liveView,
   mergeLabels,
   pauseFor,
   sceneDiff,
   shouldSend,
   underCap,
+  type LiveView,
 } from "./live-scan.ts";
 import { THUMBS } from "./live-scan.fixture.ts";
 
@@ -233,4 +236,40 @@ test("mergeLabels keeps each of two brands of one stock on its own key when they
   assert.deepEqual(swapped.map((l) => [l.brand.brand, l.key]), [["Sprite", "coca-cola#1"], ["Coca-Cola", "coca-cola"]]);
   const back = mergeLabels(mergeLabels(first, [sprite]), [KO, sprite]);
   assert.deepEqual(back.map((l) => [l.key, l.leaving]), [["coca-cola", false], ["coca-cola#1", false]], "a leaving label comes back");
+});
+
+const FRAME = { width: 640, height: 480 };
+const answer = (...brands: DetectedBrand[]) => ({ type: "answer" as const, answer: { brands, frame: FRAME } });
+const run = (view: LiveView, ...events: Parameters<typeof liveView>[1][]) => events.reduce(liveView, view);
+
+test("liveView holds an answer while a finger is down on a chip and applies the latest one on the lift", () => {
+  const shown = run(EMPTY_VIEW, answer(KO));
+  const down = run(shown, { type: "press", down: true }, answer(AAPL), answer(AAPL, SAMSUNG));
+  assert.deepEqual(down.labels, shown.labels, "no chip moves under the finger");
+  assert.deepEqual(down.held?.brands, [AAPL, SAMSUNG]);
+  const up = liveView(down, { type: "press", down: false });
+  assert.deepEqual(up.labels.map((l) => [l.key, l.leaving]), [["apple", false], ["samsung", false], ["coca-cola", true]]);
+  assert.equal(up.held, null);
+  assert.equal(up.pressed, false);
+  assert.deepEqual(liveView(run(shown, { type: "press", down: true }), { type: "press", down: false }), shown, "a lift with nothing held");
+  assert.equal(liveView(shown, { type: "press", down: false }), shown, "a lift without a press");
+});
+
+test("liveView keeps leaving labels while a finger is down and removes them after", () => {
+  const leaving = run(EMPTY_VIEW, answer(KO), answer(AAPL));
+  const down = run(leaving, { type: "press", down: true }, { type: "settle" });
+  assert.equal(down.labels.length, 2);
+  assert.deepEqual(run(down, { type: "press", down: false }, { type: "settle" }).labels.map((l) => l.key), ["apple"]);
+});
+
+test("liveView keeps an opened chip as it is and drops later answers", () => {
+  const leaving = run(EMPTY_VIEW, answer(KO), { type: "press", down: true }, answer(AAPL), { type: "press", down: false });
+  assert.equal(leaving.labels.find((l) => l.key === "coca-cola")?.leaving, true);
+  const opened = liveView(leaving, { type: "open", key: "coca-cola" });
+  assert.equal(opened.opening, "coca-cola");
+  assert.equal(opened.labels.find((l) => l.key === "coca-cola")?.leaving, false, "the opened chip stays");
+  const later = run(opened, answer(SAMSUNG), { type: "press", down: true }, answer(SAMSUNG), { type: "press", down: false }, { type: "settle" });
+  assert.deepEqual(later.labels.map((l) => l.key), ["apple", "coca-cola"]);
+  assert.equal(later.held, null);
+  assert.deepEqual(liveView(later, { type: "clear" }), EMPTY_VIEW);
 });
