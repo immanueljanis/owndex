@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AppWallet } from "../../components/app/AppWallet.tsx";
 import { Shell } from "../../components/app/Shell.tsx";
 import { mono, sans } from "../fonts.ts";
+import "../tokens.css";
 import "./app.css";
 
 export const metadata: Metadata = {
