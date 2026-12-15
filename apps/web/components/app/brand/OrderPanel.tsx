@@ -24,7 +24,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;
   const signInOff = pick !== null && trade.signIn?.run === null;
   const label =
-    check.usd === null ? "Enter an amount" : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
+    check.usd === null ? (text.trim() === "" ? "Enter an amount" : "Check the amount") : waiting ? "Checking the price…" : !pick ? `Own ${brand.name}` : trade.signedIn ? `Own ${usd(check.usd)} of ${brand.name}` : (trade.signIn?.label ?? "Sign in to own");
   return (
     <>
       <label className="tr-lbl" htmlFor="bp-amt">
@@ -34,6 +34,7 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
         <input
           id="bp-amt"
           inputMode="decimal"
+          maxLength={10}
           autoComplete="off"
           placeholder="0"
           value={text}

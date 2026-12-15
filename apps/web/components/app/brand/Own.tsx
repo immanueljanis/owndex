@@ -109,7 +109,9 @@ function HowItWorks({ version }: { version: VersionMarket }) {
 export function Own({ brand, best, market, version }: { brand: BrandResponse; best: BestState; market: MarketState; version: VersionMarket | null }) {
   const count = brand.answers.versions.count;
   // Market data lists only the versions with a pool; the brand count includes ones that do not trade
-  const trading = market.status === "ok" ? market.data.versions.length : count;
+  // Prefer the versions that answered a quote for the amount, so the count matches the comparison under it
+  const quoted = best.best?.best ? 1 + best.best.others.length : null;
+  const trading = quoted ?? (market.status === "ok" ? market.data.versions.length : count);
   const line = version ? holdingLine(version.holding, brand.name) : null;
   if (!line && count === 0 && market.status !== "loading") return null;
   return (

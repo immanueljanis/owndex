@@ -1,6 +1,6 @@
 /* brand page: question box, on a tinted panel so it reads as the place to ask before buying */
 .ask .bp-sec-head p{color:#46527A}
-.ask-mic,.ask-go{height:40px;width:40px;flex:none;display:grid;place-items:center;border-radius:12px;transition:background .2s,color .2s,transform .15s}
+.ask-mic,.ask-go{height:44px;width:44px;flex:none;display:grid;place-items:center;border-radius:12px;transition:background .2s,color .2s,transform .15s}
 .ask-mic{background:var(--soft);color:var(--ink)}
 .ask-mic.on{background:var(--sky-2);color:#fff;animation:ask-pulse 1.4s var(--ease) infinite}
 .ask-go{background:#0A0A0C;color:#fff}
@@ -11,8 +11,8 @@
 .ask-count{min-height:18px;margin:6px 2px 0;font-size:12.5px;color:#46527A}
 .ask-count:empty{min-height:0;margin:0}
 .ask-count.over{color:var(--dn)}
-.ask-try button{min-height:36px;padding:0 13px;white-space:nowrap;border-radius:999px;border:1px solid #D5DEF5;background:#fff;font:500 13.5px var(--font-sans);color:var(--ink);text-align:left;transition:border-color .2s,transform .15s}
-.ask-try button:hover{border-color:var(--sky-2)}
+.ask-try button{min-height:44px;padding:0 13px;white-space:nowrap;border-radius:999px;border:1px solid #D5DEF5;background:#fff;font:500 13.5px var(--font-sans);color:var(--ink);text-align:left;transition:border-color .2s,transform .15s}
+@media (hover:hover){.ask-try button:hover{border-color:var(--sky-2)}}
 .ask-try button:active{transform:scale(.98)}
 .ask-try button:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
 .ask-status{display:flex;align-items:center;margin:0;font-size:14px;color:#46527A}
