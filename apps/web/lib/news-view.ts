@@ -3,8 +3,8 @@ import type { ApiResult } from "./api.ts";
 
 /**
  * One news row of the brand page. `url` is null for a CoinGecko insight, which has no link, and for any link that is not
- * http or https. `date` is a short date for a CoinGecko item and the age text of the search for a web item. It is null when
- * the item has no date, and the row then shows no date and no separator.
+ * http or https. `date` is a short date. It is null when the date does not parse, and the row then shows no date and no
+ * separator.
  */
 export type NewsRow = { title: string; url: string | null; source: string; date: string | null; why: string | null; web: boolean };
 
@@ -24,10 +24,8 @@ export const NEWS_PROBLEMS = {
   CONFIG_MISSING: { message: "News is not set up here yet.", retry: false },
 } as const;
 
-/** The date of one item: an ISO time becomes `Dec 12` (UTC), a web age text such as "2 days ago" stays as it is. */
+/** The date of one item: its ISO time becomes `Dec 12` (UTC). A date that does not parse gives null. */
 function dateOf(item: NewsItem): string | null {
-  if (!item.publishedAt) return null;
-  if (item.from === "web") return item.publishedAt;
   const ms = Date.parse(item.publishedAt);
   return Number.isFinite(ms) ? new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null;
 }

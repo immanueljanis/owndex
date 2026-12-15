@@ -16,7 +16,7 @@ const INSIGHT: NewsItem = {
   from: "coingecko",
 };
 const CG_NEWS: NewsItem = { title: "KO hits a high", url: "https://news.example/ko", source: "Example News", publishedAt: "2026-12-10T08:00:00Z", whyItMatters: null, from: "coingecko" };
-const WEB: NewsItem = { title: "New bottle plant", url: "https://web.example/plant", source: "web.example", publishedAt: "2 days ago", whyItMatters: "More plants can mean more sales.", from: "web" };
+const WEB: NewsItem = { title: "New bottle plant", url: "https://web.example/plant", source: "web.example", publishedAt: "2026-12-13T00:00:00.000Z", whyItMatters: "More plants can mean more sales.", from: "web" };
 
 test("news items become rows with a short date, a web mark and the CoinGecko credit", () => {
   assert.deepEqual(newsView(ok({ items: [INSIGHT, CG_NEWS, WEB], attribution: "Data by CoinGecko API" })), {
@@ -25,13 +25,13 @@ test("news items become rows with a short date, a web mark and the CoinGecko cre
     rows: [
       { title: INSIGHT.title, url: null, source: "CoinGecko", date: "Dec 12", why: INSIGHT.whyItMatters, web: false },
       { title: CG_NEWS.title, url: CG_NEWS.url, source: "Example News", date: "Dec 10", why: null, web: false },
-      { title: WEB.title, url: WEB.url, source: "web.example", date: "2 days ago", why: WEB.whyItMatters, web: true },
+      { title: WEB.title, url: WEB.url, source: "web.example", date: "Dec 13", why: WEB.whyItMatters, web: true },
     ],
   });
 });
 
 test("an item without a date keeps its row and has no date", () => {
-  const view = newsView(ok({ items: [{ ...WEB, publishedAt: null }, { ...CG_NEWS, publishedAt: null }], attribution: "Data by CoinGecko API" }));
+  const view = newsView(ok({ items: [{ ...WEB, publishedAt: "" }, { ...CG_NEWS, publishedAt: "" }], attribution: "Data by CoinGecko API" }));
   assert.deepEqual(view.kind === "items" && view.rows.map((r) => [r.title, r.date]), [
     [WEB.title, null],
     [CG_NEWS.title, null],
