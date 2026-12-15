@@ -24,7 +24,7 @@ The web interface is a Next.js app router app in `apps/web`.
 | --- | --- | --- |
 | `/` | `apps/web/app/(site)/` | The landing page. Its prices come from `/api/landing` on each request. |
 | `/app` | `apps/web/app/(app)/app/` | Find a brand: camera, photo upload, typed search and sample names. |
-| `/app/b/{id}` | `apps/web/app/(app)/app/b/[id]/` | The brand page: the five answers, the 1 year line and the order panel. |
+| `/app/b/{id}` | `apps/web/app/(app)/app/b/[id]/` | The brand page: the price and its 1 year line first, then the company profile of `/api/profile/{id}` (labeled as made with AI) and the brand figures in plain sentences, then the dated news with images and the question box. The order panel sits beside them on a laptop and at the end on a phone, where a bar keeps the buy action one tap away. The best token version for the amount sits behind a small disclosure. |
 | `/app/wall`, `/app/wallet` | `apps/web/app/(app)/app/wall/`, `apps/web/app/(app)/app/wallet/` | My brands and the wallet. |
 
 The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `apps/web/components/app/AppWallet.tsx` mounts Privy, and `apps/web/lib/privy-wallet.ts` maps the Privy state to the `WalletState` of `apps/web/lib/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. On the brand page, `useTrade` runs the buy and sell flow of `apps/web/lib/trade.ts` with the signed-in wallet. The confirm sheet is a modal dialog, except while the wallet signs, so the Privy approval screen stays usable.
