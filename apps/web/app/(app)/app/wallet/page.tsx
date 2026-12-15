@@ -110,7 +110,9 @@ export default function WalletPage() {
   if (!wallet.ready) {
     return (
       <section className="fade narrow" aria-busy="true" aria-label="Loading your wallet">
-        <h1>Wallet</h1>
+        <div className="pg-head band">
+          <h1>Wallet</h1>
+        </div>
         <div className="skel wallet-skel" />
       </section>
     );
@@ -119,36 +121,44 @@ export default function WalletPage() {
   const issue = wallet.issue ? ISSUE_TEXT[wallet.issue] : null;
   if (issue?.signedIn) {
     return (
-      <section className="fade empty narrow">
-        <span className="lg xl" aria-hidden="true">
-          {WALLET_ICON}
-        </span>
-        <h1>Your wallet</h1>
-        <p className="sub" role="status">
-          {issue.message}
-        </p>
-        {issue.action && (
-          <button type="button" className="btn" onClick={wallet.retry}>
-            {issue.action}
+      <section className="fade narrow">
+        <div className="pg-head band">
+          <h1>Your wallet</h1>
+          <p className="sub" role="status">
+            {issue.message}
+          </p>
+        </div>
+        <div className="card empty">
+          <span className="lg xl" aria-hidden="true">
+            {WALLET_ICON}
+          </span>
+          {issue.action && (
+            <button type="button" className="btn" onClick={wallet.retry}>
+              {issue.action}
+            </button>
+          )}
+          <button type="button" className="link" onClick={wallet.signOut}>
+            Sign out
           </button>
-        )}
-        <button type="button" className="link" onClick={wallet.signOut}>
-          Sign out
-        </button>
-        <ActionError message={wallet.error} />
+          <ActionError message={wallet.error} />
+        </div>
       </section>
     );
   }
 
   if (!wallet.address) {
     return (
-      <section className="fade empty narrow">
-        <span className="lg xl" aria-hidden="true">
-          {WALLET_ICON}
-        </span>
-        <h1>Your wallet</h1>
-        <p className="sub">{signInControl(wallet).note ?? "Sign in only to buy, sell and see what you own. You can scan and read answers without it."}</p>
-        <SignInButton className="btn">Sign in</SignInButton>
+      <section className="fade narrow">
+        <div className="pg-head band">
+          <h1>Your wallet</h1>
+          <p className="sub">{signInControl(wallet).note ?? "Sign in only to buy, sell and see what you own. You can scan and read answers without it."}</p>
+        </div>
+        <div className="card empty">
+          <span className="lg xl" aria-hidden="true">
+            {WALLET_ICON}
+          </span>
+          <SignInButton className="btn">Sign in</SignInButton>
+        </div>
       </section>
     );
   }
@@ -156,10 +166,12 @@ export default function WalletPage() {
   const holdings = state.status === "ready" ? state.wallet.holdings : [];
   return (
     <section className="fade narrow">
-      <h1>Wallet</h1>
-      <p className="sub">
-        {wallet.via === "phantom" ? "Connected with Phantom." : "Made for you when you signed in with Google."} Owndex never holds your money.
-      </p>
+      <div className="pg-head band">
+        <h1>Wallet</h1>
+        <p className="sub">
+          {wallet.via === "phantom" ? "Connected with Phantom." : "Made for you when you signed in with Google."} Owndex never holds your money.
+        </p>
+      </div>
       <div className="card wallet-card">
         <div className="k">USDC to spend</div>
         <Balance state={state} onRetry={reload} />

@@ -4,7 +4,7 @@
 .wallet-zero{margin:12px 0 0;padding:12px 14px;border-radius:var(--r-btn);background:var(--soft);color:var(--ink);font-size:14px}
 .wallet-card .btn{margin-top:16px}
 .wallet-skel{height:48px;margin:10px auto;max-width:200px}
-.narrow>.wallet-skel{height:196px;max-width:none;margin:18px 0 0;border-radius:var(--r-card)}
+.narrow>.wallet-skel{height:196px;max-width:none;margin:0;border-radius:var(--r-card)}
 .wallet-err{margin:8px 0 0;font-size:14px;color:var(--ink-2)}
 .wallet-err .link{display:inline-block;margin-top:4px}
 .wallet-k{margin:20px 0 8px}
