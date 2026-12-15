@@ -191,3 +191,38 @@ test("pauseFor pauses only for the errors that the next frame would repeat", () 
   assert.equal(pauseFor("UPSTREAM_ERROR"), null);
   assert.equal(pauseFor("NETWORK"), null);
 });
+
+const SAMSUNG: DetectedBrand = {
+  ...KO,
+  brand: "Samsung",
+  parentCompany: "Samsung Electronics",
+  ticker: null,
+  product: "Galaxy phone",
+  match: null,
+  tradable: null,
+  priceUsd: null,
+  kind: "no-stock",
+  ownedBy: "Samsung Electronics",
+};
+
+test("mergeLabels keeps the key of a brand when the order, the spelling or the match changes", () => {
+  const first = mergeLabels([], [KO, AAPL]);
+  const swapped = mergeLabels(first, [AAPL, { ...KO, brand: "Coca Cola" }]);
+  assert.deepEqual(swapped.map((l) => [l.key, l.leaving]), [["apple", false], ["coca-cola", false]]);
+  const lost = mergeLabels(swapped, [{ ...KO, brand: "Coca Cola", match: null, kind: "no-stock" }]);
+  assert.deepEqual(lost.map((l) => l.key), ["coca-cola", "apple"]);
+  const nameless = mergeLabels(first, [{ ...KO, brand: "Coke" }]);
+  assert.equal(nameless[0].key, "coca-cola", "same match id");
+  const samsung = mergeLabels([], [SAMSUNG]);
+  assert.equal(mergeLabels(samsung, [{ ...SAMSUNG, brand: "SAMSUNG", confidence: 0.4 }])[0].key, "samsung");
+});
+
+test("mergeLabels keeps each of two brands of one stock on its own key when they swap places", () => {
+  const sprite = { ...KO, brand: "Sprite", product: "Sprite bottle" };
+  const first = mergeLabels([], [KO, sprite]);
+  assert.deepEqual(first.map((l) => l.key), ["coca-cola", "coca-cola#1"]);
+  const swapped = mergeLabels(first, [sprite, KO]);
+  assert.deepEqual(swapped.map((l) => [l.brand.brand, l.key]), [["Sprite", "coca-cola#1"], ["Coca-Cola", "coca-cola"]]);
+  const back = mergeLabels(mergeLabels(first, [sprite]), [KO, sprite]);
+  assert.deepEqual(back.map((l) => [l.key, l.leaving]), [["coca-cola", false], ["coca-cola#1", false]], "a leaving label comes back");
+});

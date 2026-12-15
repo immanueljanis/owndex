@@ -160,18 +160,26 @@ export function chipPlaces(rects: readonly Rect[], view: Size): { at: ChipAt; ri
 export type Label = { key: string; brand: DetectedBrand; leaving: boolean };
 
 /**
- * The labels after a new answer. Each brand of the answer is a label, in the order of the answer: the match id names it,
- * else its name in lower case, and a second brand of the same stock gets its own key. A label of the previous answer that
- * the new answer does not hold stays, marked `leaving`, so it can fade out; a label already leaving stays as it is.
+ * The labels after a new answer. Each brand of the answer is a label, in the order of the answer. A brand keeps the key
+ * of a label of the previous answer for the same brand: first one with the same folded name, else one with the same
+ * match id. So its chip updates in place when the order, the spelling or the match changes. A new brand is keyed by its
+ * match id, else its name in lower case, with `#1`, `#2` and so on when that key is taken. A label of the previous answer
+ * that the new answer does not hold stays, marked `leaving`, so it can fade out; a label already leaving stays as it is.
  */
 export function mergeLabels(previous: readonly Label[], brands: readonly DetectedBrand[]): Label[] {
   const next: Label[] = [];
+  const taken = (key: string) => next.some((l) => l.key === key);
   for (const brand of brands) {
-    const base = brand.match?.id ?? nameOf(brand).toLowerCase();
-    const key = next.some((l) => l.key === base) ? `${base}#${next.length}` : base;
+    const free = previous.filter((l) => !taken(l.key));
+    const same =
+      free.find((l) => fold(nameOf(l.brand)) === fold(nameOf(brand))) ??
+      (brand.match ? free.find((l) => l.brand.match?.id === brand.match?.id) : undefined);
+    const base = same?.key ?? brand.match?.id ?? nameOf(brand).toLowerCase();
+    let key = base;
+    for (let n = 1; taken(key); n++) key = `${base}#${n}`;
     next.push({ key, brand, leaving: false });
   }
-  const gone = previous.filter((l) => !next.some((n) => n.key === l.key)).map((l) => ({ ...l, leaving: true }));
+  const gone = previous.filter((l) => !taken(l.key)).map((l) => ({ ...l, leaving: true }));
   return [...next, ...gone];
 }
 
