@@ -1,48 +1,102 @@
-# Owndex
+<p align="center">
+  <a href="https://owndex.online"><img src=".github/readme/owndex-mark.svg" alt="Owndex mark" width="80" height="80"></a>
+</p>
 
-**Own what you buy.**
+<h1 align="center">Owndex</h1>
 
-Point any camera, on a phone or a laptop, at something you buy. Owndex finds the company behind it, explains its stock in plain words with CoinGecko data, and lets you own a piece of it as a tokenized stock on Solana, paid in USDC.
+<p align="center"><strong>Own what you buy.</strong></p>
 
-**Live app:** [owndex.online](https://owndex.online) · **X:** [@owndex](https://x.com/owndex)
+<p align="center">Point a camera at something you buy. Owndex finds the company behind it, explains its stock with CoinGecko data, and lets you own a piece of it on Solana from $1.</p>
 
-**Try it:** On a phone, tap Launch app, turn on the camera and point it at a can, a logo or an app. On a laptop, type a brand name, upload a photo, or open a brand page such as [Meta](https://owndex.online/app/b/meta-platforms).
+<p align="center">
+  <a href="https://owndex.online"><strong>Live app</strong></a> ·
+  <a href="https://x.com/owndex">X @owndex</a> ·
+  <!-- Demo video: coming soon. Replace this comment with: <a href="VIDEO_URL">Demo video</a> · -->
+  <a href="#run-it-locally">Run it locally</a> ·
+  <a href="#proof">Proof on mainnet</a>
+</p>
 
-Built for the Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track.
+<p align="center">Long Tail hackathon (CoinGecko API x Superteam), Consumer Apps track</p>
 
-## What it does
+## The problem
 
-1. **Scan.** Point the camera at something you buy, or type its name. An AI model reads the brand and finds the parent company, for example Meta for Instagram. CoinGecko data then finds its tokenized stock.
-2. **Understand.** The brand page shows the price, the 1 year line and plain answers from CoinGecko data: how the stock is doing, what 10 USD from one year ago is worth now, how many people hold it on Solana, and if it is easy to buy and sell.
-3. **Own.** Sign in with Google and buy from 1 USD, paid in USDC. Owndex picks the Solana token version that gives the most shares for your amount. The brand then goes on your brand wall.
+People pay brands every day, but few of them own a piece of those brands. Tokenized stocks on Solana make a share of Apple or Coca-Cola available from $1. Today they feel like crypto, not like shopping: a wallet app, SOL for gas, tickers and several token versions of one stock.
 
-<table>
-  <tr>
-    <td><img src=".github/readme/landing-hero.webp" alt="The landing page: own the brands you already buy" width="440"></td>
-    <td><img src=".github/readme/landing-know-the-company.webp" alt="The Know the company section of the landing page: the Coca-Cola price line, plain answers, questions and news" width="330"></td>
-  </tr>
-  <tr>
-    <td align="center">The landing page</td>
-    <td align="center">"Know the company" on the landing page</td>
-  </tr>
-  <tr>
-    <td align="center"><img src=".github/readme/scan-390.webp" alt="The scan page on a phone: point at something you buy" width="220"></td>
-    <td align="center"><img src=".github/readme/brand-meta-1440.webp" alt="The Meta Platforms brand page on a laptop: price, 1 year line, company profile, plain answers, news and the order panel" width="380"></td>
-  </tr>
-  <tr>
-    <td align="center">The scan page on a phone (390 px)</td>
-    <td align="center">The Meta brand page on a laptop (1440 px)</td>
-  </tr>
-</table>
+## The solution
 
-The screenshots come from the live site on 2026-12-15, signed out.
+Owndex starts from the thing in your hand.
 
-## Why Owndex
+1. **Scan.** Point the camera at a can, a logo or a phone, or type a brand. Owndex names the brand and the company that owns it, for example Meta for Instagram. CoinGecko data finds its tokenized stock.
+2. **Understand.** The brand page explains the stock in plain words: the 1-year line and range, what $10 from a year ago is worth now, how easy it is to sell, what one token is, what the company is known for, and the news with why it matters.
+3. **Own.** Sign in with Google and buy from $1 in USDC. Owndex picks the Solana token version that gives the most shares for the amount, and Owndex pays the network fee.
 
-- **The brand wall.** Every brand you scan and every brand you own sit on one wall. You see what you buy next to what you own. The scanned brands stay in your browser.
-- **Google sign-in, no crypto wallet.** Privy makes an embedded Solana wallet when you sign in with Google. You need no wallet app. Phantom also works.
-- **No network fee for the user.** The Owndex fee wallet pays the Solana network fee and the rent of your first token account for a stock. You need no SOL.
-- **The brand page is company intelligence.** It gives a short company profile made with AI, dated news with "why it matters" for an owner, and a question box. The question box answers from the data on the page, by text or by voice.
+**Try it:** on a phone, open [owndex.online](https://owndex.online), tap Launch app and turn on the camera. On a laptop, type a brand name, upload a photo or open a brand page such as [Meta](https://owndex.online/app/b/meta-platforms).
+
+## Features
+
+### 1. Real-time scan
+
+The camera finds brands live, more than one at a time. Each label shows the product, the brand, the stock ticker and the price from CoinGecko data. Owndex also names a brand from the product with no logo: an iPhone means Apple. Tap a label to open the brand page.
+
+<p align="center"><img src=".github/readme/scan-live-1440.webp" alt="The scan page with the camera on: a Coca-Cola can labeled soda can, Coca-Cola, KO $91.94, and an iPhone labeled iPhone, Apple, AAPL $331.96" width="820"></p>
+<p align="center"><sub>The live site on 2026-12-15. A test video stands in for the camera. One detect call named both brands.</sub></p>
+
+The scan sends a frame only when the camera is steady and the scene changed, one frame at a time and at most 12 per minute. It pauses after 60 seconds without a tap. No camera? Type a name or upload a photo.
+
+### 2. The brand page as company intelligence
+
+One page tells a beginner what they would own and why the company matters.
+
+- **Price and the 1-year line**, with the 1-year range and where the price sits in it.
+- **At a glance:** what $10 from a year ago is worth now, and how easy it is to sell (the buy size that moves the price 2 %). "More numbers" opens the holders on Solana, the traders today, the money held as tokens and more.
+- **What you own:** one token against one share, in plain words. For example, 1 KOx = 1 Coca-Cola share, backed 1:1. The issuer and the token versions on Solana come with it.
+- **Known for:** the products people know the company by, each with its logo, for example Facebook, Instagram and WhatsApp for Meta.
+- **In the news:** dated news with one line on why it matters to an owner.
+- **Ask:** a question by text or by voice. The answer comes only from the data on the page.
+
+<p align="center"><img src=".github/readme/brand-meta-intel.webp" alt="The Meta Platforms brand page: price, 1-year line and range, the $10 a year ago and easy to sell tiles, What you own, the order panel, Ask, the company profile and Known for with product logos" width="820"></p>
+<p align="center"><sub>The Meta Platforms brand page on the live site, 2026-12-15, 1440 px wide.</sub></p>
+
+### 3. Own from $1, with no crypto app and no gas
+
+- **Google sign-in.** Privy makes an embedded Solana wallet when you sign in. You need no wallet app. Phantom also works.
+- **Pick an amount.** $1, $5, $10 or any amount up to $10,000, paid in USDC. The panel shows about how many shares you get.
+- **Approve once.** You approve the swap in the Privy screen. Owndex pays the Solana network fee and the rent of your first token account for a stock, so you need no SOL. Jupiter takes its own small fee inside the swap.
+- **Done.** The success screen links the transaction on Solscan.
+
+<p align="center"><img src=".github/readme/own-success.webp" alt="The success screen: You own a piece of Nvidia. You pay 1.00 USDC, you get about 0.008082 NVDA, network fee $0 we pay it, and a See it on Solscan link" width="820"></p>
+<p align="center"><sub>A real $1 buy of Nvidia on Solana mainnet, from a screen recording of the test wallet in <a href="#proof">Proof</a>.</sub></p>
+
+### 4. My brands
+
+Every brand you scan and every brand you own sit on one wall. You see what you buy next to what you own. The owned brands come from the stock holdings of your Solana wallet. The scanned brands stay in your browser.
+
+## Proof
+
+Each fact below was measured on 2026-12-15.
+
+**Mainnet swaps.** The test wallet [`3vCGDQRutq8dPi6rQX1zd4mUjKCSA6oK5AAX71GggrNp`](https://solscan.io/account/3vCGDQRutq8dPi6rQX1zd4mUjKCSA6oK5AAX71GggrNp) got 5 USDC in one transfer and never held SOL. It then made these four swaps through Owndex and Jupiter:
+
+| Time (UTC) | Direction | Amounts | The fee wallet paid | Transaction |
+| --- | --- | --- | --- | --- |
+| 08:04:49 | Buy | 1 USDC for 0.00801697 NVDAx | 800,995 lamports: the 10,470 network fee and 790,525 rent for the new NVDAx token account | [Solscan](https://solscan.io/tx/37BNeHspvDmcM2q5itXW9rvmDor61HDyggjCFpWPYPLZv5n5APb5J53GsUQkXUtJYjRjpPQrzY6HEQZCN24HV9kr) |
+| 08:13:35 | Sell 100% | 0.00801697 NVDAx for 0.996539 USDC | 10,000 lamports, the network fee | [Solscan](https://solscan.io/tx/bQwd98Apbus8YsAnwz4PyLBnny74gspkY24SWvWaYZHkUT2Zo6uf5sMCmvnPrrcE2WvUfVZsohYet2vH3ijSUxe) |
+| 11:57:58 | Buy | 1 USDC for 0.00805748 NVDAx | 10,044 lamports, the network fee | [Solscan](https://solscan.io/tx/4etSGiXUW3G64MikMtoghXC5B8HPBozAhLrgVoBrCueHHcuLAMNRpaeZeY539jE3grtFKGoszBRnXFqgWyDVR7SC) |
+| 13:39:46 | Sell 100% | 0.00805748 NVDAx for 1.000227 USDC | 10,000 lamports, the network fee | [Solscan](https://solscan.io/tx/5Q2MCV3ch4Tci6ecnQVs11XyNfuxbRgjWymzAYk23CM6N8hSEFAms1qrLGbJjCeKhPDeABbdcNQkx8jfAjYsw29k) |
+
+In each of the four transactions:
+
+- the Owndex fee wallet [`5jWmnE2wEctsytNrxFvcMLauHCRkJMW7oMaeLr1g42Bv`](https://solscan.io/account/5jWmnE2wEctsytNrxFvcMLauHCRkJMW7oMaeLr1g42Bv) signed and paid the fee as the fee payer;
+- the user wallet signed as the second signer;
+- the SOL balance of the user wallet was 0 before and 0 after.
+
+NVDAx is the NVIDIA xStock token, a Token-2022 mint. The figures come from `getSignaturesForAddress` and `getTransaction` on the public Solana mainnet RPC.
+
+**Tests and CI.** Each pull request and each push to `main` runs the tests with a real PostgreSQL, then builds and starts both Docker images. The last run on `main` passed 1124 of 1124 tests ([run 49551318034](https://github.com/Monk-Factory/owndex/actions/runs/49551318034)). Every swap order, cap and limit lives in PostgreSQL.
+
+**Scan.** The live scan in the first screenshot named the Coca-Cola can and the iPhone in one detect call. Before that, DeepSeek brand detection read 4 of 4 test images in 0.7 to 1.1 s: a Coca-Cola can, a Starbucks cup, a plain wall and one product photo.
+
+**Not measured yet.** The network calls of the Privy SDK after sign-in (see [Security](#security)).
 
 ## How CoinGecko API powers it
 
@@ -50,12 +104,13 @@ CoinGecko data drives every screen. The server calls the CoinGecko Pro API, and 
 
 | Screen | What the data does there | CoinGecko endpoints |
 | --- | --- | --- |
-| Landing page | Live prices, 1 year lines and plain answers for 11 brands | `/rwas/{id}`, `/rwas/{id}/market_chart`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` |
-| Scan and search | Matches the brand that the model reads, or the typed name, to a tokenized stock | `/rwas/list`. A scan then also makes the brand page calls for the price. |
-| Brand page | Price, changes, perps volume, the 1 year line, "if you had bought", pool size per Solana version and holders | `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` |
-| News on the brand page | Insights and news about the stock, before any web search | `/insights`, `/news` |
+| Landing page | Live prices, 1-year lines and plain answers for 11 brands | `/rwas/{id}`, `/rwas/{id}/market_chart`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` |
+| Live scan, photo and search | Matches the brand that the model names, or the typed name, to a tokenized stock. Each live label shows the ticker and the price. | `/rwas/list`, then the brand page calls for the price |
+| Brand page: price and line (`/api/brand/{id}`) | Price, changes, the 1-year line, "$10 a year ago", pool size per Solana version, holders and perps volume | `/rwas/{id}` with `tokens`, `tokenized_market_data` and `perps_market_data`, `/rwas/{id}/market_chart` with `days=365`, `/onchain/networks/solana/tokens/multi/{mints}`, `/onchain/networks/solana/tokens/{mint}/holders_chart` |
+| Brand page: at a glance and What you own (`/api/market/{id}`) | The 1-year range, how easy it is to sell, the price gap, the venues, holders and traders on Solana, the money held as tokens, the issuer and what one token gives | `/rwas/{id}/tickers` with `depth=true`, `/onchain/networks/solana/tokens/{mint}/info`, `/onchain/networks/solana/tokens/{mint}/holders_chart` with `days=max`, `/rwas/issuers/{id}`, and the brand page calls above |
+| News on the brand page | CoinGecko insights and news come first, with their images. A web search fills only the free places. | `/insights`, `/news`. The images load through `/api/news-image` from `assets.coingecko.com` and `coin-images.coingecko.com`. |
 | Ask on the brand page | The model answers only from the brand data above | The brand page calls |
-| Brand wall and wallet | Stock holdings, value and profit or loss of the Solana wallet | `/onchain/wallets/{address}/balances`, `/onchain/wallets/{address}/pnl`, `/rwas/issuers/list`, `/rwas/issuers/{id}` |
+| My brands and wallet | Stock holdings, value and profit or loss of the Solana wallet | `/onchain/wallets/{address}/balances`, `/onchain/wallets/{address}/pnl`, `/rwas/issuers/list`, `/rwas/issuers/{id}` |
 | Buy and sell | Refuses a mint that is not a tokenized stock. The CoinGecko price is the reference for the best version and the saving. | `/rwas/issuers/list`, `/rwas/issuers/{id}`, the brand page calls |
 
 The cache times, the budgets and the field rules are in [How CoinGecko API is used](#how-coingecko-api-is-used).
@@ -66,51 +121,42 @@ The cache times, the budgets and the field rules are in [How CoinGecko API is us
 - The user's wallet signs as the taker. The Owndex fee wallet signs as the payer, so the user needs no SOL.
 - Before the fee wallet signs, the server checks the transaction. Only known programs may run, the fee wallet may only pay the fee and the rent of one token account, and a simulation limits its loss.
 - The stock tokens use Token-2022 with the scaled UI amount extension. The server reads each mint to count the real shares and to compare the versions of one stock.
-- The wallet page reads the stock holdings and the USDC balance of the Solana wallet. The brand wall reads the same holdings.
+- The wallet page and My brands read the stock holdings and the USDC balance of the Solana wallet.
 
 The full swap flow, the fee payer guard, the caps and the known limits are in [How Solana is used](#how-solana-is-used).
+
+## Built with
+
+- **CoinGecko API**: tokenized stock data, onchain pools, holders, wallet holdings and news.
+- **Solana**: USDC and the Token-2022 stock tokens on mainnet.
+- **Jupiter**: Swap V2 for the swap route and the quotes.
+- **Privy**: Google sign-in and the embedded Solana wallet.
+- **DeepSeek**: brand detection, the company profile, web news and Ask.
+- **Next.js**: the web app.
+- **Hono**: the API server.
+- **PostgreSQL**: swap orders, caps, budgets and per-IP limits.
+- **Easypanel**: two Docker images and the database.
 
 ## Run it locally
 
 1. Install Node 24.2 or later, then run `npm install`.
 2. Copy `.env.example` to `.env`. Set `COINGECKO_API_KEY` to a CoinGecko Pro API key.
-3. For scan, profile, news and ask, set `AI_API_KEY` to a DeepSeek API key. For sign-in, set `NEXT_PUBLIC_PRIVY_APP_ID`.
+3. For scan, profile, news and Ask, set `AI_API_KEY` to a DeepSeek API key. For sign-in, set `NEXT_PUBLIC_PRIVY_APP_ID`.
 4. Run `npm run dev`. It starts the API on port 3001 and the web app on port 3000.
 5. Open `http://localhost:3000`.
 
 The read flow needs no database. Buy and sell also need `DATABASE_URL`, `SOLANA_RPC_URL` and `FEE_PAYER_SECRET_KEY`. See [Setup](#setup) and [Environment](#environment).
 
-## Architecture
+## Roadmap
 
-- One npm-workspaces repository: `apps/web` is the Next.js web app, `apps/api` is the Hono API server, and `packages/core` holds the business logic.
-- The web app has no API of its own. It sends each `/api` call to the API service, so the web service holds no secret.
-- PostgreSQL keeps the swap orders, the daily caps, the budgets and the per-IP limits, so all API replicas share them.
-- Two Docker images run on Easypanel. Only the web service has a public domain. The API service and PostgreSQL stay on the internal network.
-
-The details are in [Deploy](#deploy) and [Security](#security).
-
-## Status
-
-Verified:
-
-- The live site serves real CoinGecko data.
-- DeepSeek brand detection read 4 of 4 test images in 0.7 to 1.1 s: three drawn test images (a Coca-Cola can, a Starbucks cup, a plain wall) and one product photo.
-- CI builds and starts both Docker images and runs more than 1,000 tests with a real PostgreSQL on each pull request.
-- Every swap order, cap and limit lives in PostgreSQL.
-- Before the first real swap, a sponsored order cost the fee wallet 802727 lamports in a mainnet simulation (see [How Solana is used](#how-solana-is-used)).
-- A buy and a sell ran on Solana mainnet on 2026-12-15, from a signed-in user wallet that held USDC and 0 SOL. Both transactions are signed by the user wallet and by the Owndex fee wallet, which paid every network fee. The user wallet's SOL balance did not change.
-  - Buy: 1 USDC for 0.00801697 NVDAx (NVIDIA xStock) through Jupiter. [Solscan](https://solscan.io/tx/37BNeHspvDmcM2q5itXW9rvmDor61HDyggjCFpWPYPLZv5n5APb5J53GsUQkXUtJYjRjpPQrzY6HEQZCN24HV9kr). The fee wallet spent 0.000800995 SOL, the network fee plus the rent of the new token account.
-  - Sell 100%: 0.00801697 NVDAx for 0.996539 USDC. [Solscan](https://solscan.io/tx/bQwd98Apbus8YsAnwz4PyLBnny74gspkY24SWvWaYZHkUT2Zo6uf5sMCmvnPrrcE2WvUfVZsohYet2vH3ijSUxe). The fee wallet spent 0.00001 SOL.
-
-Not verified yet:
-
-- The network calls of the Privy SDK after sign-in are not measured yet (see [Security](#security)).
-
-Each technical section below lists its known limits.
+- **A 1 % platform fee.** It is designed and not built yet.
+- **Scan history on the server**, so My brands follows the account to each device.
+- **A deposit QR code on the wallet page.**
+- **More issuers and more chains.**
 
 ## Technical reference
 
-The sections below hold the full technical detail: [Web interface](#web-interface), [Setup](#setup), [Environment](#environment), [API routes](#api-routes), [How CoinGecko API is used](#how-coingecko-api-is-used), [How DeepSeek is used](#how-deepseek-is-used), [How Solana is used](#how-solana-is-used), [Deploy](#deploy) and [Security](#security).
+The sections below hold the full technical detail: [Architecture](#architecture), [Web interface](#web-interface), [Setup](#setup), [Environment](#environment), [API routes](#api-routes), [How CoinGecko API is used](#how-coingecko-api-is-used), [How DeepSeek is used](#how-deepseek-is-used), [How Solana is used](#how-solana-is-used), [Deploy](#deploy) and [Security](#security).
 
 This repository is an npm-workspaces monorepo with no other build tool:
 
@@ -122,6 +168,15 @@ This repository is an npm-workspaces monorepo with no other build tool:
 
 Each package lists only the npm packages it uses, so the API image holds no Next or React, and the web image holds no database driver or AI SDK. The web app imports from `@owndex/core` only types and a few modules without secrets. The modules that read the environment import `server-only`, so a browser bundle that reaches one fails the build.
 
+## Architecture
+
+- One npm-workspaces repository: `apps/web` is the Next.js web app, `apps/api` is the Hono API server, and `packages/core` holds the business logic.
+- The web app has no API of its own. It sends each `/api` call to the API service, so the web service holds no secret.
+- PostgreSQL keeps the swap orders, the daily caps, the budgets and the per-IP limits, so all API replicas share them.
+- Two Docker images run on Easypanel. Only the web service has a public domain. The API service and PostgreSQL stay on the internal network.
+
+The details are in [Deploy](#deploy) and [Security](#security).
+
 ## Web interface
 
 The web interface is a Next.js app router app in `apps/web`.
@@ -130,7 +185,7 @@ The web interface is a Next.js app router app in `apps/web`.
 | --- | --- | --- |
 | `/` | `apps/web/app/(site)/` | The landing page. Its prices come from `/api/landing` on each request. |
 | `/app` | `apps/web/app/(app)/app/` | Find a brand: camera, photo upload, typed search and sample names. |
-| `/app/b/{id}` | `apps/web/app/(app)/app/b/[id]/` | The brand page. First the price and its 1 year line, with the 1-year range and the changes over 7 days, 30 days and the year under the line. Then four tiles with one figure, one small graphic and one caption each: the holders of every version with a pool, added up, with their line (a tooltip on the label says that a wallet that holds two versions counts twice), the trades of today as buys against sells, how easy it is to sell with the buy that moves the price 2 %, and what $10 put in a year ago is worth. "More numbers" opens the rest of `/api/market/{id}`. Then "What you own": the token against one share, one line from the description of the issuer, the issuer and the versions on Solana, for the version that Owndex buys for the amount. Then the company profile of `/api/profile/{id}` (labeled as made with AI): 3 lines with a "Read more" button that also opens how it makes money, and the "Known for" products, each with its logo and one line on hover, focus or tap. Then the dated news with images (the first 2 on a laptop and the first 1 on a phone, and a "More news" button for the rest) and the question box. On a laptop the order panel and the question box share the right rail, which sticks as one unit. On a phone the question box follows the news and the order panel comes last, where a bar keeps the buy action one tap away. The best token version for the amount sits behind a small disclosure. Holder distribution, FDV, total supply and the all-time high and low of a token are not shown: the top 10 wallets of a token are mostly issuer wallets, and the supply and the peaks of thin pools mislead. |
+| `/app/b/{id}` | `apps/web/app/(app)/app/b/[id]/` | The brand page. First the price and its 1 year line, with the 1-year range and the changes over 7 days, 30 days and the year under the line. Then two tiles with one figure, one small graphic and one caption each: what $10 put in a year ago is worth, and how easy it is to sell with the buy that moves the price 2 %. "More numbers" opens the rest of `/api/market/{id}`, for example the holders of every version with a pool, added up (a tooltip on the label says that a wallet that holds two versions counts twice), and the traders of today. Then "What you own": the token against one share, one line from the description of the issuer, the issuer and the versions on Solana, for the version that Owndex buys for the amount. Then the company profile of `/api/profile/{id}` (labeled as made with AI): 3 lines with a "Read more" button that also opens how it makes money, and the "Known for" products, each with its logo and one line on hover, focus or tap. Then the dated news with images (the first 2 on a laptop and the first 1 on a phone, and a "More news" button for the rest) and the question box. On a laptop the order panel and the question box share the right rail, which sticks as one unit. On a phone the question box follows the news and the order panel comes last, where a bar keeps the buy action one tap away. The best token version for the amount sits behind a small disclosure. Holder distribution, FDV, total supply and the all-time high and low of a token are not shown: the top 10 wallets of a token are mostly issuer wallets, and the supply and the peaks of thin pools mislead. |
 | `/app/wall`, `/app/wallet` | `apps/web/app/(app)/app/wall/`, `apps/web/app/(app)/app/wallet/` | My brands and the wallet. |
 
 The pages call the API on the same origin (`/api/...`). Sign-in uses Privy: Google, where Privy makes an embedded Solana wallet, or Phantom. `apps/web/components/app/AppWallet.tsx` mounts Privy, and `apps/web/lib/privy-wallet.ts` maps the Privy state to the `WalletState` of `apps/web/lib/wallet.tsx`. The wallet page reads the USDC balance from `/api/wallet/{address}` and opens the Privy funding and key export screens. On the brand page, `useTrade` runs the buy and sell flow of `apps/web/lib/trade.ts` with the signed-in wallet. The confirm sheet is a modal dialog, except while the wallet signs, so the Privy approval screen stays usable.
