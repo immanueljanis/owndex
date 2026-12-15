@@ -4,13 +4,11 @@ import { AppWallet } from "../../components/app/AppWallet.tsx";
 import { Shell } from "../../components/app/Shell.tsx";
 import { mono, sans } from "../fonts.ts";
 import { serif } from "../(site)/fonts.ts";
+import { siteMeta } from "../meta.ts";
 import "../tokens.css";
 import "./app.css";
 
-export const metadata: Metadata = {
-  title: "Owndex",
-  description: "Own what you buy. Scan a brand, see the company behind it, and own a piece from $1.",
-};
+export const metadata: Metadata = siteMeta("Owndex");
 
 export const viewport: Viewport = {
   width: "device-width",
