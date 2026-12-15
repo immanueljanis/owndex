@@ -66,17 +66,17 @@ export function json(data: unknown, init?: ResponseInit): Response {
 const MAX_BODY_BYTES = 16384;
 
 /**
- * Reads the body of a request or a response as UTF-8 text, chunk by chunk, and stops past `maxBytes` with INVALID_INPUT,
+ * Reads the body of a request or a response as bytes, chunk by chunk, and stops past `maxBytes` with INVALID_INPUT,
  * so a body over the limit never sits in memory whole. A caller that reads an upstream answer maps that error to its own code.
  */
-export async function readText(req: Pick<Request, "body">, maxBytes: number): Promise<string> {
-  if (req.body === null) return "";
+export async function readBytes(req: Pick<Request, "body">, maxBytes: number): Promise<Buffer> {
+  if (req.body === null) return Buffer.alloc(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString("utf8");
+    if (done) return Buffer.concat(chunks);
     size += value.length;
     if (size > maxBytes) {
       await reader.cancel();
@@ -84,6 +84,11 @@ export async function readText(req: Pick<Request, "body">, maxBytes: number): Pr
     }
     chunks.push(value);
   }
+}
+
+/** Reads a body as UTF-8 text under the rules of {@link readBytes}. */
+export async function readText(req: Pick<Request, "body">, maxBytes: number): Promise<string> {
+  return (await readBytes(req, maxBytes)).toString("utf8");
 }
 
 /**

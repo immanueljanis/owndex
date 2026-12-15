@@ -8,6 +8,7 @@ import { POST as detect } from "./routes/detect.ts";
 import { GET as landing } from "./routes/landing.ts";
 import { GET as logo } from "./routes/logo.ts";
 import { GET as news } from "./routes/news.ts";
+import { GET as newsImage } from "./routes/news-image.ts";
 import { GET as search } from "./routes/search.ts";
 import { POST as swapExecute } from "./routes/swap-execute.ts";
 import { POST as swapOrder } from "./routes/swap-order.ts";
@@ -67,6 +68,7 @@ app.get("/api/brand/:id", (c) => brand(c.req.raw, { params: Promise.resolve(c.re
 app.get("/api/best/:id", (c) => best(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.get("/api/wallet/:address", (c) => wallet(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.get("/api/news/:id", (c) => news(c.req.raw, { params: Promise.resolve(c.req.param()) }));
+app.get("/api/news-image", (c) => newsImage(c.req.raw));
 app.get("/api/logo/:slug", (c) => logo(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.post("/api/detect", (c) => detect(c.req.raw));
 app.post("/api/ask", (c) => ask(c.req.raw));
