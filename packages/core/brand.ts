@@ -77,6 +77,7 @@ type Raw = Record<string, any>;
 type Listed = { coinId: string; issuer: string; mint: string };
 
 const BRAND_TTL_MS = 60 * 1000;
+const RWA_PARAMS = { tokens: true, tokenized_market_data: true, perps_market_data: true, sparkline: true };
 const PROBE_TTL_MS = 60 * 1000;
 const FAILED_PROBE_TTL_MS = 10 * 1000;
 const QUOTE_PROBE_AMOUNT = 1000000n;
@@ -114,9 +115,13 @@ function percent(from: number, to: number): number | null {
   return from > 0 ? (to / from - 1) * 100 : null;
 }
 
-function toChart(body: unknown): Chart {
+/**
+ * Reads one series of a `/rwas/{id}/market_chart` body as `[ms, value]` pairs, in the order of the body. `key` is
+ * `tokenized_prices` (the default) or `tokenized_market_caps`. A point whose time or value is not a finite number is dropped.
+ */
+export function toChart(body: unknown, key: "tokenized_prices" | "tokenized_market_caps" = "tokenized_prices"): Chart {
   const chart: Chart = [];
-  const points = raw(body).tokenized_prices;
+  const points = raw(body)[key];
   for (const point of Array.isArray(points) ? points : []) {
     const ts = toNumber(point?.[0]);
     const usd = toNumber(point?.[1]);
@@ -146,8 +151,7 @@ function listSolanaTokens(rwa: Raw): Listed[] {
   return listed;
 }
 
-async function loadOnchain(mints: string[], doFetch?: Fetch): Promise<Map<string, Raw>> {
-  const body = await cgGet<unknown>(`/onchain/networks/solana/tokens/multi/${mints.join(",")}`, {}, { fetch: doFetch, ttlMs: BRAND_TTL_MS });
+function byMintOf(body: unknown): Map<string, Raw> {
   const byMint = new Map<string, Raw>();
   for (const entry of Array.isArray(raw(body).data) ? raw(body).data : []) {
     const attributes = raw(entry?.attributes);
@@ -221,21 +225,40 @@ async function loadHolders(mint: string, doFetch?: Fetch): Promise<{ now: number
 
 type BrandDeps = { fetch?: Fetch; quote: typeof jupiterQuote; now: () => number; loadRwaList: typeof loadRwaEntries };
 
-async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<BrandData> {
+/**
+ * The CoinGecko bodies of one brand, read once and shared: `rwa` is `/rwas/{id}` with its tokens, market data, perps data and
+ * 7 day sparkline, `chartBody` is the 1 year `/rwas/{id}/market_chart`, and `onchain` is the `tokens/multi` body of every
+ * Solana version with its top pools (null when the stock has no Solana version). `versions` are the Solana versions, most
+ * liquid first, with every `tradable` flag false.
+ */
+export type BrandSources = { rwa: Raw; chartBody: unknown; onchain: unknown; versions: Version[] };
+
+/**
+ * Reads the CoinGecko bodies of one brand. An id that is not in the cached RWA list throws NOT_FOUND before any CoinGecko
+ * request for that id. Each read is cached by `cgGet` for 60 seconds per URL, so `/api/brand/{id}` and `/api/market/{id}`
+ * share one request per URL. The caller checks the id format first.
+ */
+export async function loadBrandSources(id: string, deps: { fetch?: Fetch; loadRwaList: typeof loadRwaEntries }): Promise<BrandSources> {
   const list = await deps.loadRwaList({ fetch: deps.fetch });
   if (!list.some((entry) => entry.id === id)) throw new AppError("NOT_FOUND", "Unknown brand");
   const [rwaBody, chartBody] = await Promise.all([
-    cgGet<unknown>(`/rwas/${id}`, { tokens: true, tokenized_market_data: true, perps_market_data: true }, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }),
+    cgGet<unknown>(`/rwas/${id}`, RWA_PARAMS, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }),
     cgGet<unknown>(`/rwas/${id}/market_chart`, { days: 365 }, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }),
   ]);
   const rwa = raw(rwaBody);
+  const listed = listSolanaTokens(rwa);
+  const multi = `/onchain/networks/solana/tokens/multi/${listed.map((t) => t.mint).join(",")}`;
+  const onchain = listed.length > 0 ? await cgGet<unknown>(multi, { include: "top_pools" }, { fetch: deps.fetch, ttlMs: BRAND_TTL_MS }) : null;
+  const byMint = byMintOf(onchain);
+  const versions = listed.map((t) => toVersion(t, byMint.get(t.mint))).sort((a, b) => b.reserveUsd - a.reserveUsd);
+  return { rwa, chartBody, onchain, versions };
+}
+
+async function loadBrand(id: string, deps: Omit<BrandDeps, "quote">): Promise<BrandData> {
+  const { rwa, chartBody, versions } = await loadBrandSources(id, deps);
   const nowMs = deps.now();
   const chart = toChart(chartBody);
   const ifBought = ifBoughtFrom(chart, nowMs);
-
-  const listed = listSolanaTokens(rwa);
-  const onchain = listed.length > 0 ? await loadOnchain(listed.map((t) => t.mint), deps.fetch) : new Map<string, Raw>();
-  const versions = listed.map((t) => toVersion(t, onchain.get(t.mint))).sort((a, b) => b.reserveUsd - a.reserveUsd);
   const top = versions[0] && versions[0].reserveUsd > 0 ? versions[0] : null;
   const holders = top ? await loadHolders(top.mint, deps.fetch) : null;
 

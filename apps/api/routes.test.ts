@@ -9,6 +9,7 @@ import { loadRwaList } from "@owndex/core/rwa.ts";
 import { POST as ask } from "./routes/ask.ts";
 import { GET as best } from "./routes/best.ts";
 import { GET as brand } from "./routes/brand.ts";
+import { GET as market } from "./routes/market.ts";
 import { POST as detect } from "./routes/detect.ts";
 import { GET as news } from "./routes/news.ts";
 import { GET as search } from "./routes/search.ts";
@@ -73,6 +74,7 @@ function post(path: string, headers: Record<string, string>): Request {
 const ROUTES: RouteCase[] = [
   { name: "search", ownLimit: 120, upstream: false, expected: 400, call: (h) => search(get("/api/search?q=", h)) },
   { name: "brand", ownLimit: null, upstream: true, expected: 400, call: (h) => brand(get("/api/brand/BAD", h), paramsOf({ id: "BAD" })) },
+  { name: "market", ownLimit: null, upstream: true, expected: 400, call: (h) => market(get("/api/market/BAD", h), paramsOf({ id: "BAD" })) },
   { name: "best", ownLimit: null, upstream: true, expected: 400, call: (h) => best(get("/api/best/BAD?usd=5", h), paramsOf({ id: "BAD" })) },
   { name: "wallet", ownLimit: 30, upstream: true, expected: 400, call: (h) => wallet(get("/api/wallet/abc", h), paramsOf({ address: "abc" })) },
   { name: "detect", ownLimit: 60, upstream: false, expected: 400, call: (h) => detect(post("/api/detect", h)) },
@@ -197,8 +199,8 @@ test("a call inside every limit spends one unit of the own day limit and one of 
   assert.equal(await rateWindows().take("upstream-day:203.0.113.11", 1, DAY_MS, Date.now()), false);
 });
 
-test("brand and best have no limit of their own: the shared limit is their limit", async () => {
-  for (const name of ["brand", "best"]) {
+test("brand, market and best have no limit of their own: the shared limit is their limit", async () => {
+  for (const name of ["brand", "market", "best"]) {
     const route = UPSTREAM_ROUTES.find((r) => r.name === name)!;
     assert.equal((await route.call(from("203.0.113.12"))).status, 400);
     assert.equal(await rateWindows().take(`${name}:203.0.113.12`, 1, 60000, Date.now()), true, name);
@@ -223,12 +225,13 @@ function answerFor(input: Parameters<typeof fetch>[0]): Response {
   return Response.json({ error: "not found" }, { status: 404 });
 }
 
-test("search, brand and best send Cache-Control: no-store on a 200 answer too", async () => {
+test("search, brand, market and best send Cache-Control: no-store on a 200 answer too", async () => {
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => answerFor(input)) as typeof fetch;
   const calls = [
     search(get("/api/search?q=coca", from("203.0.113.13"))),
     brand(get("/api/brand/coca-cola", from("203.0.113.13")), paramsOf({ id: "coca-cola" })),
     best(get("/api/best/coca-cola?usd=5", from("203.0.113.13")), paramsOf({ id: "coca-cola" })),
+    market(get("/api/market/coca-cola", from("203.0.113.13")), paramsOf({ id: "coca-cola" })),
   ];
   for (const res of await Promise.all(calls)) {
     assert.equal(res.status, 200);

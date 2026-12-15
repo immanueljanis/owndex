@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import type { ApiError } from "../../../lib/api.ts";
 import { RAIL_TOP, railTop } from "../../../lib/brand-view.ts";
+import { boughtVersion } from "../../../lib/market-view.ts";
 import { checkAmount } from "../../../lib/order-view.ts";
 import { usd } from "../../../lib/format.ts";
 import { addScan } from "../../../lib/scans.ts";
@@ -12,10 +13,12 @@ import { useWallet } from "../../../lib/wallet.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
 import { About } from "./About.tsx";
 import { AskBox } from "./AskBox.tsx";
+import { Glance } from "./Glance.tsx";
 import { News } from "./News.tsx";
 import { OrderPanel } from "./OrderPanel.tsx";
+import { Own } from "./Own.tsx";
 import { PriceChart } from "./PriceChart.tsx";
-import { useBest, useBrand, useHolding, useProfile, type ProfileState } from "./hooks.ts";
+import { useBest, useBrand, useHolding, useMarket, useProfile, type ProfileState } from "./hooks.ts";
 
 function Loading() {
   return (
@@ -57,7 +60,7 @@ function Problem({ error, retry }: { error: ApiError; retry(): void }) {
 
 /** The name of the brand with its ticker and, once the profile loads, its sector. */
 function Head({ brand, profile }: { brand: BrandResponse; profile: ProfileState }) {
-  const sector = profile.status === "ok" ? profile.profile.sector : null;
+  const sector = profile.status === "ok" ? profile.data.sector : null;
   return (
     <header className="bp-head">
       <BrandLogo brand={brand.name} symbol={brand.symbol} image={brand.image} />
@@ -116,6 +119,8 @@ function Loaded({ brand }: { brand: BrandResponse }) {
   const [text, setText] = useState("5");
   const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
   const profile = useProfile(brand.id);
+  const market = useMarket(brand.id);
+  const version = boughtVersion(market.status === "ok" ? market.data : null, best.best?.best?.mint ?? null);
   const { holding, reload, updating } = useHolding(wallet.address, brand.id);
   const rail = useRef<HTMLDivElement>(null);
   const top = useRailTop(rail);
@@ -124,11 +129,13 @@ function Loaded({ brand }: { brand: BrandResponse }) {
   }, [brand.id, brand.symbol, brand.name]);
   return (
     <div className="bp fade">
-      <PriceChart brand={brand}>
+      <PriceChart brand={brand} market={market}>
         <Head brand={brand} profile={profile} />
       </PriceChart>
       <div className="bp-main">
-        <About brand={brand} best={best} profile={profile} />
+        <Glance brand={brand} market={market} version={version} />
+        <Own brand={brand} best={best} market={market} version={version} />
+        <About brand={brand} profile={profile} />
         <News id={brand.id} name={brand.name} />
       </div>
       <div className="bp-rail" ref={rail} style={{ top }}>
@@ -143,9 +150,9 @@ function Loaded({ brand }: { brand: BrandResponse }) {
 }
 
 /**
- * The page of one brand, read as company intelligence: the name and the price on the sky band, the one-year line in the
- * first card over the lower edge of the band, then what the company is and its figures in plain sentences, then the news
- * and the question box, so a person buys with understanding. On a laptop the order panel and the question box share the
+ * The page of one brand, read as market intelligence: the name and the price on the sky band, the one-year line with its
+ * range and changes in the first card over the lower edge of the band, then the brand at a glance in four small figures,
+ * what a person owns after a buy, what the company is, then the news and the question box, so a person buys with understanding. On a laptop the order panel and the question box share the
  * right rail, which starts over the band and sticks as one unit. On a phone the rail has no box of its own: the question
  * box follows the news and the order panel comes last, where a bar keeps the buy action one tap away.
  * It loads the brand, shows a skeleton, a not-found message or a retry message, and saves the brand to the scan history once it loads.

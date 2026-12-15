@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { BestResult } from "@owndex/core/best.ts";
 import type { BrandResponse } from "@owndex/core/brand.ts";
+import type { MarketView } from "@owndex/core/market.ts";
 import type { CompanyProfile } from "@owndex/core/profile.ts";
 import type { WalletView, Holding } from "@owndex/core/wallet.ts";
 import { api, type ApiError } from "../../../lib/api.ts";
@@ -32,22 +33,35 @@ export function useBrand(id: string): { state: BrandState; retry(): void } {
   };
 }
 
-/** The company profile: loading, loaded, or `none` after any error, when the page shows the facts without it. */
-export type ProfileState = { status: "loading" } | { status: "ok"; profile: CompanyProfile } | { status: "none" };
+/** Data that is extra to the page: loading, loaded, or `none` after any error, when the page shows the rest without it. */
+export type Extra<T> = { status: "loading" } | { status: "ok"; data: T } | { status: "none" };
 
-/** Loads the company profile of a brand once. Any error gives `none`, because the profile is extra to the page. */
-export function useProfile(id: string): ProfileState {
-  const [state, setState] = useState<ProfileState>({ status: "loading" });
+export type ProfileState = Extra<CompanyProfile>;
+export type MarketState = Extra<MarketView>;
+
+/** Loads extra data from one API path once. Any error gives `none`. */
+function useExtra<T>(path: string): Extra<T> {
+  const [state, setState] = useState<Extra<T>>({ status: "loading" });
   useEffect(() => {
     let live = true;
-    api<CompanyProfile>(`/api/profile/${encodeURIComponent(id)}`).then((r) => {
-      if (live) setState(r.ok ? { status: "ok", profile: r.data } : { status: "none" });
+    api<T>(path).then((r) => {
+      if (live) setState(r.ok ? { status: "ok", data: r.data } : { status: "none" });
     });
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [path]);
   return state;
+}
+
+/** The company profile of a brand from `/api/profile/{id}`. */
+export function useProfile(id: string): ProfileState {
+  return useExtra<CompanyProfile>(`/api/profile/${encodeURIComponent(id)}`);
+}
+
+/** The market data of a brand from `/api/market/{id}`: the price context, the versions, the adoption and the trades of today. */
+export function useMarket(id: string): MarketState {
+  return useExtra<MarketView>(`/api/market/${encodeURIComponent(id)}`);
 }
 
 /** Follows `value` after it stays the same for `ms`. The first value passes at once. */

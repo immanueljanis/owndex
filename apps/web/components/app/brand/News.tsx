@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { NewsAnswer } from "@owndex/core/news.ts";
 import { api } from "../../../lib/api.ts";
 import { newsView, type NewsRow, type NewsView } from "../../../lib/news-view.ts";
@@ -65,16 +65,28 @@ function Row({ row }: { row: NewsRow }) {
   );
 }
 
-/** The number of news rows that show before a person asks for more. */
-const FIRST_ROWS = 2;
+/** The laptop layout of the brand page starts at this width. */
+const WIDE = "(min-width: 960px)";
+
+function watchWide(change: () => void): () => void {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+}
+
+/** The number of news rows that show before a person asks for more: 2 on a laptop, 1 on a phone. */
+function useFirstRows(): number {
+  return useSyncExternalStore(watchWide, () => (window.matchMedia(WIDE).matches ? 2 : 1), () => 2);
+}
 
 function Body({ view, name, onRetry }: { view: NewsView | null; name: string; onRetry(): void }) {
   const [all, setAll] = useState(false);
+  const first = useFirstRows();
   if (view === null) {
     return (
       <div role="status">
         <p className="nw-wait">Looking for recent news. This can take a few seconds.</p>
-        {[0, 1].map((i) => (
+        {Array.from({ length: first }, (_, i) => (
           <div key={i} className="nw-sk">
             <div className="skel nw-sk-pic" />
             <div className="nw-sk-lines">
@@ -99,11 +111,11 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       </div>
     );
   }
-  const more = view.rows.length - FIRST_ROWS;
+  const more = view.rows.length - first;
   return (
     <>
       <ul className="nw-list" id="nw-list">
-        {(all ? view.rows : view.rows.slice(0, FIRST_ROWS)).map((row, i) => (
+        {(all ? view.rows : view.rows.slice(0, first)).map((row, i) => (
           <Row key={`${i}-${row.title}`} row={row} />
         ))}
       </ul>
@@ -128,8 +140,8 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
 
 /**
  * Up to 3 recent news items about the brand from `/api/news/{id}`, each with its date and an image or a source mark. The
- * first 2 show, and a "More news" button shows the rest. It mounts with the loaded brand, so the news call starts after the
- * brand data and never holds up the order panel. An answer can take 12 seconds; the skeleton keeps the height of two rows
+ * first 2 show on a laptop and the first 1 on a phone, and a "More news" button shows the rest. It mounts with the loaded brand, so the news call starts after the
+ * brand data and never holds up the order panel. An answer can take 12 seconds; the skeleton keeps the height of the first rows
  * meanwhile. Every error stays inside this section.
  */
 export function News({ id, name }: { id: string; name: string }) {
@@ -148,7 +160,6 @@ export function News({ id, name }: { id: string; name: string }) {
     <section className="bp-sec nw" aria-labelledby="nw-title" aria-busy={view === null}>
       <div className="bp-sec-head">
         <h2 id="nw-title">In the news</h2>
-        <p>What happened lately, and why it matters to an owner.</p>
       </div>
       <Body
         view={view}

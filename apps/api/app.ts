@@ -7,6 +7,7 @@ import { GET as brand } from "./routes/brand.ts";
 import { POST as detect } from "./routes/detect.ts";
 import { GET as landing } from "./routes/landing.ts";
 import { GET as logo } from "./routes/logo.ts";
+import { GET as market } from "./routes/market.ts";
 import { GET as news } from "./routes/news.ts";
 import { GET as newsImage } from "./routes/news-image.ts";
 import { GET as profile } from "./routes/profile.ts";
@@ -66,6 +67,7 @@ app.get("/health", () => (stopping ? json({ ok: false }, { status: 503 }) : json
 app.get("/api/search", (c) => search(c.req.raw));
 app.get("/api/landing", (c) => landing(c.req.raw));
 app.get("/api/brand/:id", (c) => brand(c.req.raw, { params: Promise.resolve(c.req.param()) }));
+app.get("/api/market/:id", (c) => market(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.get("/api/best/:id", (c) => best(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.get("/api/wallet/:address", (c) => wallet(c.req.raw, { params: Promise.resolve(c.req.param()) }));
 app.get("/api/news/:id", (c) => news(c.req.raw, { params: Promise.resolve(c.req.param()) }));

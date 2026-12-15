@@ -14,6 +14,11 @@ const FAILED_TTL_MS = 60 * 1000;
 
 type Loaded = { svg: string } | { failure: AppError };
 
+/** True for a Simple Icons slug that `/api/logo/{slug}` accepts: 1 to 64 characters of a-z and 0-9. */
+export function isLogoSlug(value: unknown): value is string {
+  return typeof value === "string" && SLUG.test(value);
+}
+
 /**
  * Fetches one logo from the CDN. A 404 throws NOT_FOUND. Any other failure throws UPSTREAM_ERROR with fixed text:
  * a failed request, a redirect, a timeout after 5 seconds, another status, a body over 100 KB, or a body that does not start with `<svg`.
@@ -54,7 +59,7 @@ export async function getLogo(
   color: string | null,
   deps: { fetch?: Fetch; beforeFetch?: () => void | Promise<void> } = {},
 ): Promise<string> {
-  if (!SLUG.test(slug)) throw new AppError("INVALID_INPUT", "slug must be 1 to 64 characters: a-z and 0-9");
+  if (!isLogoSlug(slug)) throw new AppError("INVALID_INPUT", "slug must be 1 to 64 characters: a-z and 0-9");
   if (color !== null && !COLOR.test(color)) throw new AppError("INVALID_INPUT", "color must be 6 hex digits");
   const loaded = await cached<Loaded>(
     `logo:${slug}`,
