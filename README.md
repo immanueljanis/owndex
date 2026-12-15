@@ -1,34 +1,39 @@
-<p align="center">
-  <a href="https://owndex.online"><img src=".github/readme/owndex-mark.svg" alt="Owndex mark" width="72" height="72"></a>
-</p>
+<div align="center">
 
-<h1 align="center">Owndex</h1>
+<a href="https://owndex.online"><img src=".github/readme/owndex-mark.svg" alt="Owndex mark" width="72" height="72"></a>
 
-<p align="center"><strong>Own what you buy.</strong><br>Point a camera at something you buy, understand the company with CoinGecko data, and own a piece of its tokenized stock on Solana from $1.</p>
+# Owndex
 
-<p align="center">
-  <a href="https://owndex.online"><strong>Live app</strong></a> ·
-  <!-- Demo video: replace this comment with <a href="VIDEO_URL">Demo video</a> · -->
-  <a href="https://x.com/owndex">X @owndex</a> ·
-  <a href="TECHNICAL.md">Technical reference</a>
-</p>
+**Own what you buy.**
 
-<p align="center">Long Tail hackathon (CoinGecko API x Superteam) · Consumer Apps track</p>
+Point a camera at something you buy, understand the company with CoinGecko data, and own a piece of its tokenized stock on Solana from $1.
+
+[![Live app](https://img.shields.io/badge/live-owndex.online-0A5FE0)](https://owndex.online)
+[![Solana mainnet](https://img.shields.io/badge/Solana-mainnet-9945FF?logo=solana&logoColor=white)](https://solscan.io/tx/4etSGiXUW3G64MikMtoghXC5B8HPBozAhLrgVoBrCueHHcuLAMNRpaeZeY539jE3grtFKGoszBRnXFqgWyDVR7SC)
+[![CoinGecko API](https://img.shields.io/badge/CoinGecko-API-8DC63F)](https://www.coingecko.com/en/api)
+[![X](https://img.shields.io/badge/X-@owndex-000000?logo=x&logoColor=white)](https://x.com/owndex)
+
+<!-- Demo video: replace this comment with **[Demo video](VIDEO_URL)** -->
+
+Long Tail hackathon (CoinGecko API x Superteam) · Consumer Apps track
+
+</div>
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src=".github/readme/scan-live-1440.webp" alt="Live scan: a Coca-Cola can and an iPhone, labeled Coca-Cola KO and iPhone, Apple AAPL with live prices"><br><sub>Real-time scan</sub></td>
+    <td align="center" width="33%"><img src=".github/readme/brand-meta-intel.webp" alt="The Meta Platforms brand page: price, 1-year line and range, at-a-glance tiles, What you own, Known for with product logos"><br><sub>Brand page as company intelligence</sub></td>
+    <td align="center" width="33%"><img src=".github/readme/own-success.webp" alt="Success screen: You own a piece of Nvidia, you pay 1.00 USDC, network fee $0 we pay it"><br><sub>A real $1 buy on mainnet</sub></td>
+  </tr>
+</table>
+
+<sub>The scan screenshot uses a test video in place of the camera.</sub>
 
 ## What it does
 
 1. **Scan.** Point any camera at a can, a logo or a phone. The live scan names every brand it sees, even from the product alone (an iPhone means Apple), with the live price.
 2. **Understand.** The brand page explains the stock in plain words: the 1-year line and range, what $10 a year ago is worth now, how easy it is to sell, what one token is, the company's products, news with why it matters, and an Ask box.
 3. **Own.** Sign in with Google and buy from $1 in USDC. No crypto app, no SOL: Owndex pays the network fee.
-
-<p align="center"><img src=".github/readme/scan-live-1440.webp" alt="Live scan: a Coca-Cola can and an iPhone, labeled Coca-Cola KO and iPhone, Apple AAPL with live prices" width="820"></p>
-<p align="center"><sub>Real-time scan on the live site. A test video stands in for the camera.</sub></p>
-
-<p align="center"><img src=".github/readme/brand-meta-intel.webp" alt="The Meta Platforms brand page: price, 1-year line and range, at-a-glance tiles, What you own, Known for with product logos, Ask and the order panel" width="820"></p>
-<p align="center"><sub>The brand page as company intelligence.</sub></p>
-
-<p align="center"><img src=".github/readme/own-success.webp" alt="Success screen: You own a piece of Nvidia, you pay 1.00 USDC, network fee $0 we pay it" width="620"></p>
-<p align="center"><sub>A real $1 buy on Solana mainnet.</sub></p>
 
 ## How CoinGecko API is used
 
@@ -54,7 +59,52 @@ Cache times, budgets and field rules: [TECHNICAL.md](TECHNICAL.md#how-coingecko-
 
 **Proof on mainnet:** a test wallet that never held SOL made four swaps through Owndex, and the fee wallet paid every fee. For example, [buy 1 USDC → 0.00805748 NVDAx](https://solscan.io/tx/4etSGiXUW3G64MikMtoghXC5B8HPBozAhLrgVoBrCueHHcuLAMNRpaeZeY539jE3grtFKGoszBRnXFqgWyDVR7SC) and [sell 100% → 1.000227 USDC](https://solscan.io/tx/5Q2MCV3ch4Tci6ecnQVs11XyNfuxbRgjWymzAYk23CM6N8hSEFAms1qrLGbJjCeKhPDeABbdcNQkx8jfAjYsw29k).
 
-Swap flow, fee payer guard and caps: [TECHNICAL.md](TECHNICAL.md#how-solana-is-used).
+## Architecture
+
+```mermaid
+flowchart LR
+  user["Browser<br/>camera + Privy wallet"]
+  web["apps/web<br/>Next.js"]
+  api["apps/api<br/>Hono + packages/core"]
+  cg["CoinGecko Pro API"]
+  ai["DeepSeek<br/>vision + text"]
+  jup["Jupiter Swap V2"]
+  sol["Solana mainnet"]
+  pg[("PostgreSQL<br/>orders, caps, limits")]
+
+  user -- "pages + /api" --> web
+  web -- "proxy /api" --> api
+  api --> cg
+  api --> ai
+  api --> jup
+  api -- "co-sign + send" --> sol
+  api <--> pg
+```
+
+A buy, from tap to mainnet:
+
+```mermaid
+sequenceDiagram
+  participant U as User wallet
+  participant A as Owndex API
+  participant J as Jupiter
+  participant S as Solana
+  U->>A: order $1 of a stock
+  A->>J: build swap (Owndex fee wallet pays)
+  A->>A: check programs, accounts, simulated loss
+  A-->>U: transaction to sign
+  U->>A: signed transaction
+  A->>S: co-sign as fee payer and send
+  S-->>U: tokenized stock in the wallet
+```
+
+| Folder | What it holds |
+| --- | --- |
+| `apps/web` | The Next.js web app: landing, scan, brand page, My brands, wallet. It holds no secret. |
+| `apps/api` | The Hono API server. Every CoinGecko, AI, Jupiter and RPC call goes through it. |
+| `packages/core` | The business logic: CoinGecko reads, brand matching, swap rules and the fee payer guard. |
+
+Every swap order, cap and per-IP limit lives in PostgreSQL. CI runs 1,124 tests on a real PostgreSQL and builds both Docker images on every pull request. Full detail: [TECHNICAL.md](TECHNICAL.md).
 
 ## Run it locally
 
@@ -65,7 +115,3 @@ Swap flow, fee payer guard and caps: [TECHNICAL.md](TECHNICAL.md#how-solana-is-u
 5. Open `http://localhost:3000`.
 
 The read flow needs no database. Buy and sell also need `DATABASE_URL`, `SOLANA_RPC_URL` and `FEE_PAYER_SECRET_KEY`. Every variable is in [`.env.example`](.env.example) and [TECHNICAL.md](TECHNICAL.md#environment).
-
-## Built with
-
-CoinGecko API · Solana · Jupiter · Privy · DeepSeek · Next.js · Hono · PostgreSQL · Easypanel. Monorepo: `apps/web` (Next.js), `apps/api` (Hono), `packages/core` (logic). CI runs 1,124 tests on a real PostgreSQL and builds both Docker images on every pull request.
