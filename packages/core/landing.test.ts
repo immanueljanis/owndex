@@ -2,6 +2,7 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { clearCache } from "./cache.ts";
+import { brandAnswers, getBrandMarket } from "./brand.ts";
 import { loadLanding } from "./landing.ts";
 import { clearRateLimits, rateWindows } from "./rate-limit.ts";
 import { loadRwaList } from "./rwa.ts";
@@ -59,9 +60,18 @@ test("landing returns a card for every landing brand from CoinGecko only, with n
   assert.deepEqual(Object.keys(body.cards).sort(), ["aapl", "googl", "ko", "mcd", "meta", "nflx", "nke", "nvda", "sbux", "spot", "tsla"]);
   assert.equal(body.cards.ko.id, "coca-cola");
   assert.ok(body.cards.ko.price > 0);
+  assert.deepEqual(Object.keys(body.cards.ko.answers).sort(), ["change", "ifBought", "people"]);
+  assert.equal(body.cards.ko.answers.change.day, body.cards.ko.change24hPct);
   assert.equal(body.cards.aapl, null);
   assert.ok(hosts.length > 0);
   assert.ok(hosts.every((host) => host === "pro-api.coingecko.com"), hosts.join(","));
+});
+
+test("a landing card carries the change, past stake and people figures of the brand page, and no ease figure", async () => {
+  const body = await (await landing(from("203.0.113.21"))).json();
+  const { change, ifBought, people } = brandAnswers(await getBrandMarket("coca-cola"));
+  assert.deepEqual(body.cards.ko.answers, { change, ifBought, people });
+  assert.equal("easy" in body.cards.ko.answers, false);
 });
 
 test("landing keeps a full set of cards for five minutes and makes no CoinGecko call in that time", async () => {

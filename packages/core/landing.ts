@@ -1,4 +1,4 @@
-import { getBrandMarket } from "./brand.ts";
+import { brandAnswers, getBrandMarket } from "./brand.ts";
 import { cached } from "./cache.ts";
 import { brandCard, type BrandCard, type Live } from "./landing-view.ts";
 import { BRAND, type BrandKey } from "./landing-brands.ts";
@@ -7,12 +7,20 @@ const FULL_TTL_MS = 5 * 60 * 1000;
 const PARTIAL_TTL_MS = 30 * 1000;
 const WAIT_MS = 3500;
 
-/** Reads one landing brand. A failure or a missing price gives null and one log line, so one brand never stops the others. */
+/**
+ * Reads one landing brand, with the figures of the brand page answers that need no Jupiter quote.
+ * A failure or a missing price gives null and one log line, so one brand never stops the others.
+ */
 async function card(id: string): Promise<BrandCard | null> {
   try {
-    const result = brandCard(await getBrandMarket(id));
-    if (!result) console.warn(`landing: no price for ${id}`);
-    return result;
+    const data = await getBrandMarket(id);
+    const result = brandCard(data);
+    if (!result) {
+      console.warn(`landing: no price for ${id}`);
+      return null;
+    }
+    const { change, ifBought, people } = brandAnswers(data);
+    return { ...result, answers: { change, ifBought, people } };
   } catch (err) {
     console.error(`landing: no data for ${id}`, err instanceof Error ? err.message : err);
     return null;

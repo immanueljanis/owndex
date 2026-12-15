@@ -1,23 +1,16 @@
 import { OwndexMark } from "../OwndexMark.tsx";
-import { BRAND, brandHref } from "@owndex/core/landing-brands.ts";
+import { NavMenu, type MenuLink } from "./NavMenu.tsx";
 
-const MENU_BRANDS: ReadonlyArray<readonly [string, string]> = [
-  ["Coca-Cola", BRAND.ko],
-  ["McDonald's", BRAND.mcd],
-  ["Apple", BRAND.aapl],
-  ["Starbucks", BRAND.sbux],
-  ["Meta", BRAND.meta],
+const PRODUCT: MenuLink[] = [
+  { href: "/app", title: "Scan a brand", text: "Point any camera at a can, a logo or an app." },
+  { href: "/app/find", title: "Find a company", text: "Search by name and own a piece from $1." },
+  { href: "/app/wall", title: "My brand wall", text: "The brands you buy, and the ones you own." },
 ];
 
-function Caret() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-      <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
-  );
-}
-
-/** The top bar of the landing page. It floats over the hero. */
+/**
+ * The top bar of the landing page. It floats over the hero: the logo, three plain links and one action into the app.
+ * "Product" is the one dropdown. The links hide below 960 px, where the logo and the action stay.
+ */
 export function Nav() {
   return (
     <header className="nav">
@@ -29,32 +22,13 @@ export function Nav() {
           Owndex
         </a>
         <nav className="links" aria-label="Main">
-          <details className="dd" name="nav-menu">
-            <summary>
-              Brands <Caret />
-            </summary>
-            <div className="menu">
-              {MENU_BRANDS.map(([name, id]) => (
-                <a key={id} href={brandHref(id)}>
-                  {name}
-                </a>
-              ))}
-            </div>
-          </details>
-          <details className="dd" name="nav-menu">
-            <summary>
-              Learn <Caret />
-            </summary>
-            <div className="menu">
-              <a href="#how">How it works</a>
-              <a href="#answers">The 5 answers</a>
-            </div>
-          </details>
-          <a href="/app/wall">My brands</a>
+          <NavMenu id="nav-product" label="Product" links={PRODUCT} />
+          <a href="#story">How it works</a>
+          <a href="#understand">Why Owndex</a>
         </nav>
         <div className="nav-cta">
-          <a className="btn btn-ghost btn-sm" href="/app/wallet">
-            Sign in
+          <a className="btn btn-sm nav-go" href="/app">
+            Launch app
           </a>
         </div>
       </div>

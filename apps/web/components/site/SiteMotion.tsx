@@ -9,6 +9,8 @@ const REVEAL: ReadonlyArray<readonly [string, string, number]> = [
   [".ia-logos", "", 0],
   [".ia-head", "", 0],
   [".ia-feats .ft", "scale", 0.12],
+  [".un-head", "", 0],
+  [".un-sheet", "scale", 0],
   [".wl-l>*", "", 0.08],
   [".wl-r", "right", 0],
   [".mp-head", "", 0],
@@ -122,16 +124,16 @@ function storyTop(story: HTMLElement, k: number): number {
 }
 
 /**
- * Drives the hero story from the scroll: the words fade out, the phone comes up, and five steps follow.
- * The sheet on the phone changes its height to fit the pane of the current step.
+ * Drives the hero story from the scroll: the words fade out, the camera view comes up, and five steps follow.
+ * The sheet on the camera view changes its height to fit the pane of the current step.
  * A click on a step bar scrolls to that step. The bars are hidden, so they take no click or focus, until the caption shows.
  */
 function setupStory(reduce: boolean): Feature {
   const story = document.querySelector<HTMLElement>(".hero-pin");
-  const phone = story?.querySelector<HTMLElement>(".st-phone");
+  const cam = story?.querySelector<HTMLElement>(".st-cam");
   const caption = story?.querySelector<HTMLElement>(".st-cap");
   const progress = story?.querySelector<HTMLElement>(".st-prog");
-  if (!story || !phone || !caption || !progress) return NONE;
+  if (!story || !cam || !caption || !progress) return NONE;
   const copy = story.querySelector<HTMLElement>(".sky-copy");
   const hint = story.querySelector<HTMLElement>(".sky-scroll");
   const floats = story.querySelector<HTMLElement>(".floats");
@@ -182,8 +184,8 @@ function setupStory(reduce: boolean): Feature {
       floats.style.visibility = out >= 1 ? "hidden" : "";
       floats.style.transform = reduce ? "" : `scale(${(1 + out * 0.15).toFixed(3)})`;
     }
-    phone.style.transform = reduce ? "" : `translateY(${((1 - eased) * 80).toFixed(2)}vh) scale(${(0.9 + 0.1 * eased).toFixed(3)})`;
-    phone.style.opacity = reduce ? (rise > 0 ? "1" : "0") : "1";
+    cam.style.transform = reduce ? "" : `translateY(${((1 - eased) * 80).toFixed(2)}vh) scale(${(0.9 + 0.1 * eased).toFixed(3)})`;
+    cam.style.opacity = reduce ? (rise > 0 ? "1" : "0") : "1";
     const shown = clamp01((p - 0.1) / 0.08);
     caption.style.opacity = shown.toFixed(3);
     progress.style.opacity = shown.toFixed(3);
@@ -208,39 +210,17 @@ function setupStory(reduce: boolean): Feature {
   };
 }
 
-/** Closes every open nav menu except `keep`. */
-function closeMenus(keep: Element | null): void {
-  for (const menu of all<HTMLDetailsElement>(document, "details.dd[open]")) if (menu !== keep) menu.open = false;
-}
-
-/**
- * Scrolls the "See how it works" link to the first step of the story.
- * Closes a nav menu after a click on one of its links, on a click outside it, and on Escape, which gives the focus back to its title.
- */
+/** Scrolls the "See how it works" and "How it works" links to the first step of the story. */
 function startClicks(): () => void {
-  const onKey = (event: KeyboardEvent) => {
-    const open = document.querySelector<HTMLDetailsElement>("details.dd[open]");
-    if (event.key !== "Escape" || !open) return;
-    open.open = false;
-    open.querySelector<HTMLElement>("summary")?.focus();
-  };
   const onClick = (event: MouseEvent) => {
-    if (!(event.target instanceof Element)) return;
-    closeMenus(event.target.closest("details.dd"));
-    const menu = event.target.closest<HTMLAnchorElement>(".dd .menu a");
-    if (menu) menu.closest("details")?.removeAttribute("open");
-    if (!event.target.closest('a[href="#story"]')) return;
+    if (!(event.target instanceof Element && event.target.closest('a[href="#story"]'))) return;
     const story = document.querySelector<HTMLElement>(".hero-pin");
     if (!story) return;
     event.preventDefault();
     scrollTo({ top: storyTop(story, 0), behavior: "smooth" });
   };
   document.addEventListener("click", onClick);
-  document.addEventListener("keydown", onKey);
-  return () => {
-    document.removeEventListener("click", onClick);
-    document.removeEventListener("keydown", onKey);
-  };
+  return () => document.removeEventListener("click", onClick);
 }
 
 /**
