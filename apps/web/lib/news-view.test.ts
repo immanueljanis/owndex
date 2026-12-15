@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NewsAnswer, NewsItem } from "@owndex/core/news.ts";
 import { MESSAGES, type ApiError, type ApiResult } from "./api.ts";
-import { NEWS_PROBLEMS, newsView } from "./news-view.ts";
+import { NEWS_PROBLEMS, newsView, relativeDay } from "./news-view.ts";
 
 const ok = (data: NewsAnswer): ApiResult<NewsAnswer> => ({ ok: true, data });
 const fail = (code: ApiError["code"], status = 500): ApiResult<NewsAnswer> => ({ ok: false, error: { code, message: MESSAGES[code], status } });
@@ -19,16 +19,64 @@ const INSIGHT: NewsItem = {
 const CG_NEWS: NewsItem = { title: "KO hits a high", url: "https://news.example/ko", source: "Example News", publishedAt: "2026-12-10T08:00:00Z", image: "https://assets.coingecko.com/articles/images/1/large/ko.jpg?1", whyItMatters: null, from: "coingecko" };
 const WEB: NewsItem = { title: "New bottle plant", url: "https://web.example/plant", source: "web.example", publishedAt: "2026-12-13T00:00:00.000Z", image: null, whyItMatters: "More plants can mean more sales.", from: "web" };
 
-test("news items become rows with a short date, a web mark and the CoinGecko credit", () => {
-  assert.deepEqual(newsView(ok({ items: [INSIGHT, CG_NEWS, WEB], attribution: "Data by CoinGecko API" })), {
+const NOW = Date.parse("2026-12-15T10:00:00Z");
+
+test("news items become rows with a relative date and its full date, an image path or a source mark, and the CoinGecko credit", () => {
+  assert.deepEqual(newsView(ok({ items: [INSIGHT, CG_NEWS, WEB], attribution: "Data by CoinGecko API" }), NOW), {
     kind: "items",
     credit: true,
     rows: [
-      { title: INSIGHT.title, url: null, source: "CoinGecko", date: "Dec 12", why: INSIGHT.whyItMatters, web: false },
-      { title: CG_NEWS.title, url: CG_NEWS.url, source: "Example News", date: "Dec 10", why: null, web: false },
-      { title: WEB.title, url: WEB.url, source: "web.example", date: "Dec 13", why: WEB.whyItMatters, web: true },
+      {
+        title: INSIGHT.title,
+        url: null,
+        source: "CoinGecko",
+        date: { text: "2 days ago", full: "December 12, 2026", iso: "2026-12-12T12:00:00.000Z" },
+        why: INSIGHT.whyItMatters,
+        web: false,
+        insight: true,
+        image: null,
+        mark: "C",
+      },
+      {
+        title: CG_NEWS.title,
+        url: CG_NEWS.url,
+        source: "Example News",
+        date: { text: "5 days ago", full: "December 10, 2026", iso: "2026-12-10T08:00:00.000Z" },
+        why: null,
+        web: false,
+        insight: false,
+        image: "/api/news-image?url=https%3A%2F%2Fassets.coingecko.com%2Farticles%2Fimages%2F1%2Flarge%2Fko.jpg%3F1",
+        mark: "E",
+      },
+      {
+        title: WEB.title,
+        url: WEB.url,
+        source: "web.example",
+        date: { text: "2 days ago", full: "December 13, 2026", iso: "2026-12-13T00:00:00.000Z" },
+        why: WEB.whyItMatters,
+        web: true,
+        insight: false,
+        image: null,
+        mark: "W",
+      },
     ],
   });
+});
+
+test("relative days: today, a time up to 1 day ahead, yesterday, up to 30 days ago, then the short date", () => {
+  const ago = (hours: number) => relativeDay(NOW - hours * 3_600_000, NOW);
+  assert.deepEqual(
+    [ago(0), ago(23.9), ago(-20), ago(24), ago(47.9), ago(48), ago(30 * 24), ago(31 * 24), ago(-49)],
+    ["Today", "Today", "Today", "Yesterday", "Yesterday", "2 days ago", "30 days ago", "Nov 14", "Dec 17"],
+  );
+});
+
+test("a source mark is the first letter or digit of the source, in capitals", () => {
+  const mark = (source: string) => {
+    const view = newsView(ok({ items: [{ ...WEB, source }] }), NOW);
+    return view.kind === "items" ? view.rows[0].mark : null;
+  };
+  assert.deepEqual([mark("reuters.com"), mark("9to5mac.com"), mark("  «Élan» "), mark("---")], ["R", "9", "É", "N"]);
 });
 
 test("an item without a date keeps its row and has no date", () => {

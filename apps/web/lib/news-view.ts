@@ -1,12 +1,31 @@
 import type { NewsAnswer, NewsItem } from "@owndex/core/news.ts";
 import type { ApiResult } from "./api.ts";
 
+const DAY_MS = 86_400_000;
+
+/**
+ * The date of a news row: `text` is the relative day that the row shows ("Today", "Yesterday", "3 days ago"), `full` is
+ * the whole date for the hover title and screen readers ("December 12, 2026", UTC), and `iso` goes into `<time dateTime>`.
+ */
+export type NewsDate = { text: string; full: string; iso: string };
+
 /**
  * One news row of the brand page. `url` is null for a CoinGecko insight, which has no link, and for any link that is not
- * http or https. `date` is a short date. It is null when the date does not parse, and the row then shows no date and no
- * separator.
+ * http or https. `date` is null when the date does not parse, and the row then shows no date. `image` is the same-origin
+ * `/api/news-image` path of a CoinGecko image, or null; a row without an image shows its source mark: the CoinGecko symbol
+ * for an insight (`insight`), else `mark`, the first letter or digit of the source.
  */
-export type NewsRow = { title: string; url: string | null; source: string; date: string | null; why: string | null; web: boolean };
+export type NewsRow = {
+  title: string;
+  url: string | null;
+  source: string;
+  date: NewsDate | null;
+  why: string | null;
+  web: boolean;
+  insight: boolean;
+  image: string | null;
+  mark: string;
+};
 
 /**
  * What the news card shows after the call. `credit` is true when the answer carries the CoinGecko attribution.
@@ -24,34 +43,51 @@ export const NEWS_PROBLEMS = {
   CONFIG_MISSING: { message: "News is not set up here yet.", retry: false },
 } as const;
 
-/** The date of one item: its ISO time becomes `Dec 12` (UTC). A date that does not parse gives null. */
-function dateOf(item: NewsItem): string | null {
-  const ms = Date.parse(item.publishedAt);
-  return Number.isFinite(ms) ? new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null;
+/**
+ * The relative day of a time: "Today" under 1 day old (a time up to 1 day ahead included), "Yesterday" under 2 days,
+ * "N days ago" up to 30 days, and the short date (`Dec 12`, UTC) beyond that or further ahead.
+ */
+export function relativeDay(ms: number, now: number): string {
+  const days = Math.floor((now - ms) / DAY_MS);
+  if (days >= -1 && days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days > 1 && days <= 30) return `${days} days ago`;
+  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-function rowOf(item: NewsItem): NewsRow {
+function dateOf(item: NewsItem, now: number): NewsDate | null {
+  const ms = Date.parse(item.publishedAt);
+  if (!Number.isFinite(ms)) return null;
+  const full = new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+  return { text: relativeDay(ms, now), full, iso: new Date(ms).toISOString() };
+}
+
+function rowOf(item: NewsItem, now: number): NewsRow {
+  const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
   return {
     title: item.title,
-    url: item.url && /^https?:\/\//i.test(item.url) ? item.url : null,
+    url,
     source: item.source,
-    date: dateOf(item),
+    date: dateOf(item, now),
     why: item.whyItMatters,
     web: item.from === "web",
+    insight: item.from === "coingecko" && item.url === null,
+    image: item.image ? `/api/news-image?url=${encodeURIComponent(item.image)}` : null,
+    mark: (/[\p{L}\p{N}]/u.exec(item.source)?.[0] ?? "N").toUpperCase(),
   };
 }
 
 /**
- * Maps the answer of `/api/news/{id}` to the state of the news card.
+ * Maps the answer of `/api/news/{id}` to the state of the news card, with the dates relative to `now`.
  * An empty list is the no-news state. BUSY, UPSTREAM_ERROR and CONFIG_MISSING get their own message; any other error keeps
  * the plain message of the API client and offers a retry.
  */
-export function newsView(result: ApiResult<NewsAnswer>): NewsView {
+export function newsView(result: ApiResult<NewsAnswer>, now = Date.now()): NewsView {
   if (!result.ok) {
     const known = NEWS_PROBLEMS[result.error.code as keyof typeof NEWS_PROBLEMS];
     return { kind: "problem", ...(known ?? { message: result.error.message, retry: true }) };
   }
   const items = Array.isArray(result.data.items) ? result.data.items : [];
   if (items.length === 0) return { kind: "empty" };
-  return { kind: "items", rows: items.map(rowOf), credit: !!result.data.attribution };
+  return { kind: "items", rows: items.map((item) => rowOf(item, now)), credit: !!result.data.attribution };
 }
