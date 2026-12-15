@@ -1,21 +1,26 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { loadDotEnv, nextArgs } from "./next.ts";
 
 const API_PORT = "3001";
 
 /**
+ * The arguments that start the API service in watch mode. Like `nextArgs`, they hold no `--env-file` flag: `.env` is
+ * read into the environment once, by `loadDotEnv`.
+ */
+export function apiArgs(): string[] {
+  return ["--conditions=react-server", "--watch", "apps/api/main.ts"];
+}
+
+/**
  * Runs the local stack with one command, `npm run dev`: the API service (`apps/api/main.ts`) on port 3001 and the Next
- * dev server of `apps/web` on port 3000, with `API_ORIGIN` set to the local API unless the shell sets it. Both read
- * `.env` when it exists. When one process ends, or on Ctrl+C, the other one is stopped too.
+ * dev server of `apps/web` on port 3000, with `API_ORIGIN` set to the local API unless the shell sets it. Both get the
+ * values of `.env` when it exists. When one process ends, or on Ctrl+C, the other one is stopped too.
  */
 function main(): void {
-  const env = existsSync(".env") ? ["--env-file=.env"] : [];
+  loadDotEnv();
   const children: ChildProcess[] = [
-    spawn(process.execPath, [...env, "--conditions=react-server", "--watch", "apps/api/main.ts"], {
-      stdio: "inherit",
-      env: { ...process.env, PORT: API_PORT },
-    }),
-    spawn(process.execPath, [...env, "node_modules/next/dist/bin/next", "dev", "apps/web"], {
+    spawn(process.execPath, apiArgs(), { stdio: "inherit", env: { ...process.env, PORT: API_PORT } }),
+    spawn(process.execPath, nextArgs("dev"), {
       stdio: "inherit",
       env: { ...process.env, API_ORIGIN: process.env.API_ORIGIN ?? `http://localhost:${API_PORT}` },
     }),
@@ -26,4 +31,4 @@ function main(): void {
   process.on("SIGTERM", stop);
 }
 
-main();
+if ((import.meta as ImportMeta & { main?: boolean }).main) main();
