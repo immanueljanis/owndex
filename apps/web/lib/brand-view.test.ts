@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BestPick, BestResult } from "@owndex/core/best.ts";
 import { brandAnswers, type BrandData } from "@owndex/core/brand.ts";
-import { bestOf, changesOf, easyOf, ifBoughtOf, peopleOf } from "./brand-view.ts";
+import { bestOf, changesOf, easyOf, factsOf, ifBoughtOf, peopleOf, type Fact } from "./brand-view.ts";
 
 const JUL_2025 = Date.UTC(2025, 6, 9);
 
@@ -152,4 +152,50 @@ test("people: null data leaves the lines out and the text never says perps or op
   assert.equal(peopleOf("Coca-Cola", noVolume.people).traders, null);
   const text = JSON.stringify(peopleOf("Coca-Cola", answers().people));
   assert.ok(!/perps|open interest/i.test(text));
+});
+
+/** The sentence of a fact as the page reads it, with each figure in **bold**. */
+function said(fact: Fact): string {
+  return fact.parts.map((part, i) => (i % 2 === 1 ? `**${part}**` : part)).join("");
+}
+
+function version(issuer: string, mint: string): BrandData["versions"][number] {
+  return { coinId: mint, issuer, mint, decimals: 8, priceUsd: 1, reserveUsd: 1, volume24hUsd: 0, tradable: true };
+}
+
+test("facts word the year stake, the holders, the traders, the trade level and the versions as plain sentences", () => {
+  const facts = factsOf(answers({ versions: [version("xStocks", "a"), version("Ondo", "b"), version("xStocks", "c"), version("Backpack Securities", "d")] }));
+  assert.deepEqual(facts.map((f) => [f.id, said(f)]), [
+    ["ifBought", "$10 put in one year ago is worth **$13.00** today."],
+    ["holders", "**7,278 people** hold it on Solana, 73 fewer than a week ago."],
+    ["traders", "Today traders moved **$2.2M** on bets about where its price goes, and **$9M** is still riding on open bets."],
+    ["easy", "**Easy to buy and sell**. About $107k is ready to trade on Solana."],
+    ["versions", "It comes as **4 token versions**, from xStocks, Ondo and Backpack Securities. Owndex buys the one that gives you the most for your amount."],
+  ]);
+  assert.equal(facts.find((f) => f.id === "easy")?.meter, 3);
+  for (const fact of facts) assert.ok(!/perps|open interest|liquidity/i.test(said(fact)), said(fact));
+});
+
+test("facts: a late chart, one holder, a rise and no change, one version and two issuers", () => {
+  const late = factsOf(answers({ ifBought: { fromTs: JUL_2025, fromUsd: 50, nowUsd: 45, sinceFirstPoint: true } }));
+  assert.equal(said(late[0]), "$10 put in Jul 2025 is worth **$9.00** today.");
+  const holders = (now: number, before: number | null) =>
+    said(factsOf(answers({ people: { holders: now, holders7dAgo: before, perpsVolume24hUsd: null, perpsOpenInterestUsd: null } })).find((f) => f.id === "holders")!);
+  assert.equal(holders(1, 0), "**1 person** holds it on Solana, 1 more than a week ago.");
+  assert.equal(holders(120, 120), "**120 people** hold it on Solana, the same as a week ago.");
+  assert.equal(holders(1500, null), "**1,500 people** hold it on Solana.");
+  assert.equal(holders(0, 3), "No one holds it on Solana yet.");
+  const one = factsOf(answers({ versions: [version("xStocks", "a")] })).find((f) => f.id === "versions")!;
+  assert.equal(said(one), "It comes as **1 token version**, from xStocks.");
+  const two = factsOf(answers({ versions: [version("xStocks", "a"), version("Ondo", "b")] })).find((f) => f.id === "versions")!;
+  assert.equal(said(two), "It comes as **2 token versions**, from xStocks and Ondo. Owndex buys the one that gives you the most for your amount.");
+});
+
+test("facts leave out a fact with no data and keep the trade level, at 0 when no version trades", () => {
+  const bare = factsOf(answers({ ifBought: null, people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: null, perpsOpenInterestUsd: null }, tradable: false }));
+  assert.deepEqual(bare.map((f) => [f.id, said(f), f.meter]), [["easy", "**Not tradable**. There is nothing to trade on Solana right now.", 0]]);
+  const onlyOpen = factsOf(answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 0, perpsOpenInterestUsd: 4_100_000 } })).find((f) => f.id === "traders")!;
+  assert.equal(said(onlyOpen), "**$4.1M** is riding on open bets about where its price goes.");
+  const onlyVolume = factsOf(answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 950, perpsOpenInterestUsd: null } })).find((f) => f.id === "traders")!;
+  assert.equal(said(onlyVolume), "Today traders moved **$950.00** on bets about where its price goes.");
 });

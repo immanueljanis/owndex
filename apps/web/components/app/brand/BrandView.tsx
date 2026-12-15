@@ -5,28 +5,27 @@ import { useEffect, useState } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import type { ApiError } from "../../../lib/api.ts";
 import { checkAmount } from "../../../lib/order-view.ts";
-import { pct, usd } from "../../../lib/format.ts";
+import { usd } from "../../../lib/format.ts";
 import { addScan } from "../../../lib/scans.ts";
 import { useWallet } from "../../../lib/wallet.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
-import { Answers } from "./Answers.tsx";
+import { About } from "./About.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { News } from "./News.tsx";
 import { OrderPanel } from "./OrderPanel.tsx";
 import { PriceChart } from "./PriceChart.tsx";
-import { useBest, useBrand, useHolding } from "./hooks.ts";
+import { useBest, useBrand, useHolding, useProfile, type ProfileState } from "./hooks.ts";
 
 function Loading() {
   return (
     <div className="bp" role="status" aria-label="Loading the company">
-      <div className="skel bp-sk-head" />
-      <div className="skel bp-sk-order" />
-      <div className="bp-answers">
-        <div className="skel bp-sk-card" />
-        <div className="skel bp-sk-card" />
-        <div className="skel bp-sk-card" />
+      <div className="bp-main">
+        <div className="skel bp-sk-head" />
+        <div className="skel bp-sk-chart" />
+        <div className="skel bp-sk-text" />
+        <div className="skel bp-sk-text short" />
       </div>
-      <div className="skel bp-sk-chart" />
+      <div className="skel bp-sk-order" />
     </div>
   );
 }
@@ -50,41 +49,74 @@ function Problem({ error, retry }: { error: ApiError; retry(): void }) {
   );
 }
 
+/** The name of the brand with its ticker and, once the profile loads, its sector. */
+function Head({ brand, profile }: { brand: BrandResponse; profile: ProfileState }) {
+  const sector = profile.status === "ok" ? profile.profile.sector : null;
+  return (
+    <header className="bp-head">
+      <BrandLogo brand={brand.name} symbol={brand.symbol} image={brand.image} />
+      <div className="bp-id">
+        <h1>{brand.name}</h1>
+        <p className="bp-tag">
+          <span className="mono">{brand.symbol}</span>
+          {sector && <span>{sector}</span>}
+        </p>
+      </div>
+    </header>
+  );
+}
+
+/**
+ * On a phone, the buy action stays one tap away: a bar above the tabs that jumps to the order panel and sits on top of
+ * it once the page reaches it. It shows only for a brand that a version can trade.
+ */
+function BuyBar({ brand }: { brand: BrandResponse }) {
+  if (!brand.tradable) return null;
+  return (
+    <div className="bp-bar">
+      <div className="bp-bar-in">
+        <span className="bp-bar-px">
+          <b>{usd(brand.price.usd)}</b>
+          <span>per share, from ${brand.order.minUsd}</span>
+        </span>
+        <a className="bp-bar-go" href="#own">
+          Own a piece
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
   const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
+  const profile = useProfile(brand.id);
   const { holding, reload, updating } = useHolding(wallet.address, brand.id);
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });
   }, [brand.id, brand.symbol, brand.name]);
-  const day = brand.answers.change.day;
   return (
     <div className="bp fade">
-      <header className="bp-head">
-        <BrandLogo brand={brand.name} symbol={brand.symbol} image={brand.image} />
-        <div className="bp-id">
-          <span className="k">{brand.symbol}</span>
-          <h1>{brand.name}</h1>
-        </div>
-        {brand.price.usd !== null && (
-          <div className="bp-px">
-            <b>{usd(brand.price.usd)}</b>
-            {day !== null && <span className={`chg ${day >= 0 ? "up" : "dn"}`}>{pct(day)} today</span>}
-          </div>
-        )}
-      </header>
-      <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
-      <Answers brand={brand} best={best} />
-      <PriceChart brand={brand} />
-      <AskBox id={brand.id} name={brand.name} />
-      <News id={brand.id} name={brand.name} />
+      <div className="bp-main">
+        <Head brand={brand} profile={profile} />
+        <PriceChart brand={brand} />
+        <About brand={brand} best={best} profile={profile} />
+        <News id={brand.id} name={brand.name} />
+        <AskBox id={brand.id} name={brand.name} />
+      </div>
+      <BuyBar brand={brand} />
+      <div className="bp-side" id="own">
+        <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
+      </div>
     </div>
   );
 }
 
 /**
- * The page of one brand: header, order panel, the 5 answers and the one-year line.
+ * The page of one brand, read as company intelligence: the price and its one-year line first, then what the company is
+ * and its figures in plain sentences, then the news and the question box, so a person buys with understanding. The order
+ * panel sits beside them on a laptop and at the end on a phone, where a bar keeps the buy action one tap away.
  * It loads the brand, shows a skeleton, a not-found message or a retry message, and saves the brand to the scan history once it loads.
  */
 export function BrandView({ id }: { id: string }) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chartOf, shortDate } from "./chart.ts";
+import { chartOf, nearestPoint, shortDate } from "./chart.ts";
 
 test("chart: x follows time, y follows price, high at the top and low at the bottom", () => {
   const shape = chartOf([[0, 10], [50, 20], [100, 15]], 100, 100, 0);
@@ -27,4 +27,15 @@ test("chart: a flat line sits in the middle and bad or too few points give null"
 
 test("chart: the end dates read as month, day and year", () => {
   assert.equal(shortDate(Date.UTC(2025, 11, 14)), "Dec 14, 2025");
+});
+
+test("chart: the drawn points keep their data, and the nearest point follows the pointer", () => {
+  const shape = chartOf([[0, 10], [50, 20], [100, 15]], 100, 100, 0)!;
+  assert.deepEqual(shape.points, [
+    { x: 0, y: 100, ts: 0, usd: 10 },
+    { x: 50, y: 0, ts: 50, usd: 20 },
+    { x: 100, y: 50, ts: 100, usd: 15 },
+  ]);
+  assert.deepEqual([-20, 24, 26, 74, 76, 140].map((x) => nearestPoint(shape.points, x)?.usd), [10, 10, 20, 20, 15, 15]);
+  assert.equal(nearestPoint([], 5), null);
 });
