@@ -103,11 +103,13 @@ function HowItWorks({ version }: { version: VersionMarket }) {
 /**
  * What a person owns after a buy, for the version that Owndex buys for the amount: one token against one share in a small
  * picture ("=" for a 1:1 backing, "≈" otherwise), one line built from the issuer description, the issuer with its size,
- * the number of versions on Solana, and two disclosures: the words of the issuer and the version table. Without market
+ * the number of versions on Solana (and how many of them trade), and two disclosures: the words of the issuer and the version table. Without market
  * data it keeps the version count and the table, and a stock with no Solana version and no market data shows no section.
  */
 export function Own({ brand, best, market, version }: { brand: BrandResponse; best: BestState; market: MarketState; version: VersionMarket | null }) {
   const count = brand.answers.versions.count;
+  // Market data lists only the versions with a pool; the brand count includes ones that do not trade
+  const trading = market.status === "ok" ? market.data.versions.length : count;
   const line = version ? holdingLine(version.holding, brand.name) : null;
   if (!line && count === 0 && market.status !== "loading") return null;
   return (
@@ -139,13 +141,13 @@ export function Own({ brand, best, market, version }: { brand: BrandResponse; be
         {count > 0 && (
           <span className="ow-count">
             {count === 1 ? "1 version on Solana." : `${count} versions on Solana.`}
-            {count > 1 && brand.tradable && " Owndex picks the best price."}
+            {count > 1 && brand.tradable && (trading > 1 ? " Owndex picks the best price." : ` ${trading} of them trades.`)}
           </span>
         )}
       </div>
       <div className="ow-more">
         {version && <HowItWorks version={version} />}
-        {brand.tradable && count > 1 && <Versions brand={brand} best={best} />}
+        {brand.tradable && trading > 1 && <Versions brand={brand} best={best} />}
       </div>
     </section>
   );

@@ -18,7 +18,8 @@ function BuyForm({ brand, text, onText, best, trade }: Omit<Props, "holding" | "
   const fresh = check.usd !== null && best.best !== null && best.best.usd === check.usd ? best.best : null;
   const pick = fresh?.best ?? null;
   const shown = check.usd === null ? null : ((fresh ?? best.best)?.best ?? null);
-  const estimate = shown ? `${amount(shown.shares)} ${brand.symbol}` : best.loading ? "…" : "–";
+  // In shares, as What you own says 1 token = 1 share; the ticker read as a second unit next to the token symbol
+  const estimate = shown ? `${amount(shown.shares)} ${shown.shares === 1 ? "share" : "shares"}` : best.loading ? "…" : "–";
   const waiting = check.usd !== null && !fresh && best.loading;
   const failed = check.usd !== null && !fresh && !best.loading && best.error !== null;
   const signInOff = pick !== null && trade.signIn?.run === null;
@@ -125,7 +126,7 @@ function SellForm({ brand, holding, updating, trade }: { brand: BrandResponse; h
       <div className="tr-rows">
         <div>
           <span>You sell</span>
-          <b className="mono">{plan.shares !== null ? `${amount(plan.shares)} ${brand.symbol}` : percent}</b>
+          <b className="mono">{plan.shares !== null ? `${amount(plan.shares)} ${plan.shares === 1 ? "share" : "shares"}` : percent}</b>
         </div>
         <div>
           <span>You get about</span>
