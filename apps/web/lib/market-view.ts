@@ -1,6 +1,6 @@
 import type { BrandAnswers } from "@owndex/core/brand.ts";
 import { easeWord } from "@owndex/core/landing-view.ts";
-import type { Activity, HoldingNote, IssuerCard, MarketView, PriceContext, Series, VersionMarket } from "@owndex/core/market.ts";
+import type { Activity, Holders, HoldingNote, IssuerCard, MarketView, PriceContext, VersionMarket } from "@owndex/core/market.ts";
 import type { CompanyProfile, ProfileProduct } from "@owndex/core/profile.ts";
 import { count, monthYear, pct, shortUsd, usd } from "./format.ts";
 
@@ -68,26 +68,24 @@ export function productsOf(profile: Pick<CompanyProfile, "knownFor"> & { product
   return Array.isArray(profile.products) ? profile.products : profile.knownFor.map((name) => ({ name, about: null, slug: null }));
 }
 
-/** The holders tile: the count, the holder line and a caption with the start of the line or the change over a week. */
-export type HoldersTile = { value: string; line: number[]; caption: string | null };
+/** The holders tile: the count, the holder line, a caption with the start of the line, and a note on what the count adds up. */
+export type HoldersTile = { value: string; line: number[]; caption: string | null; note: string | null };
 
 /**
- * The holders tile from the holder count of the brand and the holder history of the market data. The line ends at the count
- * of the brand, which is newer than the last weekly point. The caption compares with the first point of the history, else
- * with a week ago. No holder count gives null.
+ * The holders tile from the added-up holders of the market data. The line ends at the count, which is newer than the last
+ * weekly point, and the caption compares the count with the first point of the line. The note says that a count of more
+ * than one version counts a wallet that holds two of them twice. No holders gives null.
  */
-export function holdersTile(people: BrandAnswers["people"], history: Series | null): HoldersTile | null {
-  const { holders, holdersChange7d: diff } = people;
-  if (holders === null) return null;
-  if (holders <= 0) return { value: "0", line: [], caption: "No one holds it on Solana yet." };
-  if (history && history.values.length > 0) {
-    const first = history.values[0];
-    const since = monthYear(history.fromTs);
-    const caption = first < holders ? `Up from ${count(first)} in ${since}` : first > holders ? `Down from ${count(first)} in ${since}` : `The same as in ${since}`;
-    return { value: count(holders), line: [...history.values, holders], caption };
-  }
-  const week = diff === null ? null : diff === 0 ? "The same as a week ago" : `${count(Math.abs(diff))} ${diff > 0 ? "more" : "fewer"} than a week ago`;
-  return { value: count(holders), line: [], caption: week };
+export function holdersTile(holders: Holders | null): HoldersTile | null {
+  if (!holders) return null;
+  const { count: total, versions, series } = holders;
+  const note = versions > 1 ? `Adds up ${versions} versions on Solana, so one wallet that holds two of them counts twice.` : null;
+  if (total <= 0) return { value: "0", line: [], caption: "No one holds it on Solana yet.", note };
+  if (!series) return { value: count(total), line: [], caption: null, note };
+  const first = series.values[0];
+  const since = monthYear(series.fromTs);
+  const caption = first < total ? `Up from ${count(first)} in ${since}` : first > total ? `Down from ${count(first)} in ${since}` : `The same as in ${since}`;
+  return { value: count(total), line: [...series.values, total], caption, note };
 }
 
 /** The trades tile: the traders, the share of buys in all trades (0 to 1) and the counts. */

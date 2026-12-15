@@ -104,17 +104,22 @@ test("productsOf reads products, and turns the names of a profile cached before 
 });
 
 test("holdersTile ends the holder line at the newer count and compares it with the first point", () => {
-  const people = { holders: 7270, holdersChange7d: -44, perpsVolume24hUsd: null, perpsOpenInterestUsd: null };
-  const history = { fromTs: SEP_2025, toTs: Date.UTC(2026, 11, 14), values: [9, 5000, 7291] };
-  assert.deepEqual(holdersTile(people, history), { value: "7,270", line: [9, 5000, 7291, 7270], caption: "Up from 9 in Sep 2025" });
-  assert.equal(holdersTile(people, { ...history, values: [9000] })?.caption, "Down from 9,000 in Sep 2025");
-  assert.equal(holdersTile(people, { ...history, values: [7270] })?.caption, "The same as in Sep 2025");
-  assert.deepEqual(holdersTile(people, null), { value: "7,270", line: [], caption: "44 fewer than a week ago" });
-  assert.equal(holdersTile({ ...people, holdersChange7d: 3 }, { ...history, values: [] })?.caption, "3 more than a week ago");
-  assert.equal(holdersTile({ ...people, holdersChange7d: 0 }, null)?.caption, "The same as a week ago");
-  assert.equal(holdersTile({ ...people, holdersChange7d: null }, null)?.caption, null);
-  assert.deepEqual(holdersTile({ ...people, holders: 0 }, history), { value: "0", line: [], caption: "No one holds it on Solana yet." });
-  assert.equal(holdersTile({ ...people, holders: null }, history), null);
+  const series = { fromTs: SEP_2025, toTs: Date.UTC(2026, 11, 14), values: [9, 5000, 7291] };
+  const one = { count: 7270, versions: 1, series };
+  assert.deepEqual(holdersTile(one), { value: "7,270", line: [9, 5000, 7291, 7270], caption: "Up from 9 in Sep 2025", note: null });
+  assert.equal(holdersTile({ ...one, series: { ...series, values: [9000, 8000] } })?.caption, "Down from 9,000 in Sep 2025");
+  assert.equal(holdersTile({ ...one, series: { ...series, values: [7270, 7000] } })?.caption, "The same as in Sep 2025");
+  assert.deepEqual(holdersTile({ ...one, count: 0 }), { value: "0", line: [], caption: "No one holds it on Solana yet.", note: null });
+  assert.equal(holdersTile(null), null);
+});
+
+test("holdersTile says that a count of several versions counts a wallet twice, and shows a count without its line", () => {
+  assert.deepEqual(holdersTile({ count: 44110, versions: 2, series: null }), {
+    value: "44,110",
+    line: [],
+    caption: null,
+    note: "Adds up 2 versions on Solana, so one wallet that holds two of them counts twice.",
+  });
 });
 
 test("tradesTile gives the traders and the share of buys, and an even bar without trades", () => {

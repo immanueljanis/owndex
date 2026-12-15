@@ -46,15 +46,22 @@ export type IssuerCard = { name: string; logo: string | null; marketCapUsd: numb
 export type VersionMarket = { mint: string; holding: HoldingNote; issuer: IssuerCard | null; impact: Impact | null };
 
 /**
+ * The holders of the Solana versions with a pool, added up. `count` adds the holder count of each version, and `versions` says
+ * how many versions it adds up, so a wallet that holds two of them counts twice. `series` adds their holder histories on the
+ * dates that all of them share. It is null when a history is missing or fewer than 2 dates are shared.
+ */
+export type Holders = { count: number; versions: number; series: Series | null };
+
+/**
  * The body of `GET /api/market/{id}`. `versions` holds the Solana versions with a pool, most liquid first, at most 3, or the
- * first version when none has a pool. `adoption.holders` is about the most liquid version, as the holder count of
- * `/api/brand/{id}`. Each part is null when its data is missing or its read failed.
+ * first version when none has a pool. `adoption.holders` adds up the holders of the versions with a pool in `versions`.
+ * Each part is null when its data is missing or its read failed.
  */
 export type MarketView = {
   id: string;
   versions: VersionMarket[];
   price: PriceContext;
-  adoption: { marketCap: Series | null; holders: Series | null };
+  adoption: { marketCap: Series | null; holders: Holders | null };
   activity: Activity | null;
   attribution: typeof ATTRIBUTION;
 };
@@ -101,8 +108,8 @@ export function priceContext(rwa: unknown, chart: Array<[number, number]>): Pric
   };
 }
 
-/** The holder counts of a `holders_chart` body (`[iso time, count]` pairs) as a series. Bad points are dropped. */
-export function holdersSeries(body: unknown): Series | null {
+/** The holder counts of a `holders_chart` body (`[iso time, count]` pairs) as `[ms, count]` pairs, oldest first. Bad points drop. */
+export function holderPoints(body: unknown): Array<[number, number]> {
   const list = raw(raw(raw(body).data).attributes).token_holders_list;
   const points: Array<[number, number]> = [];
   for (const point of Array.isArray(list) ? list : []) {
@@ -110,7 +117,37 @@ export function holdersSeries(body: unknown): Series | null {
     const holders = toNumber(point?.[1]);
     if (Number.isFinite(ts) && holders !== null && holders >= 0) points.push([ts, holders]);
   }
-  return seriesOf(points);
+  return points.sort((a, b) => a[0] - b[0]);
+}
+
+/**
+ * Adds up the holders of versions from the `/info` body and the `holders_chart?days=max` body of each. The count of a version
+ * is `holders.count` of its info, which is newer than the weekly history, else the last point of its history. A version with
+ * no count gives null, because a total without it would look whole. A missing history leaves only the line out.
+ */
+export function holdersTotal(versions: Array<{ info: unknown; chart: unknown }>): Holders | null {
+  const histories = versions.map((v) => holderPoints(v.chart));
+  const counts = versions
+    .map((v, i) => {
+      const count = toNumber(raw(raw(raw(raw(v.info).data).attributes).holders).count);
+      return count !== null && count >= 0 ? count : (histories[i].at(-1)?.[1] ?? null);
+    })
+    .filter((count): count is number => count !== null);
+  if (versions.length === 0 || counts.length < versions.length) return null;
+  const sums = new Map(histories[0]);
+  for (const history of histories.slice(1)) {
+    const byTs = new Map(history);
+    for (const [ts, sum] of sums) {
+      const value = byTs.get(ts);
+      if (value === undefined) sums.delete(ts);
+      else sums.set(ts, sum + value);
+    }
+  }
+  return {
+    count: counts.reduce((total, count) => total + count, 0),
+    versions: versions.length,
+    series: seriesOf([...sums]),
+  };
 }
 
 /**
@@ -217,11 +254,11 @@ function issuerIdOf(rwa: Raw, coinId: string): string | null {
  *   `/api/brand/{id}`, so they cost no new request within their 60 seconds;
  * - `/rwas/{id}/tickers?depth=true`, 1 request cached 5 minutes per brand;
  * - `/onchain/networks/solana/tokens/{mint}/info`, 1 request per listed version (at most 3), cached 24 hours per mint;
- * - `/onchain/networks/solana/tokens/{mint}/holders_chart?days=max`, 1 request for the most liquid version with a pool,
+ * - `/onchain/networks/solana/tokens/{mint}/holders_chart?days=max`, 1 request per listed version with a pool (at most 3),
  *   cached 6 hours per mint, because the points are weekly;
  * - `/rwas/issuers/{id}`, 1 request per issuer of a listed version (at most 3), cached 24 hours: the same URL that the mint
  *   index reads, so it is often cached already.
- * Thus a page view costs at most 8 new requests, and none once each is cached. A failed secondary read gives null for its
+ * Thus a page view costs at most 10 new requests, and none once each is cached. A failed secondary read gives null for its
  * part. A BUSY answer of the CoinGecko budget fails the call.
  */
 export async function getMarket(id: string, deps: { fetch?: Fetch; loadRwaList?: typeof loadRwaEntries } = {}): Promise<MarketView> {
@@ -229,19 +266,20 @@ export async function getMarket(id: string, deps: { fetch?: Fetch; loadRwaList?:
   const { rwa, chartBody, onchain, versions } = await loadBrandSources(id, { fetch: deps.fetch, loadRwaList: deps.loadRwaList ?? loadRwaEntries });
   const pooled = versions.filter((v) => v.reserveUsd > 0);
   const listed = pooled.length > 0 ? pooled.slice(0, MAX_VERSIONS) : versions.slice(0, 1);
-  const top = pooled[0] ?? null;
+  const counted = pooled.length > 0 ? listed : [];
   const read = (path: string, params: Record<string, string | number | boolean>, ttlMs: number) => secondary(path, params, ttlMs, deps.fetch);
-  const [tickers, holders, infos, issuers] = await Promise.all([
+  const [tickers, charts, infos, issuers] = await Promise.all([
     read(`/rwas/${id}/tickers`, { depth: true }, TICKERS_TTL_MS),
-    top ? read(`/onchain/networks/solana/tokens/${top.mint}/holders_chart`, { days: "max" }, HOLDERS_TTL_MS) : null,
+    Promise.all(counted.map((v) => read(`/onchain/networks/solana/tokens/${v.mint}/holders_chart`, { days: "max" }, HOLDERS_TTL_MS))),
     Promise.all(listed.map((v) => read(`/onchain/networks/solana/tokens/${v.mint}/info`, {}, INFO_TTL_MS))),
     Promise.all(listed.map((v) => issuerIdOf(rwa, v.coinId)).map((issuerId) => (issuerId ? read(`/rwas/issuers/${issuerId}`, {}, ISSUER_TTL_MS) : null))),
   ]);
+  const holders = holdersTotal(counted.map((_, i) => ({ info: infos[i], chart: charts[i] })));
   return {
     id,
     versions: listed.map((v, i) => ({ mint: v.mint, holding: holdingOf(infos[i], v), issuer: issuerOf(issuers[i]), impact: impactOf(tickers, v.mint) })),
     price: priceContext(rwa, toChart(chartBody)),
-    adoption: { marketCap: seriesOf(toChart(chartBody, "tokenized_market_caps")), holders: holdersSeries(holders) },
+    adoption: { marketCap: seriesOf(toChart(chartBody, "tokenized_market_caps")), holders },
     activity: activityOf(onchain, versions.map((v) => v.mint)),
     attribution: ATTRIBUTION,
   };

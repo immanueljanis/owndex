@@ -5,7 +5,7 @@ import { getBrandMarket } from "./brand.ts";
 import { clearCache } from "./cache.ts";
 import type { Fetch } from "./cg.ts";
 import { AppError } from "./http.ts";
-import { activityOf, getMarket, holdersSeries, holdingOf, impactOf, issuerOf, priceContext, seriesOf } from "./market.ts";
+import { activityOf, getMarket, holderPoints, holdersTotal, holdingOf, impactOf, issuerOf, priceContext, seriesOf } from "./market.ts";
 import type { RwaEntry } from "./rwa.ts";
 
 const KOX = "XsaBXg8dU5cPM6ehmVctMkVqoiRG2ZjMo1cyBJ3AykQ";
@@ -83,23 +83,73 @@ test("priceContext gives nulls and an empty line for missing fields and wrong ty
   assert.deepEqual(priceContext({ tokenized_market_data: { sparkline_in_7d: { price: "95,96" } } }, []).spark7d, []);
 });
 
-test("holdersSeries reads the weekly holder counts of the real days=max sample", () => {
-  const series = holdersSeries(readFixture("holders-max-kox.json"));
-  assert.ok(series);
-  assert.equal(series.fromTs, Date.parse("2025-09-29T00:00:00.000Z"));
-  assert.equal(series.toTs, Date.parse("2026-12-14T00:00:00.000Z"));
-  assert.equal(series.values[0], 9);
-  assert.equal(series.values[series.values.length - 1], 7291);
-  assert.ok(series.values.length <= 52);
+test("holderPoints reads the weekly holder counts of the real days=max sample", () => {
+  const points = holderPoints(readFixture("holders-max-kox.json"));
+  assert.equal(points.length, 63);
+  assert.deepEqual(points[0], [Date.parse("2025-09-29T00:00:00.000Z"), 9]);
+  assert.deepEqual(points.at(-1), [Date.parse("2026-12-14T00:00:00.000Z"), 7291]);
 });
 
-test("holdersSeries drops bad points and gives null for a missing or wrong body", () => {
+test("holderPoints drops bad points, sorts by time and gives no points for a missing or wrong body", () => {
   const body = (list: unknown) => ({ data: { attributes: { token_holders_list: list } } });
-  const series = holdersSeries(body([["2026-01-01T00:00:00Z", 5], ["not a date", 6], ["2026-01-02T00:00:00Z", "abc"], [20260103, 7], ["2026-01-04T00:00:00Z", -1], ["2026-01-05T00:00:00Z", "8"]]));
-  assert.deepEqual(series, { fromTs: Date.parse("2026-01-01T00:00:00Z"), toTs: Date.parse("2026-01-05T00:00:00Z"), values: [5, 8] });
-  assert.equal(holdersSeries(null), null);
-  assert.equal(holdersSeries({ data: [] }), null);
-  assert.equal(holdersSeries(body("7291")), null);
+  const points = holderPoints(body([["2026-01-05T00:00:00Z", "8"], ["not a date", 6], ["2026-01-02T00:00:00Z", "abc"], [20260103, 7], ["2026-01-04T00:00:00Z", -1], ["2026-01-01T00:00:00Z", 5]]));
+  assert.deepEqual(points, [
+    [Date.parse("2026-01-01T00:00:00Z"), 5],
+    [Date.parse("2026-01-05T00:00:00Z"), 8],
+  ]);
+  assert.deepEqual(holderPoints(null), []);
+  assert.deepEqual(holderPoints({ data: [] }), []);
+  assert.deepEqual(holderPoints(body("7291")), []);
+});
+
+const WEEK = 7 * DAY;
+const MON = Date.parse("2026-11-30T00:00:00.000Z");
+
+function chartOf(points: Array<[number, number]>) {
+  return { data: { attributes: { token_holders_list: points.map(([ts, count]) => [new Date(ts).toISOString(), count]) } } };
+}
+
+function infoOf(count: unknown) {
+  return { data: { attributes: { holders: { count } } } };
+}
+
+test("holdersTotal adds up the info counts of two versions and their histories date by date", () => {
+  const total = holdersTotal([
+    { info: infoOf(595), chart: chartOf([[MON, 609], [MON + WEEK, 574], [MON + 2 * WEEK, 596]]) },
+    { info: infoOf(43515), chart: chartOf([[MON, 44824], [MON + WEEK, 43450], [MON + 2 * WEEK, 43497]]) },
+  ]);
+  assert.deepEqual(total, { count: 44110, versions: 2, series: { fromTs: MON, toTs: MON + 2 * WEEK, values: [45433, 44024, 44093] } });
+});
+
+test("holdersTotal keeps the counts and leaves out the line when the history of one version failed", () => {
+  const failed = { info: infoOf(595), chart: { status: { error_code: 429 } } };
+  const read = { info: infoOf(43515), chart: chartOf([[MON, 44824], [MON + WEEK, 43450]]) };
+  assert.deepEqual(holdersTotal([failed, read]), { count: 44110, versions: 2, series: null });
+  assert.deepEqual(holdersTotal([read, failed]), { count: 44110, versions: 2, series: null });
+});
+
+test("holdersTotal adds up the histories only on the dates that all versions share", () => {
+  const young = chartOf([[MON + WEEK, 195], [MON + 2 * WEEK, 376], [MON + 3 * WEEK, 500]]);
+  const old = chartOf([[MON, 40000], [MON + WEEK, 41000], [MON + 2 * WEEK, 42000], [MON + 2 * WEEK + DAY, 42100]]);
+  const total = holdersTotal([
+    { info: infoOf(500), chart: young },
+    { info: infoOf(42100), chart: old },
+  ]);
+  assert.deepEqual(total?.series, { fromTs: MON + WEEK, toTs: MON + 2 * WEEK, values: [41195, 42376] });
+  const apart = holdersTotal([
+    { info: infoOf(1), chart: chartOf([[MON, 1], [MON + WEEK, 1]]) },
+    { info: infoOf(2), chart: chartOf([[MON + DAY, 2], [MON + WEEK, 2]]) },
+  ]);
+  assert.deepEqual(apart, { count: 3, versions: 2, series: null });
+});
+
+test("holdersTotal counts the last history point of a version without an info count, and gives null for a version with no count", () => {
+  const history = chartOf([[MON, 9], [MON + WEEK, 7291]]);
+  assert.equal(holdersTotal([{ info: null, chart: history }, { info: infoOf("262"), chart: history }])?.count, 7553);
+  assert.equal(holdersTotal([{ info: infoOf(-5), chart: history }])?.count, 7291);
+  assert.equal(holdersTotal([{ info: infoOf(7265), chart: null }, { info: infoOf(null), chart: null }]), null);
+  assert.equal(holdersTotal([]), null);
+  assert.deepEqual(holdersTotal([{ info: infoOf(0), chart: null }]), { count: 0, versions: 1, series: null });
 });
 
 test("activityOf adds up the 24 hour trades of the top pools of the real multi sample", () => {
@@ -279,7 +329,9 @@ test("getMarket after a brand read sends only the 4 new reads, then none while t
   assert.equal(market.versions[0].impact?.costUp2PctUsd, 358);
   assert.equal(market.versions[0].issuer?.name, "xStocks");
   assert.deepEqual(market.activity, { buys: 300, sells: 291, traders: 91 });
-  assert.equal(market.adoption.holders?.values.at(-1), 7291);
+  assert.equal(market.adoption.holders?.count, 7265);
+  assert.equal(market.adoption.holders?.versions, 1);
+  assert.equal(market.adoption.holders?.series?.values.at(-1), 7291);
   assert.ok(market.adoption.marketCap && market.adoption.marketCap.toTs - market.adoption.marketCap.fromTs > 300 * DAY);
   assert.equal(market.attribution, "Data by CoinGecko API");
 });
@@ -316,7 +368,7 @@ function withReserves(koxUsd: string, koonUsd: string) {
   return () => Response.json(body);
 }
 
-test("getMarket gives each version with a pool its own note, issuer and impact, most liquid first, and reads holders of the first only", async () => {
+test("getMarket gives each version with a pool its own note, issuer and impact, most liquid first, and adds up the holders of all of them", async () => {
   const { impl, calls } = fakeFetch(
     koRoutes({
       "/onchain/networks/solana/tokens/multi/": withReserves("100", "200000"),
@@ -332,7 +384,13 @@ test("getMarket gives each version with a pool its own note, issuer and impact, 
   ]);
   assert.equal(market.versions[0].impact?.costUp2PctUsd, null);
   assert.equal(market.versions[1].impact?.costUp2PctUsd, 358);
-  assert.deepEqual(calls.filter((call) => call.includes("holders_chart")), [`/onchain/networks/solana/tokens/${KOON}/holders_chart?days=max`]);
+  assert.deepEqual(calls.filter((call) => call.includes("holders_chart")).sort(), [
+    `/onchain/networks/solana/tokens/${KOX}/holders_chart?days=max`,
+    `/onchain/networks/solana/tokens/${KOON}/holders_chart?days=max`,
+  ]);
+  assert.equal(market.adoption.holders?.count, 262 + 7265);
+  assert.equal(market.adoption.holders?.versions, 2);
+  assert.equal(market.adoption.holders?.series?.values.at(-1), 7291 * 2);
 });
 
 test("getMarket notes only the first version and reads no holders when no version has a pool", async () => {
@@ -343,7 +401,7 @@ test("getMarket notes only the first version and reads no holders when no versio
   assert.equal(calls.filter((call) => call.includes("holders_chart")).length, 0);
 });
 
-test("getMarket notes at most 3 versions with a pool, so a brand with many versions costs at most 3 token info reads", async () => {
+test("getMarket notes at most 3 versions with a pool, so a brand with many versions costs at most 3 token info and 3 holder reads", async () => {
   const extra = ["Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"];
   const rwa = readFixture("rwa-coca-cola.json");
   rwa.tokens.push(...extra.map((mint, i) => ({ id: `extra-${i}`, issuer_details: { id: "xstocks-ecosystem", name: "xStocks" }, platforms: { solana: mint } })));
@@ -356,4 +414,5 @@ test("getMarket notes at most 3 versions with a pool, so a brand with many versi
   assert.equal(market.versions.length, 3);
   assert.equal(market.versions.some((v) => v.mint === KOON), false);
   assert.equal(calls.filter((call) => call.endsWith("/info")).length, 3);
+  assert.equal(calls.filter((call) => call.includes("/holders_chart")).length, 3);
 });
