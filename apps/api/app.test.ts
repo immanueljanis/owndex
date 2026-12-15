@@ -21,6 +21,7 @@ const TABLE: { file: string; method: string; path: string; sample: string; param
   { file: "detect.ts", method: "POST", path: "/api/detect", sample: "/api/detect", params: {} },
   { file: "landing.ts", method: "GET", path: "/api/landing", sample: "/api/landing", params: {} },
   { file: "logo.ts", method: "GET", path: "/api/logo/:slug", sample: "/api/logo/BAD", params: { slug: "BAD" } },
+  { file: "market.ts", method: "GET", path: "/api/market/:id", sample: "/api/market/BAD", params: { id: "BAD" } },
   { file: "news.ts", method: "GET", path: "/api/news/:id", sample: "/api/news/no-such-brand", params: { id: "no-such-brand" } },
   { file: "news-image.ts", method: "GET", path: "/api/news-image", sample: "/api/news-image?url=http%3A%2F%2Fexample.com%2Fa.png", params: {} },
   { file: "profile.ts", method: "GET", path: "/api/profile/:id", sample: "/api/profile/no-such-brand", params: { id: "no-such-brand" } },
