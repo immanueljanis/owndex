@@ -24,7 +24,9 @@ export const STEADY = 0.035;
 
 const MIN_FLOAT_CONFIDENCE = 0.5;
 const MIN_VISIBLE_PCT = 2;
-const CHIP = { width: 210, height: 48, gap: 8, roomAbove: 104 };
+const CHIP = { width: 210, height: 48, gap: 8 };
+/** The top of the camera view that the status line takes, in px: 14 px from the top, 36 px tall (`.cam .hint`), and a gap. */
+const HINT_BAND = 14 + 36 + CHIP.gap;
 
 /**
  * How far apart two grayscale thumbnails are: the mean absolute difference per pixel, from 0 (same) to 1, after each
@@ -152,25 +154,30 @@ function overlaps(a: Rect, b: Rect): boolean {
 }
 
 /**
- * Where the chip of each label sits, in the order of `rects` (percent of a view of `view` px). A chip goes above its box,
- * or inside the top of the box when the space above is shorter than the status line and a chip (104 px). It moves below
- * the box when that first place would cover a chip placed before it and below still fits in the view. It is aligned to
- * the right edge of the box when the box center is right of the middle. The chip size is an estimate (210 by 48 px).
+ * Where the chip of each label sits, in the order of `rects` (percent of a view of `view` px). No chip goes into the top
+ * band of the view that the status line takes (`HINT_BAND`, 58 px), so the status line never covers a chip. A chip goes
+ * above its box when it fits under that band, else inside the top of the box, `drop` px under the top of the box: 8 px,
+ * or more so that the chip clears the band. It moves below the box when that first place would cover a chip placed
+ * before it and below fits between the band and the bottom of the view. It is aligned to the right edge of the box when
+ * the box center is right of the middle. The chip size is an estimate (210 by 48 px).
  */
-export function chipPlaces(rects: readonly Rect[], view: Size): { at: ChipAt; right: boolean }[] {
+export function chipPlaces(rects: readonly Rect[], view: Size): { at: ChipAt; right: boolean; drop: number }[] {
   const pct = (px: number, of: number) => (px / of) * 100;
   const width = pct(CHIP.width, view.width);
   const height = pct(CHIP.height, view.height);
   const gap = pct(CHIP.gap, view.height);
+  const band = pct(HINT_BAND, view.height);
   const placed: Rect[] = [];
   return rects.map((rect) => {
     const right = rect.left + rect.width / 2 > 50;
-    const tops: Record<ChipAt, number> = { above: rect.top - gap - height, inside: rect.top + gap, below: rect.top + rect.height + gap };
+    const drop = Math.max(CHIP.gap, HINT_BAND - (rect.top / 100) * view.height);
+    const tops: Record<ChipAt, number> = { above: rect.top - gap - height, inside: rect.top + pct(drop, view.height), below: rect.top + rect.height + gap };
     const chip = (at: ChipAt): Rect => ({ left: right ? rect.left + rect.width - width : rect.left, top: tops[at], width, height });
-    const first: ChipAt = pct(CHIP.roomAbove, view.height) > rect.top ? "inside" : "above";
-    const at = placed.some((p) => overlaps(p, chip(first))) && tops.below + height <= 100 ? "below" : first;
+    const first: ChipAt = tops.above >= band ? "above" : "inside";
+    const fitsBelow = tops.below >= band && tops.below + height <= 100;
+    const at = fitsBelow && placed.some((p) => overlaps(p, chip(first))) ? "below" : first;
     placed.push(chip(at));
-    return { at, right };
+    return { at, right, drop };
   });
 }
 

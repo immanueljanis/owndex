@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { DetectedBrand } from "@owndex/core/detect.ts";
 import { PAUSE_COPY, chipPlaces, coverBox, floats, labelLine, labelName, labelParts, tapAction, type Label, type PauseReason, type Rect } from "../../../lib/live-scan.ts";
 import type { Size } from "../../../lib/scan.ts";
@@ -21,27 +21,44 @@ export function PriceCredit({ labels }: { labels: Label[] }) {
 /** What the chips tell the live scan: the key of the chip being opened, a page opened, a result card asked, a finger down or up. */
 type Taps = { opening: string | null; onOpen: (key: string) => void; onCard: (brand: DetectedBrand) => void; onPress: (down: boolean) => void };
 
+/** True for a press or a click with the main button and no modifier key: the one that a `Link` opens in this tab. */
+function plain(e: MouseEvent): boolean {
+  return !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
+
 /**
  * The chip of one brand: logo, the product and the name, and a line with the ticker and price or the stock state. A long
  * product name is cut before the brand name is. Every chip opens something (`tapAction`): a matched brand links to its
- * page, which is prefetched while the chip shows, and any other brand opens its result card. A plain click on the link
- * calls `onOpen`, and the chip then shows a spinner and "Opening…" until the page changes. A finger down on the chip and
- * its lift go to `onPress`.
+ * page, which is prefetched while the chip shows, and any other brand opens its result card. A plain press on the link
+ * shows a spinner and "Opening…" at once, from the pointer down, so it paints on the frame of the press and not after
+ * the click or the navigation. The click then calls `onOpen`, which keeps that state until the page changes. A press
+ * that ends without a click, because the pointer is cancelled or drags off the chip, clears it. A finger down on the
+ * chip and its lift go to `onPress`.
  */
 function Chip({ label, opening, onOpen, onCard, onPress }: { label: Label } & Taps) {
+  const [down, setDown] = useState(false);
   const d = label.brand;
   const parts = labelParts(d);
   const name = labelName(d);
-  const busy = opening === label.key;
+  const busy = opening === label.key || down;
   const line = labelLine(d);
   const action = tapAction(d);
   const className = busy ? "tag-chip opening" : "tag-chip";
   const aria = `Open ${d.match?.name ?? parts.name}: ${name}, ${line}`;
   const press = {
-    onPointerDown: () => onPress(true),
+    onPointerDown: (e: MouseEvent) => {
+      onPress(true);
+      if (action.kind === "page" && plain(e)) setDown(true);
+    },
     onPointerUp: () => onPress(false),
-    onPointerCancel: () => onPress(false),
-    onPointerLeave: () => onPress(false),
+    onPointerCancel: () => {
+      onPress(false);
+      setDown(false);
+    },
+    onPointerLeave: (e: MouseEvent) => {
+      onPress(false);
+      if (e.buttons) setDown(false);
+    },
   };
   const body = (
     <>
@@ -71,8 +88,7 @@ function Chip({ label, opening, onOpen, onCard, onPress }: { label: Label } & Ta
       aria-label={aria}
       aria-busy={busy || undefined}
       onClick={(e) => {
-        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-        onOpen(label.key);
+        if (plain(e)) onOpen(label.key);
       }}
       {...press}
     >
@@ -99,8 +115,9 @@ function useSize() {
   return { ref, size };
 }
 
-function place(rect: Rect): CSSProperties {
-  return { left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` };
+/** The box of a label in percent of the view, and `--drop`, the px from the top of the box to a chip inside it. */
+function place(rect: Rect, drop: number): CSSProperties {
+  return { left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%`, "--drop": `${drop}px` } as CSSProperties;
 }
 
 /**
@@ -123,10 +140,10 @@ export function LiveLabels({ labels, frame, ...taps }: { labels: Label[]; frame:
     <>
       <div className="tags" ref={ref}>
         {floating.map(({ label, rect }, i) => {
-          const { at, right } = places[i];
+          const { at, right, drop } = places[i];
           const cls = ["tag", at !== "above" && at, right && "right", label.leaving && "out"].filter(Boolean).join(" ");
           return (
-            <div key={label.key} className={cls} style={place(rect)}>
+            <div key={label.key} className={cls} style={place(rect, drop)}>
               <i />
               <i />
               <i />

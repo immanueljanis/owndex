@@ -160,8 +160,8 @@ test("coverBox cuts a box to the view and drops one that the crop hides", () => 
 
 test("chipPlaces puts a chip above its box, inside it near the top, and on the right for a box on the right", () => {
   const view = { width: 400, height: 520 };
-  assert.deepEqual(chipPlaces([{ left: 10, top: 20, width: 20, height: 20 }], view), [{ at: "above", right: false }]);
-  assert.deepEqual(chipPlaces([{ left: 60, top: 19.9, width: 20, height: 20 }], view), [{ at: "inside", right: true }]);
+  assert.deepEqual(chipPlaces([{ left: 10, top: 22, width: 20, height: 20 }], view), [{ at: "above", right: false, drop: 8 }]);
+  assert.deepEqual(chipPlaces([{ left: 60, top: 19.9, width: 20, height: 20 }], view), [{ at: "inside", right: true, drop: 8 }]);
   assert.deepEqual(chipPlaces([], view), []);
 });
 
@@ -170,14 +170,30 @@ test("chipPlaces moves a chip below its box when it would cover an earlier chip,
   const can = { left: 14, top: 21.6, width: 34, height: 58 };
   const logo = { left: 67, top: 42, width: 12, height: 14 };
   assert.deepEqual(chipPlaces([can, logo], view), [
-    { at: "inside", right: false },
-    { at: "below", right: true },
+    { at: "inside", right: false, drop: 8 },
+    { at: "below", right: true, drop: 8 },
   ]);
   const lowCan = { ...can, top: 60, height: 30 };
   const low = { ...logo, top: 62, height: 30 };
-  assert.deepEqual(chipPlaces([lowCan, low], view)[1], { at: "above", right: true }, "below does not fit");
+  assert.deepEqual(chipPlaces([lowCan, low], view)[1], { at: "above", right: true, drop: 8 }, "below does not fit");
   const far = { left: 70, top: 75, width: 20, height: 10 };
-  assert.deepEqual(chipPlaces([can, far], view)[1], { at: "above", right: true }, "no overlap");
+  assert.deepEqual(chipPlaces([can, far], view)[1], { at: "above", right: true, drop: 8 }, "no overlap");
+});
+
+test("chipPlaces keeps each chip under the status line at the top of the view", () => {
+  const view = { width: 640, height: 480 };
+  const box = (top: number) => ({ left: 30, top, width: 22, height: 60 });
+  assert.deepEqual(chipPlaces([box(0)], view), [{ at: "inside", right: false, drop: 58 }], "a box from the top edge");
+  assert.deepEqual(chipPlaces([box(5)], view), [{ at: "inside", right: false, drop: 34 }], "a box 24 px from the top");
+  assert.deepEqual(chipPlaces([box(21.7)], view), [{ at: "inside", right: false, drop: 8 }], "above would reach into the status line");
+  assert.deepEqual(chipPlaces([box(25)], view), [{ at: "above", right: false, drop: 8 }], "above clears the status line");
+  const strip = { left: 10, top: 0, width: 40, height: 5 };
+  const inStrip = { left: 12, top: 0, width: 30, height: 4 };
+  assert.deepEqual(
+    chipPlaces([strip, inStrip], view).map((p) => p.at),
+    ["inside", "inside"],
+    "below a box that ends in the status line is not a place",
+  );
 });
 
 test("mergeLabels keeps the order of the answer and marks a missing brand as leaving", () => {

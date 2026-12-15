@@ -270,3 +270,31 @@ h2{font:500 22px/1.15 var(--font);letter-spacing:-.025em;margin:0 0 4px}
   .sheet{max-width:440px}
   .banner{bottom:24px}
 }
+
+/*
+ * The frame of the brand page and its skeleton. They live here, not in the brand page styles, so the skeleton of
+ * /app/b/<id>/loading.tsx paints as soon as the route answers, with no style file to wait for. The sky band paints by
+ * default, directly under the top bar. A shell that paints its own band behind the top of the page sets --band-bg to
+ * transparent on an ancestor, and the hero then sits on that band.
+ */
+.bp{display:grid}
+.bp>*,.bp-rail>*{min-width:0}
+.bp-main{display:flex;flex-direction:column;min-width:0}
+.bp-hero{position:relative;margin:-4px -18px 0;padding:16px 44px 80px;color:#fff;background:var(--band-bg,linear-gradient(180deg,#0657DCE6 0%,#0657DCB3 60%,#0A5FE099 100%),#0A5FE0 url("/sky.webp") center 30%/cover no-repeat)}
+.bp-hero-in{position:relative}
+.bp-chart{position:relative;z-index:1;margin:-64px -6px 0;padding:14px 0 12px;background:#fff;border:1px solid #E8ECF4;border-radius:24px;box-shadow:0 1px 2px #0B12300A,0 18px 40px -22px #0B123052;overflow:hidden}
+.bp-sk-band{border-radius:10px;background:#FFFFFF33}
+.bp-sk-name{height:52px;width:70%}
+.bp-sk-price{height:44px;width:45%;margin-top:22px}
+.bp-chart.bp-sk-chart{height:210px;background:linear-gradient(90deg,#EEF1F7 25%,#F7F9FC 50%,#EEF1F7 75%);background-size:200% 100%}
+.bp-sk-text{height:18px;margin-top:34px;border-radius:8px}
+.bp-sk-text.short{width:60%;margin-top:12px}
+.bp-sk-order{height:300px;margin-top:30px;border-radius:20px}
+@media (min-width:960px){
+  .bp{grid-template-columns:minmax(0,1fr) 380px;column-gap:40px;align-items:start}
+  .bp-hero{grid-column:1/-1;grid-row:1;margin:0;padding:40px 40px 132px;border-radius:28px;background:var(--band-bg,linear-gradient(90deg,#0657DCE6 0%,#0657DCA6 40%,#0657DC33 75%),#0A5FE0 url("/sky.webp") center 35%/cover no-repeat)}
+  .bp-hero-in{max-width:calc(100% - 420px)}
+  .bp-chart{grid-column:1;grid-row:2;margin:-96px 0 0;padding:22px 0 16px}
+  .bp-main{grid-column:1;grid-row:3;padding:0 4px}
+  .bp-sk-order{grid-column:2;grid-row:2/span 2;margin-top:-96px}
+}

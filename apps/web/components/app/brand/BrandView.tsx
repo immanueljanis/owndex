@@ -12,31 +12,13 @@ import { useWallet } from "../../../lib/wallet.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
 import { About } from "./About.tsx";
 import { AskBox } from "./AskBox.tsx";
+import { BrandSkeleton } from "./BrandSkeleton.tsx";
 import { Glance } from "./Glance.tsx";
 import { News } from "./News.tsx";
 import { OrderPanel } from "./OrderPanel.tsx";
 import { Own } from "./Own.tsx";
 import { PriceChart } from "./PriceChart.tsx";
 import { useBest, useBrand, useHolding, useMarket, useProfile, type ProfileState } from "./hooks.ts";
-
-function Loading() {
-  return (
-    <div className="bp" role="status" aria-label="Loading the company">
-      <div className="bp-hero">
-        <div className="bp-hero-in">
-          <div className="bp-sk-band bp-sk-name" />
-          <div className="bp-sk-band bp-sk-price" />
-        </div>
-      </div>
-      <div className="skel bp-chart bp-sk-chart" />
-      <div className="bp-main">
-        <div className="skel bp-sk-text" />
-        <div className="skel bp-sk-text short" />
-      </div>
-      <div className="skel bp-sk-order" />
-    </div>
-  );
-}
 
 function Problem({ error, retry }: { error: ApiError; retry(): void }) {
   const missing = error.code === "NOT_FOUND" || error.code === "INVALID_INPUT";
@@ -182,7 +164,7 @@ function Loaded({ brand }: { brand: BrandResponse }) {
  */
 export function BrandView({ id }: { id: string }) {
   const { state, retry } = useBrand(id);
-  if (state.status === "loading") return <Loading />;
+  if (state.status === "loading") return <BrandSkeleton />;
   if (state.status === "error") return <Problem error={state.error} retry={retry} />;
   return <Loaded brand={state.brand} />;
 }
