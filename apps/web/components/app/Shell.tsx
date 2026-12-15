@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { shortAddress } from "../../lib/format.ts";
 import { TAB_HREF, currentOf, type Tab } from "../../lib/nav.ts";
 import { useWallet } from "../../lib/wallet.tsx";
@@ -49,6 +49,23 @@ function subscribeOnline(onChange: () => void): () => void {
   };
 }
 
+/**
+ * Whether the page sits at its top, so the top bar shows the sky through it. An IntersectionObserver watches `.top-line`,
+ * a 40 px line at the top of the page, so no code runs on each scroll frame. On a laptop the page content starts 40 px
+ * under the bar, so the bar turns solid just as that content reaches it, and no title slides under a transparent bar.
+ */
+function useAtTop(line: RefObject<HTMLDivElement | null>): boolean {
+  const [atTop, setAtTop] = useState(true);
+  useEffect(() => {
+    const el = line.current;
+    if (!el) return;
+    const watch = new IntersectionObserver((entries) => setAtTop(entries[entries.length - 1].isIntersecting));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [line]);
+  return atTop;
+}
+
 /** The link to one place. `aria-current` marks it, and the styles read that attribute, so the mark and the screen reader agree. */
 function PlaceLink({ path, tab, className }: { path: string; tab: Tab; className?: string }) {
   return (
@@ -87,8 +104,9 @@ function Account() {
 
 /**
  * The app frame. The top bar sits on the sky of the landing hero, with the logo lockup, the three places on a wide screen, and
- * the account. On a phone the places move to a bottom bar, with Scan as the large button in the middle. Then come the offline
- * banner, which floats at the bottom of the screen, the page and the legal line.
+ * the account. On a laptop the bar sticks 12 px from the top, and turns solid sky blue once the page content reaches it
+ * (`useAtTop`). On a phone the bar scrolls away, and the places move to a bottom bar, with Scan as the large button in the
+ * middle. Then come the offline banner, which floats at the bottom of the screen, the page and the legal line.
  *
  * The sky behind the top bar is as tall as the bar. A page grows it with a `.band` element: the first child of the page root,
  * with the page title and its short line. The band reaches up behind the top bar, and the next element overlaps its lower edge.
@@ -97,10 +115,13 @@ function Account() {
 export function Shell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/app";
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
+  const line = useRef<HTMLDivElement>(null);
+  const atTop = useAtTop(line);
   return (
     <div className="shell">
       <div className="sky" aria-hidden="true" />
-      <header className="top">
+      <div className="top-line" ref={line} aria-hidden="true" />
+      <header className={atTop ? "top" : "top solid"}>
         <div className="top-in">
           <Link className="logo" href="/" aria-label="Owndex home">
             <OwndexMark size={21} />
