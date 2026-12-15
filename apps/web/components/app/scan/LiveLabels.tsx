@@ -1,0 +1,128 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import type { DetectedBrand } from "@owndex/core/detect.ts";
+import { PAUSE_COPY, chipPlaces, coverBox, floats, labelLine, labelName, labelParts, type Label, type PauseReason, type Rect } from "../../../lib/live-scan.ts";
+import type { Size } from "../../../lib/scan.ts";
+import { CoinGeckoCredit } from "../../CoinGeckoCredit.tsx";
+import { BrandLogo } from "../BrandLogo.tsx";
+
+/** The CoinGecko credit under the camera, while a label shows a price. */
+export function PriceCredit({ labels }: { labels: Label[] }) {
+  if (!labels.some((l) => !l.leaving && l.brand.priceUsd != null)) return null;
+  return (
+    <p className="cam-cg">
+      <CoinGeckoCredit />
+    </p>
+  );
+}
+
+/**
+ * The chip of one brand: logo, the product and the name, and a line with the ticker and price or the stock state. A long
+ * product name is cut before the brand name is. A matched brand links to its page.
+ */
+function Chip({ brand: d }: { brand: DetectedBrand }) {
+  const parts = labelParts(d);
+  const name = labelName(d);
+  const line = labelLine(d);
+  const body = (
+    <>
+      <BrandLogo brand={d.brand ?? d.match?.name ?? d.parentCompany} symbol={d.match?.symbol ?? d.ticker} />
+      <span className="tag-t">
+        <b>
+          {parts.product && <span className="tag-p">{parts.product}</span>}
+          {parts.product && <span className="tag-dot"> · </span>}
+          <span className="tag-n">{parts.name}</span>
+        </b>
+        <small>{line}</small>
+      </span>
+    </>
+  );
+  return d.match ? (
+    <Link className="tag-chip" href={`/app/b/${encodeURIComponent(d.match.id)}`} aria-label={`Open ${d.match.name}: ${name}, ${line}`}>
+      {body}
+    </Link>
+  ) : (
+    <span className="tag-chip">{body}</span>
+  );
+}
+
+/** The size of an element, measured again when it changes. */
+function useSize() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const watch = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }));
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return { ref, size };
+}
+
+function place(rect: Rect): CSSProperties {
+  return { left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` };
+}
+
+/**
+ * The labels of the live scan over the camera. A brand with a box in view gets a thin corner bracket on its box and a chip
+ * next to it (`chipPlaces`). A brand without a box, with a confidence under 0.5, or with a box that the crop of the view
+ * hides goes to the tray above the shutter. A label that the latest answer lacks fades out. A screen reader hears the
+ * names of each new answer.
+ */
+export function LiveLabels({ labels, frame }: { labels: Label[]; frame: Size | null }) {
+  const { ref, size } = useSize();
+  const shown = labels.map((label) => {
+    const rect = floats(label.brand) && label.brand.box && frame ? coverBox(label.brand.box, frame, size) : null;
+    return { label, rect };
+  });
+  const tray = shown.filter((s) => !s.rect && !s.label.leaving);
+  const names = labels.filter((l) => !l.leaving).map((l) => labelName(l.brand));
+  const floating = shown.flatMap(({ label, rect }) => (rect ? [{ label, rect }] : []));
+  const places = chipPlaces(floating.map((f) => f.rect), size);
+  return (
+    <>
+      <div className="tags" ref={ref}>
+        {floating.map(({ label, rect }, i) => {
+          const { at, right } = places[i];
+          const cls = ["tag", at !== "above" && at, right && "right", label.leaving && "out"].filter(Boolean).join(" ");
+          return (
+            <div key={label.key} className={cls} style={place(rect)}>
+              <i />
+              <i />
+              <i />
+              <i />
+              <Chip brand={label.brand} />
+            </div>
+          );
+        })}
+      </div>
+      {tray.length > 0 && (
+        <div className="tray">
+          {tray.map(({ label }) => (
+            <Chip key={label.key} brand={label.brand} />
+          ))}
+        </div>
+      )}
+      <p className="sr-only" aria-live="polite">
+        {names.length ? `Found ${names.join(", ")}` : ""}
+      </p>
+    </>
+  );
+}
+
+/** The paused live scan: a dimmed camera, the reason, and one tap anywhere on it to scan again. */
+export function PausedCover({ reason, onResume }: { reason: PauseReason; onResume: () => void }) {
+  return (
+    <button type="button" className="cam-pause" onClick={onResume}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M10 8.5v7M14 8.5v7" />
+      </svg>
+      <b>Tap to keep scanning</b>
+      <span>{PAUSE_COPY[reason]}</span>
+    </button>
+  );
+}

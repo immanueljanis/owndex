@@ -6,23 +6,33 @@ import { fileBase64 } from "../../../lib/photo.ts";
 import { CAMERA_COPY } from "../../../lib/scan.ts";
 import { useCamera } from "../../../lib/use-camera.ts";
 import { useDetect } from "../../../lib/use-detect.ts";
+import { useLiveScan } from "../../../lib/use-live-scan.ts";
 import { FindBox } from "./FindBox.tsx";
+import { LiveLabels, PausedCover, PriceCredit } from "./LiveLabels.tsx";
 import { DetectResult, ErrorNote } from "./Results.tsx";
 import { NameLink, PhotoButton } from "./Ways.tsx";
 
 const FIND = "/app/find";
 
+/** The line at the top of the running camera: what the live scan does now. */
+function liveHint(sending: boolean, note: string | null, found: boolean): string {
+  if (sending) return "Scanning";
+  return note ?? (found ? "Tap a label to open it" : "Point at something you buy");
+}
+
 /**
- * The scan screen. The rear camera takes one frame per tap on the shutter. A photo file takes the same path.
- * While a request runs, the shutter is hidden and a status shows. The camera stops when the answer shows
- * and when the page closes. When the camera is blocked or missing, the name search, the sample names and the
- * upload take its place.
+ * The scan screen. The rear camera scans on its own (`useLiveScan`) and draws a label on each brand it finds; a tap on a
+ * label opens that brand, and the screen never opens one by itself. The shutter scans the current frame at once. While a
+ * frame is out, a sweep line crosses the frame. A paused scan dims the camera and says why. A photo file goes through
+ * `useDetect` and shows its answer page; the camera stops then and when the page closes. When the camera is blocked or
+ * missing, the name search, the sample names and the upload take its place.
  */
 export function ScanScreen() {
   const cam = useCamera();
   const det = useDetect();
   const { phase } = det.state;
   const busy = phase === "busy";
+  const live = useLiveScan(cam.videoRef, cam.state === "on" && !busy);
   const { stop } = cam;
 
   useEffect(() => {
@@ -51,7 +61,7 @@ export function ScanScreen() {
       </div>
       <div className="split scan-split">
         <div className="l">
-          <div className={problem ? "cam off" : "cam"}>
+          <div className={problem ? "cam off" : "cam"} onPointerDown={live.touch}>
             <video ref={cam.videoRef} playsInline muted autoPlay hidden={cam.state !== "on"} />
             {cam.state === "off" && (
               <div className="cam-empty">
@@ -87,15 +97,22 @@ export function ScanScreen() {
             )}
             {cam.state === "on" && (
               <>
-                <div className="frame">
+                <div className={live.labels.length ? "frame quiet" : "frame"}>
                   <i />
                   <i />
                   <i />
                   <i />
-                  {busy && <span className="sweep" />}
+                  {(busy || live.sending) && <span className="sweep" />}
                 </div>
-                {!busy && <p className="hint">Fit one brand in the frame</p>}
-                {!busy && <button type="button" className="shutter" aria-label="Scan this" onClick={() => void det.run(cam.capture)} />}
+                {!busy && <LiveLabels labels={live.labels} frame={live.frame} />}
+                {!busy && !live.paused && (
+                  <p className={live.sending ? "hint live" : "hint"} role="status">
+                    {live.sending && <i />}
+                    {liveHint(live.sending, live.note, live.labels.length > 0)}
+                  </p>
+                )}
+                {!busy && <button type="button" className="shutter" aria-label="Scan now" onClick={live.scanNow} />}
+                {!busy && live.paused && <PausedCover reason={live.paused} onResume={live.resume} />}
               </>
             )}
             {busy && (
@@ -105,6 +122,7 @@ export function ScanScreen() {
               </div>
             )}
           </div>
+          {cam.state === "on" && !busy && <PriceCredit labels={live.labels} />}
           {det.state.phase === "error" && <ErrorNote error={det.state.error} findHref={FIND} />}
           <div className="m-only">
             {problem ? (
