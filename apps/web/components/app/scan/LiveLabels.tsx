@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { DetectedBrand } from "@owndex/core/detect.ts";
-import { PAUSE_COPY, chipPlaces, coverBox, floats, labelLine, labelName, labelParts, type Label, type PauseReason, type Rect } from "../../../lib/live-scan.ts";
+import { PAUSE_COPY, chipPlaces, coverBox, floats, labelLine, labelName, labelParts, tapAction, type Label, type PauseReason, type Rect } from "../../../lib/live-scan.ts";
 import type { Size } from "../../../lib/scan.ts";
 import { CoinGeckoCredit } from "../../CoinGeckoCredit.tsx";
 import { BrandLogo } from "../BrandLogo.tsx";
@@ -18,14 +18,31 @@ export function PriceCredit({ labels }: { labels: Label[] }) {
   );
 }
 
+/** What the chips tell the live scan: the key of the chip being opened, a page opened, a result card asked, a finger down or up. */
+type Taps = { opening: string | null; onOpen: (key: string) => void; onCard: (brand: DetectedBrand) => void; onPress: (down: boolean) => void };
+
 /**
  * The chip of one brand: logo, the product and the name, and a line with the ticker and price or the stock state. A long
- * product name is cut before the brand name is. A matched brand links to its page.
+ * product name is cut before the brand name is. Every chip opens something (`tapAction`): a matched brand links to its
+ * page, which is prefetched while the chip shows, and any other brand opens its result card. A plain click on the link
+ * calls `onOpen`, and the chip then shows a spinner and "Opening…" until the page changes. A finger down on the chip and
+ * its lift go to `onPress`.
  */
-function Chip({ brand: d }: { brand: DetectedBrand }) {
+function Chip({ label, opening, onOpen, onCard, onPress }: { label: Label } & Taps) {
+  const d = label.brand;
   const parts = labelParts(d);
   const name = labelName(d);
+  const busy = opening === label.key;
   const line = labelLine(d);
+  const action = tapAction(d);
+  const className = busy ? "tag-chip opening" : "tag-chip";
+  const aria = `Open ${d.match?.name ?? parts.name}: ${name}, ${line}`;
+  const press = {
+    onPointerDown: () => onPress(true),
+    onPointerUp: () => onPress(false),
+    onPointerCancel: () => onPress(false),
+    onPointerLeave: () => onPress(false),
+  };
   const body = (
     <>
       <BrandLogo brand={d.brand ?? d.match?.name ?? d.parentCompany} symbol={d.match?.symbol ?? d.ticker} />
@@ -35,16 +52,36 @@ function Chip({ brand: d }: { brand: DetectedBrand }) {
           {parts.product && <span className="tag-dot"> · </span>}
           <span className="tag-n">{parts.name}</span>
         </b>
-        <small>{line}</small>
+        {busy ? (
+          <small>
+            <i className="spin sm" />
+            Opening…
+          </small>
+        ) : (
+          <small>{line}</small>
+        )}
       </span>
     </>
   );
-  return d.match ? (
-    <Link className="tag-chip" href={`/app/b/${encodeURIComponent(d.match.id)}`} aria-label={`Open ${d.match.name}: ${name}, ${line}`}>
+  return action.kind === "page" ? (
+    <Link
+      className={className}
+      href={action.href}
+      prefetch
+      aria-label={aria}
+      aria-busy={busy || undefined}
+      onClick={(e) => {
+        if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        onOpen(label.key);
+      }}
+      {...press}
+    >
       {body}
     </Link>
   ) : (
-    <span className="tag-chip">{body}</span>
+    <button type="button" className={className} aria-label={aria} onClick={() => onCard(d)} {...press}>
+      {body}
+    </button>
   );
 }
 
@@ -70,9 +107,9 @@ function place(rect: Rect): CSSProperties {
  * The labels of the live scan over the camera. A brand with a box in view gets a thin corner bracket on its box and a chip
  * next to it (`chipPlaces`). A brand without a box, with a confidence under 0.5, or with a box that the crop of the view
  * hides goes to the tray above the shutter. A label that the latest answer lacks fades out. A screen reader hears the
- * names of each new answer.
+ * names of each new answer. `taps` goes to each chip.
  */
-export function LiveLabels({ labels, frame }: { labels: Label[]; frame: Size | null }) {
+export function LiveLabels({ labels, frame, ...taps }: { labels: Label[]; frame: Size | null } & Taps) {
   const { ref, size } = useSize();
   const shown = labels.map((label) => {
     const rect = floats(label.brand) && label.brand.box && frame ? coverBox(label.brand.box, frame, size) : null;
@@ -94,7 +131,7 @@ export function LiveLabels({ labels, frame }: { labels: Label[]; frame: Size | n
               <i />
               <i />
               <i />
-              <Chip brand={label.brand} />
+              <Chip label={label} {...taps} />
             </div>
           );
         })}
@@ -102,7 +139,7 @@ export function LiveLabels({ labels, frame }: { labels: Label[]; frame: Size | n
       {tray.length > 0 && (
         <div className="tray">
           {tray.map(({ label }) => (
-            <Chip key={label.key} brand={label.brand} />
+            <Chip key={label.key} label={label} {...taps} />
           ))}
         </div>
       )}

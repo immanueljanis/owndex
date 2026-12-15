@@ -22,7 +22,8 @@ function liveHint(sending: boolean, note: string | null, found: boolean): string
 
 /**
  * The scan screen. The rear camera scans on its own (`useLiveScan`) and draws a label on each brand it finds; a tap on a
- * label opens that brand, and the screen never opens one by itself. The shutter scans the current frame at once. While a
+ * label opens the brand page of a matched brand, or the result card of any other brand (`useDetect` `show`), and the
+ * screen never opens one by itself. The shutter scans the current frame at once. While a
  * frame is out, a sweep line crosses the frame. A paused scan dims the camera and says why. A photo file goes through
  * `useDetect` and shows its answer page; the camera stops then and when the page closes. When the camera is blocked or
  * missing, the name search, the sample names and the upload take its place.
@@ -104,7 +105,9 @@ export function ScanScreen() {
                   <i />
                   {(busy || live.sending) && <span className="sweep" />}
                 </div>
-                {!busy && <LiveLabels labels={live.labels} frame={live.frame} />}
+                {!busy && (
+                  <LiveLabels labels={live.labels} frame={live.frame} opening={live.opening} onOpen={live.open} onCard={det.show} onPress={live.press} />
+                )}
                 {!busy && !live.paused && (
                   <p className={live.sending ? "hint live" : "hint"} role="status">
                     {live.sending && <i />}

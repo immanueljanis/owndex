@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { DetectedBrand, DetectResponse } from "@owndex/core/detect.ts";
 import {
   CHANGE,
+  EMPTY_VIEW,
   MAX_SENDS_PER_MINUTE,
   STEADY,
   brandsOf,
@@ -12,12 +13,17 @@ import {
   labelLine,
   labelName,
   labelParts,
+  liveView,
   mergeLabels,
+  notSure,
   pauseFor,
   sceneDiff,
   shouldSend,
+  tapAction,
   underCap,
+  type LiveView,
 } from "./live-scan.ts";
+import { THUMBS } from "./live-scan.fixture.ts";
 
 const KO: DetectedBrand = {
   brand: "Coca-Cola",
@@ -76,6 +82,13 @@ test("shouldSend needs a steady camera and a changed scene, and sends the first 
   assert.equal(shouldSend(can, noisy, can), false, "same scene with sensor noise");
   assert.equal(shouldSend(wall, wall, can), true, "new scene");
   assert.ok(sceneDiff(can, noisy) < STEADY && sceneDiff(wall, can) > CHANGE);
+});
+
+test("shouldSend sends a steady new scene, but not again when the hand drifts by 2 percent of the view", () => {
+  const [shelf, tremor, drift, can] = [THUMBS.shelf, THUMBS.shelfTremor, THUMBS.shelfDrift, THUMBS.can].map((b) => Uint8Array.from(Buffer.from(b, "base64")));
+  assert.equal(shouldSend(shelf, tremor, null), true, "a hand tremor is steady");
+  assert.equal(shouldSend(drift, drift, shelf), false, "a small drift is the same scene");
+  assert.equal(shouldSend(can, can, shelf), true, "another scene");
 });
 
 test("underCap allows 12 sends in any 60 seconds", () => {
@@ -190,4 +203,86 @@ test("pauseFor pauses only for the errors that the next frame would repeat", () 
   assert.equal(pauseFor("CONFIG_MISSING"), "CONFIG_MISSING");
   assert.equal(pauseFor("UPSTREAM_ERROR"), null);
   assert.equal(pauseFor("NETWORK"), null);
+});
+
+const SAMSUNG: DetectedBrand = {
+  ...KO,
+  brand: "Samsung",
+  parentCompany: "Samsung Electronics",
+  ticker: null,
+  product: "Galaxy phone",
+  match: null,
+  tradable: null,
+  priceUsd: null,
+  kind: "no-stock",
+  ownedBy: "Samsung Electronics",
+};
+
+test("tapAction opens the brand page of a match, tradable or not, and the result card of any other label", () => {
+  assert.deepEqual(tapAction(KO), { kind: "page", href: "/app/b/coca-cola" });
+  assert.deepEqual(tapAction({ ...KO, kind: "not-buyable", tradable: false }), { kind: "page", href: "/app/b/coca-cola" }, "Not on Solana yet");
+  assert.deepEqual(tapAction({ ...KO, match: { id: "a b/c", name: "AB", symbol: "AB" } }), { kind: "page", href: "/app/b/a%20b%2Fc" });
+  assert.deepEqual(tapAction(SAMSUNG), { kind: "card" }, "no stock");
+  assert.deepEqual(tapAction({ ...SAMSUNG, confidence: 0.4 }), { kind: "card" }, "not sure");
+  assert.deepEqual(tapAction({ ...SAMSUNG, brand: null, kind: "unknown" }), { kind: "card" }, "unknown");
+  assert.equal(notSure({ confidence: 0.49 }), true);
+  assert.equal(notSure({ confidence: 0.5 }), false);
+});
+
+test("mergeLabels keeps the key of a brand when the order, the spelling or the match changes", () => {
+  const first = mergeLabels([], [KO, AAPL]);
+  const swapped = mergeLabels(first, [AAPL, { ...KO, brand: "Coca Cola" }]);
+  assert.deepEqual(swapped.map((l) => [l.key, l.leaving]), [["apple", false], ["coca-cola", false]]);
+  const lost = mergeLabels(swapped, [{ ...KO, brand: "Coca Cola", match: null, kind: "no-stock" }]);
+  assert.deepEqual(lost.map((l) => l.key), ["coca-cola", "apple"]);
+  const nameless = mergeLabels(first, [{ ...KO, brand: "Coke" }]);
+  assert.equal(nameless[0].key, "coca-cola", "same match id");
+  const samsung = mergeLabels([], [SAMSUNG]);
+  assert.equal(mergeLabels(samsung, [{ ...SAMSUNG, brand: "SAMSUNG", confidence: 0.4 }])[0].key, "samsung");
+});
+
+test("mergeLabels keeps each of two brands of one stock on its own key when they swap places", () => {
+  const sprite = { ...KO, brand: "Sprite", product: "Sprite bottle" };
+  const first = mergeLabels([], [KO, sprite]);
+  assert.deepEqual(first.map((l) => l.key), ["coca-cola", "coca-cola#1"]);
+  const swapped = mergeLabels(first, [sprite, KO]);
+  assert.deepEqual(swapped.map((l) => [l.brand.brand, l.key]), [["Sprite", "coca-cola#1"], ["Coca-Cola", "coca-cola"]]);
+  const back = mergeLabels(mergeLabels(first, [sprite]), [KO, sprite]);
+  assert.deepEqual(back.map((l) => [l.key, l.leaving]), [["coca-cola", false], ["coca-cola#1", false]], "a leaving label comes back");
+});
+
+const FRAME = { width: 640, height: 480 };
+const answer = (...brands: DetectedBrand[]) => ({ type: "answer" as const, answer: { brands, frame: FRAME } });
+const run = (view: LiveView, ...events: Parameters<typeof liveView>[1][]) => events.reduce(liveView, view);
+
+test("liveView holds an answer while a finger is down on a chip and applies the latest one on the lift", () => {
+  const shown = run(EMPTY_VIEW, answer(KO));
+  const down = run(shown, { type: "press", down: true }, answer(AAPL), answer(AAPL, SAMSUNG));
+  assert.deepEqual(down.labels, shown.labels, "no chip moves under the finger");
+  assert.deepEqual(down.held?.brands, [AAPL, SAMSUNG]);
+  const up = liveView(down, { type: "press", down: false });
+  assert.deepEqual(up.labels.map((l) => [l.key, l.leaving]), [["apple", false], ["samsung", false], ["coca-cola", true]]);
+  assert.equal(up.held, null);
+  assert.equal(up.pressed, false);
+  assert.deepEqual(liveView(run(shown, { type: "press", down: true }), { type: "press", down: false }), shown, "a lift with nothing held");
+  assert.equal(liveView(shown, { type: "press", down: false }), shown, "a lift without a press");
+});
+
+test("liveView keeps leaving labels while a finger is down and removes them after", () => {
+  const leaving = run(EMPTY_VIEW, answer(KO), answer(AAPL));
+  const down = run(leaving, { type: "press", down: true }, { type: "settle" });
+  assert.equal(down.labels.length, 2);
+  assert.deepEqual(run(down, { type: "press", down: false }, { type: "settle" }).labels.map((l) => l.key), ["apple"]);
+});
+
+test("liveView keeps an opened chip as it is and drops later answers", () => {
+  const leaving = run(EMPTY_VIEW, answer(KO), { type: "press", down: true }, answer(AAPL), { type: "press", down: false });
+  assert.equal(leaving.labels.find((l) => l.key === "coca-cola")?.leaving, true);
+  const opened = liveView(leaving, { type: "open", key: "coca-cola" });
+  assert.equal(opened.opening, "coca-cola");
+  assert.equal(opened.labels.find((l) => l.key === "coca-cola")?.leaving, false, "the opened chip stays");
+  const later = run(opened, answer(SAMSUNG), { type: "press", down: true }, answer(SAMSUNG), { type: "press", down: false }, { type: "settle" });
+  assert.deepEqual(later.labels.map((l) => l.key), ["apple", "coca-cola"]);
+  assert.equal(later.held, null);
+  assert.deepEqual(liveView(later, { type: "clear" }), EMPTY_VIEW);
 });
