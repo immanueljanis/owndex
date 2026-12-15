@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { currentOf, type Tab } from "../../lib/nav.ts";
 import { CoinGeckoCredit } from "../CoinGeckoCredit.tsx";
 import { OwndexMark } from "../OwndexMark.tsx";
-
-type Tab = "scan" | "wall" | "wallet";
 
 const TABS: Array<{ t: Tab; href: string; label: string; icon: ReactNode }> = [
   {
@@ -47,13 +46,6 @@ const TABS: Array<{ t: Tab; href: string; label: string; icon: ReactNode }> = [
   },
 ];
 
-/** The tab of a path. A brand page counts as Scan. */
-function tabOf(path: string): Tab {
-  if (path.startsWith("/app/wallet")) return "wallet";
-  if (path.startsWith("/app/wall")) return "wall";
-  return "scan";
-}
-
 function subscribeOnline(onChange: () => void): () => void {
   window.addEventListener("online", onChange);
   window.addEventListener("offline", onChange);
@@ -68,7 +60,7 @@ function subscribeOnline(onChange: () => void): () => void {
  * `account` fills the right side of the top bar.
  */
 export function Shell({ children, account }: { children: ReactNode; account?: ReactNode }) {
-  const tab = tabOf(usePathname() ?? "/app");
+  const path = usePathname() ?? "/app";
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   return (
     <div className="shell">
@@ -79,7 +71,7 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
         </Link>
         <nav className="dnav" aria-label="App">
           {TABS.map((x) => (
-            <Link key={x.t} href={x.href} className={x.t === tab ? "on" : undefined} aria-current={x.t === tab ? "page" : undefined}>
+            <Link key={x.t} href={x.href} className={currentOf(path, x.t) ? "on" : undefined} aria-current={currentOf(path, x.t)}>
               {x.label}
             </Link>
           ))}
@@ -97,7 +89,7 @@ export function Shell({ children, account }: { children: ReactNode; account?: Re
       </div>
       <nav className="tabs" aria-label="App">
         {TABS.map((x) => (
-          <Link key={x.t} href={x.href} className={x.t === tab ? "on" : undefined} aria-current={x.t === tab ? "page" : undefined}>
+          <Link key={x.t} href={x.href} className={currentOf(path, x.t) ? "on" : undefined} aria-current={currentOf(path, x.t)}>
             {x.icon}
             {x.label}
           </Link>
