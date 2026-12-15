@@ -4,6 +4,11 @@
 !package.json
 !package-lock.json
 !tsconfig.json
-packages/**/*.test.ts
+**/node_modules
+**/.next
+**/*.test.ts
+**/*.tsbuildinfo
+**/next-env.d.ts
 packages/core/__fixtures__
-apps/**/*.test.ts
+**/.env
+**/.env.*
