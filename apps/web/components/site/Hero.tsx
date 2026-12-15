@@ -11,7 +11,7 @@ const HEADLINE = ["Own", "the", "Brands"];
 const STEPS: ReadonlyArray<readonly [string, string, string]> = [
   ["01", "Point any camera", "Open Owndex in the browser and aim the camera at a can, a logo or an app on your screen."],
   ["02", "We scan it", "One frame is enough. Owndex reads the brand and finds the company that owns it."],
-  ["03", "See the company", "Who owns it, what it does, and how its stock is doing. In plain words, no jargon."],
+  ["03", "See the company", "Who owns it, what it does and how its stock is doing."],
   ["04", "Own a piece", "Start with $1 and pay with USDC. The brand lands on your wall."],
   ["05", "It's yours", "You get a plain receipt, and Coca-Cola now sits on your brand wall as a brand you own."],
 ];
@@ -224,7 +224,7 @@ export function Hero({ live }: { live: Live }) {
               {STEPS.map(([n, title, text], k) => (
                 <div className="st-step" data-k={k} key={n}>
                   <span className="st-n">{n}</span>
-                  <h3>{title}</h3>
+                  <h2>{title}</h2>
                   <p>{text}</p>
                 </div>
               ))}

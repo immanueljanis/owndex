@@ -58,7 +58,7 @@ export function LandingNews({ id, name }: { id: string; name: string }) {
   }, [id]);
   return (
     <div className="un-newsbox" aria-busy={view === null}>
-      <h3>In the news, and why it matters</h3>
+      <h3>In the news</h3>
       <Body view={view} name={name} />
     </div>
   );
