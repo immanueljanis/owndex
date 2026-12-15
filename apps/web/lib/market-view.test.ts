@@ -66,13 +66,13 @@ test("boughtVersion picks the version of the best pick, else the most liquid", (
 
 test("holdingLine says backed 1:1 only for a backed token, and adds reinvested dividends", () => {
   const note = version("kox").holding;
-  assert.deepEqual(holdingLine(note, "Coca-Cola"), { symbol: "KOx", text: "Each KOx is backed 1:1 by a real Coca-Cola share, so you get the price moves of the stock.", sign: "=" });
+  assert.deepEqual(holdingLine(note, "Coca-Cola"), { symbol: "KOx", text: "Backed 1:1 by a real Coca-Cola share, so it moves with the stock.", sign: "=" });
   assert.deepEqual(holdingLine({ ...note, symbol: "KOon", backed: false, dividends: true }, "Coca-Cola"), {
     symbol: "KOon",
-    text: "KOon follows the price of Coca-Cola stock. Dividends are reinvested.",
+    text: "Follows the price of Coca-Cola stock, without a share behind it. Dividends are reinvested.",
     sign: "≈",
   });
-  assert.equal(holdingLine({ ...note, symbol: null, backed: false }, "Meta").text, "This token follows the price of Meta stock.");
+  assert.equal(holdingLine({ ...note, symbol: null, backed: false }, "Meta").text, "Follows the price of Meta stock, without a share behind it.");
 });
 
 test("issuerSize says the money held and the token count, and nothing without a market cap", () => {

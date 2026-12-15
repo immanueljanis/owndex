@@ -41,7 +41,7 @@ export function boughtVersion(market: Pick<MarketView, "versions"> | null, bestM
  */
 export function holdingLine(note: HoldingNote, name: string): { symbol: string; text: string; sign: "=" | "≈" } {
   const symbol = note.symbol ?? "This token";
-  const first = note.backed ? `Each ${symbol} is backed 1:1 by a real ${name} share, so you get the price moves of the stock.` : `${symbol} follows the price of ${name} stock.`;
+  const first = note.backed ? `Backed 1:1 by a real ${name} share, so it moves with the stock.` : `Follows the price of ${name} stock, without a share behind it.`;
   return { symbol, text: note.dividends ? `${first} Dividends are reinvested.` : first, sign: note.backed ? "=" : "≈" };
 }
 
