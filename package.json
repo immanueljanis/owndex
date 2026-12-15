@@ -9,8 +9,8 @@
   ],
   "scripts": {
     "dev": "node scripts/dev.ts",
-    "build": "node --env-file-if-exists=.env node_modules/next/dist/bin/next build apps/web",
-    "start": "node --env-file-if-exists=.env node_modules/next/dist/bin/next start apps/web",
+    "build": "node scripts/next.ts build",
+    "start": "node scripts/next.ts start",
     "start:api": "node --conditions=react-server apps/api/main.ts",
     "test": "node --conditions=react-server --test \"packages/core/**/*.test.ts\" \"apps/api/**/*.test.ts\" \"apps/web/lib/**/*.test.ts\" \"apps/web/*.test.ts\" \"scripts/**/*.test.ts\"",
     "check": "npm test && npm run build && node scripts/check-secrets.ts"
