@@ -5,19 +5,22 @@ import { aiClient, cleanText, createMessage, DEFAULT_MODEL, errorStatus, require
 import { optionalEnv } from "./env.ts";
 import { AppError } from "./http.ts";
 import { loadMintIndex as realLoadMintIndex, type MintInfo } from "./mint-index.ts";
+import { isNewsImageUrl } from "./news-image.ts";
 import { DAY_MS, isRecord } from "./parse.ts";
 import { loadRwaList as loadRwaEntries, type RwaEntry } from "./rwa.ts";
 
 /**
  * One news item. A CoinGecko insight has no url, the source "CoinGecko" and its description as `whyItMatters`.
  * A CoinGecko news item has its url and source name and no `whyItMatters`. `publishedAt` is an ISO time for every
- * item: an item without a date from the last 30 days is dropped.
+ * item: an item without a date from the last 30 days is dropped. `image` is the CoinGecko image url of a CoinGecko item
+ * when `isNewsImageUrl` accepts it, which `/api/news-image` serves; it is null for every other item.
  */
 export type NewsItem = {
   title: string;
   url: string | null;
   source: string;
   publishedAt: string;
+  image: string | null;
   whyItMatters: string | null;
   from: "coingecko" | "web";
 };
@@ -175,6 +178,7 @@ function toItems(content: Block[], wanted: number, knownUrls: Set<string | null>
       url: result.url,
       source,
       publishedAt: new Date(time).toISOString(),
+      image: null,
       whyItMatters: why,
       from: "web",
     });
@@ -239,10 +243,11 @@ function failureStatus(err: unknown): string {
  * (a guide is not news), it relates to more than 3 coins (it is then about the whole market, not about this company),
  * or its url is not https or is longer than 2048 characters.
  * An insight has no url, the source "CoinGecko" and its cleaned description as `whyItMatters`. A news entry keeps its url
- * and its source name (its hostname when the name is empty) and has no `whyItMatters`.
+ * and its source name (its hostname when the name is empty) and has no `whyItMatters`. Either keeps its `image` only when it is
+ * an https url on a CoinGecko image host (`isNewsImageUrl`).
  */
 function toCoinGeckoItem(raw: unknown, isInsight: boolean, now: number): NewsItem | null {
-  const { title, description, url, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
+  const { title, description, url, image, source_name: sourceName, posted_at: postedAt, type, related_coin_ids: related } = isRecord(raw) ? raw : ({} as Record<string, unknown>);
   const text = (value: unknown) => (typeof value === "string" ? cleanText(value, MAX_TEXT_LENGTH) : "");
   const time = typeof postedAt === "string" ? Date.parse(postedAt) : NaN;
   const link = !isInsight && typeof url === "string" && url.length <= MAX_URL_LENGTH ? url : null;
@@ -254,6 +259,7 @@ function toCoinGeckoItem(raw: unknown, isInsight: boolean, now: number): NewsIte
     url: link,
     source: host === null ? "CoinGecko" : text(sourceName) || host,
     publishedAt: new Date(time).toISOString(),
+    image: isNewsImageUrl(image) ? image : null,
     whyItMatters: isInsight ? text(description) || null : null,
     from: "coingecko",
   };

@@ -12,11 +12,12 @@ const INSIGHT: NewsItem = {
   url: null,
   source: "CoinGecko",
   publishedAt: "2026-12-12T12:00:00.000Z",
+  image: null,
   whyItMatters: "Sales grew faster than expected.",
   from: "coingecko",
 };
-const CG_NEWS: NewsItem = { title: "KO hits a high", url: "https://news.example/ko", source: "Example News", publishedAt: "2026-12-10T08:00:00Z", whyItMatters: null, from: "coingecko" };
-const WEB: NewsItem = { title: "New bottle plant", url: "https://web.example/plant", source: "web.example", publishedAt: "2026-12-13T00:00:00.000Z", whyItMatters: "More plants can mean more sales.", from: "web" };
+const CG_NEWS: NewsItem = { title: "KO hits a high", url: "https://news.example/ko", source: "Example News", publishedAt: "2026-12-10T08:00:00Z", image: "https://assets.coingecko.com/articles/images/1/large/ko.jpg?1", whyItMatters: null, from: "coingecko" };
+const WEB: NewsItem = { title: "New bottle plant", url: "https://web.example/plant", source: "web.example", publishedAt: "2026-12-13T00:00:00.000Z", image: null, whyItMatters: "More plants can mean more sales.", from: "web" };
 
 test("news items become rows with a short date, a web mark and the CoinGecko credit", () => {
   assert.deepEqual(newsView(ok({ items: [INSIGHT, CG_NEWS, WEB], attribution: "Data by CoinGecko API" })), {

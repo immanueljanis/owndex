@@ -182,9 +182,9 @@ test("getNews keeps at most 3 items", async (t) => {
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["news: kept 3 of 5 reported items, report calls 1"]]);
   assert.deepEqual(answered, {
     items: [
-      { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
-      { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: dayIso(2), whyItMatters: `Why ${URLS[1]} matters.`, from: "web" },
-      { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: dayIso(2), whyItMatters: `Why ${URLS[2]} matters.`, from: "web" },
+      { title: `Title of ${URLS[0]}`, url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+      { title: `Title of ${URLS[1]}`, url: URLS[1], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[1]} matters.`, from: "web" },
+      { title: `Title of ${URLS[2]}`, url: URLS[2], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[2]} matters.`, from: "web" },
     ],
   });
   assert.deepEqual(cg.calls.sort(), ["/insights coca-cola-xstock", "/news coca-cola-xstock"]);
@@ -228,9 +228,9 @@ test("getNews answers from 3 CoinGecko items with no model call, no key and no b
   const answered = await getNews("coca-cola", deps(client, cg.cgGet));
   assert.deepEqual(answered, {
     items: [
-      { title: "Insight one", url: null, source: "CoinGecko", publishedAt: daysAgo(1), whyItMatters: "What Insight one means.", from: "coingecko" },
-      { title: "Insight two", url: null, source: "CoinGecko", publishedAt: daysAgo(2), whyItMatters: "What Insight two means.", from: "coingecko" },
-      { title: "News one", url: "https://www.kucoin.com/a", source: "Tree News", publishedAt: daysAgo(3), whyItMatters: null, from: "coingecko" },
+      { title: "Insight one", url: null, source: "CoinGecko", publishedAt: daysAgo(1), image: null, whyItMatters: "What Insight one means.", from: "coingecko" },
+      { title: "Insight two", url: null, source: "CoinGecko", publishedAt: daysAgo(2), image: null, whyItMatters: "What Insight two means.", from: "coingecko" },
+      { title: "News one", url: "https://www.kucoin.com/a", source: "Tree News", publishedAt: daysAgo(3), image: "https://assets.coingecko.com/a.png", whyItMatters: null, from: "coingecko" },
     ],
     attribution: ATTRIBUTION,
   });
@@ -298,7 +298,7 @@ test("getNews returns the CoinGecko items when the model is busy or fails, logs 
   });
   const busy = await getNews("starbucks", deps(client, cg.cgGet));
   assert.deepEqual(busy, {
-    items: [{ title: "Starbucks news", url: "https://a.example/sbux", source: "Tree News", publishedAt: daysAgo(1), whyItMatters: null, from: "coingecko" }],
+    items: [{ title: "Starbucks news", url: "https://a.example/sbux", source: "Tree News", publishedAt: daysAgo(1), image: "https://assets.coingecko.com/a.png", whyItMatters: null, from: "coingecko" }],
     attribution: ATTRIBUTION,
   });
   assert.equal(calls.length, 0);
@@ -351,6 +351,29 @@ test("getNews drops a CoinGecko entry without a usable title, date or https link
   assert.deepEqual(await getNews("starbucks", deps(client, cg.cgGet)), { items: [] });
 });
 
+test("getNews keeps the image of a CoinGecko item only when it is an https url on a CoinGecko image host", async () => {
+  const images = [
+    "https://assets.coingecko.com/articles/images/1/large/a.jpg?1",
+    "https://coin-images.coingecko.com/posts/images/2/large/b.png?2",
+    "http://assets.coingecko.com/articles/images/3/large/c.jpg",
+    "https://evil.example/d.jpg",
+    "https://assets.coingecko.com.evil.example/e.jpg",
+    "https://assets.coingecko.com:8443/f.jpg",
+    "https://user@assets.coingecko.com/g.jpg",
+    `https://assets.coingecko.com/${"h".repeat(2048)}`,
+    5,
+    undefined,
+  ];
+  const { client } = fakeClient(answer([], []));
+  const kept: unknown[] = [];
+  for (const [i, image] of images.entries()) {
+    clearCache();
+    const cg = fakeCg({ "/news coca-cola-xstock": [{ ...cgNews(`News ${i}`, `https://a.example/${i}`, 1), image }] });
+    kept.push((await getNews("coca-cola", deps(client, cg.cgGet))).items[0].image);
+  }
+  assert.deepEqual(kept, [images[0], images[1], null, null, null, null, null, null, null, null]);
+});
+
 test("getNews keeps CoinGecko items from the last 30 days, insights first, one per title, newest first", async () => {
   const cg = fakeCg({
     "/insights coca-cola-xstock": [insight("Too old", 31), insight("Insight A", 2), insight("Same Title", 3)],
@@ -386,10 +409,11 @@ test("getNews reads the recorded CoinGecko insights and news answers", async (t)
       url: null,
       source: "CoinGecko",
       publishedAt: "2026-12-01T22:56:27.918Z",
+      image: null,
       whyItMatters: insights[0].description,
       from: "coingecko",
     },
-    { title: news[0].title, url: news[0].url, source: "Tree News", publishedAt: "2026-12-01T22:25:00.000Z", whyItMatters: null, from: "coingecko" },
+    { title: news[0].title, url: news[0].url, source: "Tree News", publishedAt: "2026-12-01T22:25:00.000Z", image: news[0].image, whyItMatters: null, from: "coingecko" },
   ]);
   assert.equal(answered.items[2].from, "web");
   assert.equal(answered.items.length, 3);
@@ -1100,8 +1124,8 @@ test("GET /api/news/[id] answers 200 with CoinGecko and web items through the re
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.deepEqual(await res.json(), {
     items: [
-      { title: "Coca-Cola insight", url: null, source: "CoinGecko", publishedAt: recent.posted_at, whyItMatters: "What Coca-Cola insight means.", from: "coingecko" },
-      { title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
+      { title: "Coca-Cola insight", url: null, source: "CoinGecko", publishedAt: recent.posted_at, image: null, whyItMatters: "What Coca-Cola insight means.", from: "coingecko" },
+      { title: "Coca-Cola news", url: URLS[0], source: "reuters.com", publishedAt: dayIso(2), image: null, whyItMatters: `Why ${URLS[0]} matters.`, from: "web" },
     ],
     attribution: ATTRIBUTION,
   });
