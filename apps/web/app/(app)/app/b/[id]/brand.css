@@ -56,8 +56,8 @@
 .spark.blue{color:var(--blue)}.spark.up{color:var(--up)}.spark.dn{color:var(--down)}
 
 /* the brand at a glance: four tiles, each one figure, one graphic and one caption, on hairlines with no box */
-.gl-tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px}
-.gl-tile{display:flex;flex-direction:column;min-width:0;padding-top:10px;border-top:1px solid var(--line)}
+.gl-tiles{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.gl-tile{display:flex;flex-direction:column;min-width:0;padding:14px;border-radius:16px;background:var(--soft)}
 .gl-k{margin:0;font-size:12.5px;line-height:1.3;color:var(--ink-2)}
 .gl-tip{padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:help;text-decoration:underline dotted #9AA4BD;text-underline-offset:3px}
 .gl-tip:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px;border-radius:2px}
@@ -106,8 +106,8 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .tip.below{transform:translate(-50%,-4px)}
 .tip.below.on{transform:translate(-50%,0)}
 
-.bp-sec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
-.bp-main>.bp-sec:first-child{border-top:0;padding-top:0}
+.bp-sec{margin-top:32px}
+.bp-main>.bp-sec:first-child{margin-top:20px}
 .bp-sec-head h2{font:500 21px/1.2 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
 .bp-sec-head p{margin:4px 0 0;font-size:13.5px;line-height:1.5;color:var(--ink-2);max-width:60ch}
 
@@ -157,7 +157,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .bp-bar-go:active{transform:scale(.97)}
 .bp-bar-go:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
 .bp-rail{display:contents}
-.bp-side{scroll-margin-top:76px;margin-top:12px}
+.bp-side{scroll-margin-top:76px;margin-top:16px}
 .bp-bar{transition:transform .25s var(--ease),opacity .25s var(--ease)}
 .bp-bar.off{transform:translateY(110%);opacity:0;pointer-events:none}
 /* Phone: buying comes right after what you own, before the reading parts */
@@ -234,7 +234,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .ow-card{padding:20px}
   .ow-top{grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:24px}
   .bp-main>.bp-sec:first-child{margin-top:28px}
-  .bp-sec{margin-top:24px;padding-top:22px}
+  .bp-sec{margin-top:44px}
   .bp-sec-head h2{font-size:24px}
   .ab-lead{font-size:19px}
   .ab-tags{flex-wrap:wrap;margin-right:0;padding-right:0;overflow:visible}
