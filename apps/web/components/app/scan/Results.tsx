@@ -49,9 +49,9 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
           {parent && <p className="sub">{parent}</p>}
           {guess && <div className="guess">{guess}</div>}
         </div>
-        <div className="narrow found-r">
+        <div className="narrow card found-r">
           {d.priceUsd != null && (
-            <div className="card price-card">
+            <div className="price-card">
               <div>
                 <div className="k">{match.symbol}, 1 share</div>
                 <div className="big">{usd(d.priceUsd)}</div>
