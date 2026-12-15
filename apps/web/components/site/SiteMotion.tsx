@@ -208,39 +208,17 @@ function setupStory(reduce: boolean): Feature {
   };
 }
 
-/** Closes every open nav menu except `keep`. */
-function closeMenus(keep: Element | null): void {
-  for (const menu of all<HTMLDetailsElement>(document, "details.dd[open]")) if (menu !== keep) menu.open = false;
-}
-
-/**
- * Scrolls the "See how it works" link to the first step of the story.
- * Closes a nav menu after a click on one of its links, on a click outside it, and on Escape, which gives the focus back to its title.
- */
+/** Scrolls the "See how it works" and "How it works" links to the first step of the story. */
 function startClicks(): () => void {
-  const onKey = (event: KeyboardEvent) => {
-    const open = document.querySelector<HTMLDetailsElement>("details.dd[open]");
-    if (event.key !== "Escape" || !open) return;
-    open.open = false;
-    open.querySelector<HTMLElement>("summary")?.focus();
-  };
   const onClick = (event: MouseEvent) => {
-    if (!(event.target instanceof Element)) return;
-    closeMenus(event.target.closest("details.dd"));
-    const menu = event.target.closest<HTMLAnchorElement>(".dd .menu a");
-    if (menu) menu.closest("details")?.removeAttribute("open");
-    if (!event.target.closest('a[href="#story"]')) return;
+    if (!(event.target instanceof Element && event.target.closest('a[href="#story"]'))) return;
     const story = document.querySelector<HTMLElement>(".hero-pin");
     if (!story) return;
     event.preventDefault();
     scrollTo({ top: storyTop(story, 0), behavior: "smooth" });
   };
   document.addEventListener("click", onClick);
-  document.addEventListener("keydown", onKey);
-  return () => {
-    document.removeEventListener("click", onClick);
-    document.removeEventListener("keydown", onKey);
-  };
+  return () => document.removeEventListener("click", onClick);
 }
 
 /**
