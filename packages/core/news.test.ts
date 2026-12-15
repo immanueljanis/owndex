@@ -953,7 +953,7 @@ test("getNews merges the items of every report_news call, still at most 3, and l
 });
 
 test("the news docs do not call the web searches paid, because DeepSeek bills only the tokens of their results", () => {
-  for (const file of ["../../README.md", "./news.ts", "../../apps/api/routes/news.ts"]) {
+  for (const file of ["../../README.md", "../../TECHNICAL.md", "./news.ts", "../../apps/api/routes/news.ts"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /paid web search/i, file);
   }
 });
