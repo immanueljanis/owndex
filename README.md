@@ -97,11 +97,13 @@ Verified:
 - DeepSeek brand detection read 4 of 4 test images in 0.7 to 1.1 s: three drawn test images (a Coca-Cola can, a Starbucks cup, a plain wall) and one product photo.
 - CI builds and starts both Docker images and runs more than 1,000 tests with a real PostgreSQL on each pull request.
 - Every swap order, cap and limit lives in PostgreSQL.
-- The fee wallet pays the network fee. A sponsored order cost the fee wallet 802727 lamports in a mainnet simulation (see [How Solana is used](#how-solana-is-used)).
+- Before the first real swap, a sponsored order cost the fee wallet 802727 lamports in a mainnet simulation (see [How Solana is used](#how-solana-is-used)).
+- A buy and a sell ran on Solana mainnet on 2026-12-15, from a signed-in user wallet that held USDC and 0 SOL. Both transactions are signed by the user wallet and by the Owndex fee wallet, which paid every network fee. The user wallet's SOL balance did not change.
+  - Buy: 1 USDC for 0.00801697 NVDAx (NVIDIA xStock) through Jupiter. [Solscan](https://solscan.io/tx/37BNeHspvDmcM2q5itXW9rvmDor61HDyggjCFpWPYPLZv5n5APb5J53GsUQkXUtJYjRjpPQrzY6HEQZCN24HV9kr). The fee wallet spent 0.000800995 SOL, the network fee plus the rent of the new token account.
+  - Sell 100%: 0.00801697 NVDAx for 0.996539 USDC. [Solscan](https://solscan.io/tx/bQwd98Apbus8YsAnwz4PyLBnny74gspkY24SWvWaYZHkUT2Zo6uf5sMCmvnPrrcE2WvUfVZsohYet2vH3ijSUxe). The fee wallet spent 0.00001 SOL.
 
 Not verified yet:
 
-- No buy and no sell has run on mainnet. Buy and sell are built and wait for the first mainnet test.
 - The network calls of the Privy SDK after sign-in are not measured yet (see [Security](#security)).
 
 Each technical section below lists its known limits.
