@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BestPick, BestResult } from "@owndex/core/best.ts";
 import { brandAnswers, type BrandData } from "@owndex/core/brand.ts";
-import { bestOf, changesOf, easyOf, factsOf, ifBoughtOf, peopleOf, type Fact } from "./brand-view.ts";
+import { bestOf, changesOf, easyOf, factsOf, ifBoughtOf, peopleOf, RAIL_GAP, RAIL_TOP, railTop, type Fact } from "./brand-view.ts";
 
 const JUL_2025 = Date.UTC(2025, 6, 9);
 
@@ -200,4 +200,11 @@ test("facts leave out a fact with no data and keep the trade level, at 0 when no
   assert.equal(said(onlyOpen), "**$4.1M** is riding on open bets about where its price goes.");
   const onlyVolume = factsOf(answers({ people: { holders: null, holders7dAgo: null, perpsVolume24hUsd: 950, perpsOpenInterestUsd: null } })).find((f) => f.id === "traders")!;
   assert.equal(said(onlyVolume), "Today traders moved **$950.00** on bets about where its price goes.");
+});
+
+test("the laptop rail sticks under the top bar when it fits, else by its lower edge", () => {
+  assert.equal(railTop(900, 700), RAIL_TOP);
+  assert.equal(railTop(900, 900 - RAIL_TOP - RAIL_GAP), RAIL_TOP);
+  assert.equal(railTop(900, 900 - RAIL_TOP - RAIL_GAP + 1), RAIL_TOP - 1);
+  assert.equal(railTop(720, 900), 720 - 900 - RAIL_GAP);
 });

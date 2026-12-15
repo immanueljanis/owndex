@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import type { ApiError } from "../../../lib/api.ts";
+import { RAIL_TOP, railTop } from "../../../lib/brand-view.ts";
 import { checkAmount } from "../../../lib/order-view.ts";
 import { usd } from "../../../lib/format.ts";
 import { addScan } from "../../../lib/scans.ts";
@@ -92,12 +93,32 @@ function BuyBar({ brand }: { brand: BrandResponse }) {
   );
 }
 
+/** The sticky `top` of the laptop rail, measured again when the rail or the viewport changes height. See `railTop`. */
+function useRailTop(rail: RefObject<HTMLDivElement | null>): number {
+  const [top, setTop] = useState(RAIL_TOP);
+  useEffect(() => {
+    const el = rail.current;
+    if (!el) return;
+    const fit = () => setTop(railTop(window.innerHeight, el.offsetHeight));
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    window.addEventListener("resize", fit);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [rail]);
+  return top;
+}
+
 function Loaded({ brand }: { brand: BrandResponse }) {
   const wallet = useWallet();
   const [text, setText] = useState("5");
   const best = useBest(brand.id, brand.tradable, checkAmount(text, brand.order).usd);
   const profile = useProfile(brand.id);
   const { holding, reload, updating } = useHolding(wallet.address, brand.id);
+  const rail = useRef<HTMLDivElement>(null);
+  const top = useRailTop(rail);
   useEffect(() => {
     addScan({ id: brand.id, symbol: brand.symbol, name: brand.name, brand: brand.name });
   }, [brand.id, brand.symbol, brand.name]);
@@ -109,11 +130,13 @@ function Loaded({ brand }: { brand: BrandResponse }) {
       <div className="bp-main">
         <About brand={brand} best={best} profile={profile} />
         <News id={brand.id} name={brand.name} />
-        <AskBox id={brand.id} name={brand.name} />
       </div>
-      <BuyBar brand={brand} />
-      <div className="bp-side" id="own">
-        <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
+      <div className="bp-rail" ref={rail} style={{ top }}>
+        <AskBox id={brand.id} name={brand.name} />
+        <BuyBar brand={brand} />
+        <div className="bp-side" id="own">
+          <OrderPanel brand={brand} text={text} onText={setText} best={best} holding={holding} updating={updating} onTraded={reload} />
+        </div>
       </div>
     </div>
   );
@@ -122,8 +145,9 @@ function Loaded({ brand }: { brand: BrandResponse }) {
 /**
  * The page of one brand, read as company intelligence: the name and the price on the sky band, the one-year line in the
  * first card over the lower edge of the band, then what the company is and its figures in plain sentences, then the news
- * and the question box, so a person buys with understanding. The order panel sits beside them on a laptop, also over the
- * band, and at the end on a phone, where a bar keeps the buy action one tap away.
+ * and the question box, so a person buys with understanding. On a laptop the order panel and the question box share the
+ * right rail, which starts over the band and sticks as one unit. On a phone the rail has no box of its own: the question
+ * box follows the news and the order panel comes last, where a bar keeps the buy action one tap away.
  * It loads the brand, shows a skeleton, a not-found message or a retry message, and saves the brand to the scan history once it loads.
  */
 export function BrandView({ id }: { id: string }) {

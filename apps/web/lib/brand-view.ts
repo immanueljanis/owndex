@@ -91,6 +91,19 @@ export function peopleOf(name: string, people: BrandAnswers["people"]): PeopleAn
   return { holders: line, traders };
 }
 
+/** The sticky offset of the laptop rail under the top bar, and the space it keeps above the lower edge of the viewport, in px. */
+export const RAIL_TOP = 96;
+export const RAIL_GAP = 16;
+
+/**
+ * The sticky `top` of the laptop rail (the order panel and the question box) for a viewport and a rail height in px. A rail
+ * that fits under the top bar sticks there as one unit. A taller rail sticks by its lower edge, so its last part never goes
+ * out of reach and the rail never jumps when it grows, for example when an answer shows.
+ */
+export function railTop(viewportPx: number, railPx: number): number {
+  return Math.min(RAIL_TOP, viewportPx - railPx - RAIL_GAP);
+}
+
 /**
  * One plain sentence about the brand. `parts` alternates plain text and a figure: each odd index is a figure that the page
  * shows in bold. `meter` is the 0 to 3 level of the trade meter, on the sentence about buying and selling only.
