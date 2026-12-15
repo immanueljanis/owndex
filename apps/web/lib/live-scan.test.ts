@@ -18,6 +18,7 @@ import {
   shouldSend,
   underCap,
 } from "./live-scan.ts";
+import { THUMBS } from "./live-scan.fixture.ts";
 
 const KO: DetectedBrand = {
   brand: "Coca-Cola",
@@ -76,6 +77,13 @@ test("shouldSend needs a steady camera and a changed scene, and sends the first 
   assert.equal(shouldSend(can, noisy, can), false, "same scene with sensor noise");
   assert.equal(shouldSend(wall, wall, can), true, "new scene");
   assert.ok(sceneDiff(can, noisy) < STEADY && sceneDiff(wall, can) > CHANGE);
+});
+
+test("shouldSend sends a steady new scene, but not again when the hand drifts by 2 percent of the view", () => {
+  const [shelf, tremor, drift, can] = [THUMBS.shelf, THUMBS.shelfTremor, THUMBS.shelfDrift, THUMBS.can].map((b) => Uint8Array.from(Buffer.from(b, "base64")));
+  assert.equal(shouldSend(shelf, tremor, null), true, "a hand tremor is steady");
+  assert.equal(shouldSend(drift, drift, shelf), false, "a small drift is the same scene");
+  assert.equal(shouldSend(can, can, shelf), true, "another scene");
 });
 
 test("underCap allows 12 sends in any 60 seconds", () => {

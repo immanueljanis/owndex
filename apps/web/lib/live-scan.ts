@@ -16,9 +16,10 @@ export const THUMB: Size = { width: 32, height: 24 };
 /**
  * Scene thresholds, as the mean difference per pixel from 0 to 1 after each thumbnail loses its mean brightness, so an
  * exposure change alone is no change. A scene changed above `CHANGE`; the camera is steady below `STEADY`. These are
- * calibration values: raise `CHANGE` if a still scene sends again, lower it if a new brand does not send.
+ * calibration values: raise `CHANGE` if a still scene sends again, lower it if a new brand does not send. In Chrome, a
+ * textured scene that a hand moves by 2 percent of the view differs by about 0.1, and another scene by 0.14 to 0.3.
  */
-export const CHANGE = 0.08;
+export const CHANGE = 0.12;
 export const STEADY = 0.035;
 
 const MIN_FLOAT_CONFIDENCE = 0.5;
