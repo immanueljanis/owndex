@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { frameBase64 } from "./photo.ts";
 import { cameraFailure } from "./scan.ts";
 
 export type CameraState = "off" | "asking" | "on" | "denied" | "none" | "insecure";
@@ -7,7 +6,6 @@ export type CameraState = "off" | "asking" | "on" | "denied" | "none" | "insecur
 /**
  * The rear camera of the phone. `videoRef` goes on a `<video>` that stays in the page while the camera may be on.
  * `start` asks for access and `stop` frees the camera. `resume` starts again only when the camera was on before.
- * `capture` returns the current frame as base64 JPEG.
  * The camera stops on unmount. An access answer that comes after `stop` or after unmount is stopped at once.
  */
 export function useCamera() {
@@ -58,8 +56,6 @@ export function useCamera() {
     if (wasOn.current) void start();
   }, [start]);
 
-  const capture = useCallback((): string | null => (videoRef.current ? frameBase64(videoRef.current) : null), []);
-
   useEffect(() => {
     const video = videoRef.current;
     if (state === "on" && video && streamRef.current && video.srcObject !== streamRef.current) video.srcObject = streamRef.current;
@@ -73,5 +69,5 @@ export function useCamera() {
     };
   }, [release]);
 
-  return { videoRef, state, start, stop, resume, capture };
+  return { videoRef, state, start, stop, resume };
 }

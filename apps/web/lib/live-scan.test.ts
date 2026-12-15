@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { DetectedBrand, DetectResponse } from "@owndex/core/detect.ts";
+import {
+  CHANGE,
+  MAX_SENDS_PER_MINUTE,
+  STEADY,
+  brandsOf,
+  chipPlaces,
+  coverBox,
+  floats,
+  labelLine,
+  labelName,
+  labelParts,
+  mergeLabels,
+  pauseFor,
+  sceneDiff,
+  shouldSend,
+  underCap,
+} from "./live-scan.ts";
+
+const KO: DetectedBrand = {
+  brand: "Coca-Cola",
+  parentCompany: "The Coca-Cola Company",
+  ticker: "KO",
+  product: "Coca-Cola can",
+  via: "logo",
+  item: "330 ml can of Coca-Cola",
+  itemPriceUsd: 1.5,
+  confidence: 0.9,
+  box: { x: 0.1, y: 0.3, width: 0.3, height: 0.5 },
+  match: { id: "coca-cola", name: "Coca-Cola", symbol: "KO" },
+  tradable: true,
+  priceUsd: 61.25,
+  kind: "buyable",
+  ownedBy: null,
+};
+const AAPL: DetectedBrand = {
+  ...KO,
+  brand: "Apple",
+  parentCompany: "Apple Inc.",
+  ticker: "AAPL",
+  product: "iPhone",
+  via: "product",
+  confidence: 0.7,
+  box: { x: 0.6, y: 0.3, width: 0.2, height: 0.4 },
+  match: { id: "apple", name: "Apple", symbol: "AAPL" },
+  priceUsd: 190.1,
+};
+
+function thumb(fill: (i: number) => number, length = 32 * 24): Uint8Array {
+  return Uint8Array.from({ length }, (_, i) => fill(i));
+}
+
+test("sceneDiff is 0 for the same picture and ignores a change of brightness alone", () => {
+  const scene = thumb((i) => (i * 37) % 200);
+  assert.equal(sceneDiff(scene, scene), 0);
+  assert.equal(sceneDiff(scene, thumb((i) => ((i * 37) % 200) + 40)), 0);
+});
+
+test("sceneDiff is large for another picture and 1 for thumbnails of different sizes", () => {
+  const left = thumb((i) => (i % 32 < 16 ? 220 : 20));
+  const right = thumb((i) => (i % 32 < 16 ? 20 : 220));
+  assert.ok(sceneDiff(left, right) > 0.7);
+  assert.equal(sceneDiff(left, thumb(() => 0, 10)), 1);
+  assert.equal(sceneDiff(new Uint8Array(), new Uint8Array()), 1);
+});
+
+test("shouldSend needs a steady camera and a changed scene, and sends the first steady look", () => {
+  const can = thumb((i) => (i % 32 < 16 ? 200 : 40));
+  const shake = thumb((i) => ((i + 3) % 32 < 16 ? 200 : 40));
+  const wall = thumb(() => 120);
+  const noisy = thumb((i) => (i % 32 < 16 ? 200 : 40) + (i % 2 ? 2 : -2));
+  assert.equal(shouldSend(can, can, null), true, "first look");
+  assert.equal(shouldSend(can, shake, null), false, "camera moves");
+  assert.equal(shouldSend(can, noisy, can), false, "same scene with sensor noise");
+  assert.equal(shouldSend(wall, wall, can), true, "new scene");
+  assert.ok(sceneDiff(can, noisy) < STEADY && sceneDiff(wall, can) > CHANGE);
+});
+
+test("underCap allows 12 sends in any 60 seconds", () => {
+  const now = 1_000_000;
+  const full = Array.from({ length: MAX_SENDS_PER_MINUTE }, (_, i) => now - 59_000 + i * 1000);
+  assert.equal(MAX_SENDS_PER_MINUTE, 12);
+  assert.equal(underCap(full.slice(1), now), true);
+  assert.equal(underCap(full, now), false);
+  assert.equal(underCap(full, now + 1001), true, "the oldest send leaves the window");
+  assert.equal(underCap([], now), true);
+});
+
+test("brandsOf reads the list, and an older answer without it gives its one brand or none", () => {
+  const answer = { ...KO, brands: [KO, AAPL], attribution: "Data by CoinGecko API" } as DetectResponse;
+  assert.deepEqual(brandsOf(answer), [KO, AAPL]);
+  const old = { ...KO, attribution: "Data by CoinGecko API" } as unknown as DetectResponse;
+  assert.deepEqual(brandsOf(old), [old]);
+  assert.deepEqual(brandsOf({ ...old, kind: "unknown" }), []);
+});
+
+test("labelName shows the product with the brand, unless the product already names the brand", () => {
+  assert.equal(labelName(AAPL), "iPhone · Apple");
+  assert.equal(labelName(KO), "Coca-Cola");
+  assert.equal(labelName({ ...KO, product: null }), "Coca-Cola");
+  assert.equal(labelName({ ...AAPL, product: "PlayStation controller", brand: "Sony" }), "PlayStation controller · Sony");
+  assert.equal(labelName({ ...AAPL, product: "PlayStation controller", brand: "PlayStation" }), "PlayStation");
+  assert.equal(labelName({ ...KO, brand: null, product: null }), "The Coca-Cola Company");
+  assert.equal(labelName({ ...KO, brand: null, parentCompany: null, product: null }), "KO");
+  assert.deepEqual(labelParts(AAPL), { product: "iPhone", name: "Apple" });
+  assert.deepEqual(labelParts(KO), { product: null, name: "Coca-Cola" });
+});
+
+test("labelLine gives the price, the Solana state, no stock, or not sure", () => {
+  assert.equal(labelLine(AAPL), "AAPL $190.10");
+  assert.equal(labelLine({ ...KO, priceUsd: null }), "KO");
+  assert.equal(labelLine({ ...KO, kind: "not-buyable", tradable: false }), "KO · Not on Solana yet");
+  assert.equal(labelLine({ ...KO, match: null, kind: "no-stock", ownedBy: null }), "No stock");
+  assert.equal(labelLine({ ...KO, brand: "Instagram", match: null, kind: "no-stock", ownedBy: "Meta" }), "Meta · No stock");
+  assert.equal(labelLine({ ...KO, confidence: 0.49, match: null, kind: "no-stock" }), "Not sure yet");
+});
+
+test("floats needs a box and a confidence of at least 0.5", () => {
+  assert.equal(floats(KO), true);
+  assert.equal(floats({ ...KO, confidence: 0.5 }), true);
+  assert.equal(floats({ ...KO, confidence: 0.49 }), false);
+  assert.equal(floats({ ...KO, box: null }), false);
+});
+
+test("coverBox maps a box through the crop of object-fit cover", () => {
+  const box = { x: 0.25, y: 0.25, width: 0.5, height: 0.5 };
+  assert.deepEqual(coverBox(box, { width: 640, height: 480 }, { width: 320, height: 240 }), { left: 25, top: 25, width: 50, height: 50 });
+  const tall = coverBox(box, { width: 400, height: 400 }, { width: 300, height: 400 });
+  assert.ok(tall);
+  assert.deepEqual([tall.left, tall.top, tall.height].map((n) => Math.round(n * 100) / 100), [16.67, 25, 50]);
+  assert.equal(Math.round(tall.width * 100) / 100, 66.67);
+});
+
+test("coverBox cuts a box to the view and drops one that the crop hides", () => {
+  const view = { width: 300, height: 400 };
+  const video = { width: 400, height: 400 };
+  const edge = coverBox({ x: 0, y: 0.1, width: 0.3, height: 0.2 }, video, view);
+  assert.ok(edge);
+  assert.equal(edge.left, 0);
+  assert.equal(Math.round(edge.width * 100) / 100, 23.33);
+  assert.equal(coverBox({ x: 0, y: 0.1, width: 0.12, height: 0.2 }, video, view), null);
+  assert.equal(coverBox({ x: 0, y: 0, width: 1, height: 1 }, { width: 0, height: 0 }, view), null);
+  assert.equal(coverBox({ x: 0, y: 0, width: 1, height: 1 }, video, { width: 0, height: 400 }), null);
+});
+
+test("chipPlaces puts a chip above its box, inside it near the top, and on the right for a box on the right", () => {
+  const view = { width: 400, height: 520 };
+  assert.deepEqual(chipPlaces([{ left: 10, top: 20, width: 20, height: 20 }], view), [{ at: "above", right: false }]);
+  assert.deepEqual(chipPlaces([{ left: 60, top: 19.9, width: 20, height: 20 }], view), [{ at: "inside", right: true }]);
+  assert.deepEqual(chipPlaces([], view), []);
+});
+
+test("chipPlaces moves a chip below its box when it would cover an earlier chip, if below fits", () => {
+  const view = { width: 358, height: 477 };
+  const can = { left: 14, top: 21.6, width: 34, height: 58 };
+  const logo = { left: 67, top: 42, width: 12, height: 14 };
+  assert.deepEqual(chipPlaces([can, logo], view), [
+    { at: "inside", right: false },
+    { at: "below", right: true },
+  ]);
+  const lowCan = { ...can, top: 60, height: 30 };
+  const low = { ...logo, top: 62, height: 30 };
+  assert.deepEqual(chipPlaces([lowCan, low], view)[1], { at: "above", right: true }, "below does not fit");
+  const far = { left: 70, top: 75, width: 20, height: 10 };
+  assert.deepEqual(chipPlaces([can, far], view)[1], { at: "above", right: true }, "no overlap");
+});
+
+test("mergeLabels keeps the order of the answer and marks a missing brand as leaving", () => {
+  const first = mergeLabels([], [KO, AAPL]);
+  assert.deepEqual(first.map((l) => [l.key, l.leaving]), [["coca-cola", false], ["apple", false]]);
+  const second = mergeLabels(first, [{ ...AAPL, priceUsd: 191 }]);
+  assert.deepEqual(second.map((l) => [l.key, l.leaving]), [["apple", false], ["coca-cola", true]]);
+  assert.equal(second[0].brand.priceUsd, 191);
+  const third = mergeLabels(second, [KO]);
+  assert.deepEqual(third.map((l) => [l.key, l.leaving]), [["coca-cola", false], ["apple", true]]);
+  assert.deepEqual(mergeLabels(third, []).map((l) => l.leaving), [true, true]);
+});
+
+test("mergeLabels gives a second brand of the same stock its own key, and keys a brand without a stock by name", () => {
+  const sprite = { ...KO, brand: "Sprite", product: "Sprite bottle" };
+  const fizzo = { ...KO, brand: "Fizzo", match: null, kind: "no-stock" as const };
+  assert.deepEqual(mergeLabels([], [KO, sprite, fizzo]).map((l) => l.key), ["coca-cola", "coca-cola#1", "fizzo"]);
+});
+
+test("pauseFor pauses only for the errors that the next frame would repeat", () => {
+  assert.equal(pauseFor("RATE_LIMITED"), "RATE_LIMITED");
+  assert.equal(pauseFor("BUSY"), "BUSY");
+  assert.equal(pauseFor("CONFIG_MISSING"), "CONFIG_MISSING");
+  assert.equal(pauseFor("UPSTREAM_ERROR"), null);
+  assert.equal(pauseFor("NETWORK"), null);
+});

@@ -25,7 +25,7 @@ const FLOATS: (Float & { key: BrandKey })[] = [
 /**
  * The card of one bubble. A brand with a pool on Solana gets a link to its page to own it from $1.
  * A brand with no pool says it is not for sale yet. A brand with no numbers says so and shows no CoinGecko credit.
- * Every card links to the five answers of the brand.
+ * Every card links to the page of the brand.
  */
 function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard | null; id: string }) {
   const href = brandHref(BRAND[f.key]);
@@ -35,7 +35,7 @@ function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard |
         <span className="fc-n">{f.short}</span>
         <p className="fc-msg">Prices are not loading right now.</p>
         <a className="fc-alt" href={href}>
-          Read its five answers
+          See the company
         </a>
       </div>
     );
@@ -62,7 +62,7 @@ function Card({ f, card, id }: { f: Float & { key: BrandKey }; card: BrandCard |
         <>
           <p className="fc-msg">Not for sale on Owndex yet.</p>
           <a className="fc-alt" href={href}>
-            Read its five answers
+            See the company
           </a>
         </>
       ) : (

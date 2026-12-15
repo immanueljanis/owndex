@@ -36,7 +36,7 @@ export function Footer() {
           <div>
             <h4>Learn</h4>
             <a href="#how">How it works</a>
-            <a href="#answers">The 5 answers</a>
+            <a href="#answers">Know the company</a>
           </div>
         </nav>
       </div>

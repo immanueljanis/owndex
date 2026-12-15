@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { clearCache } from "./cache.ts";
 import { clearRateLimits } from "./rate-limit.ts";
 import { loadRwaList, type RwaEntry } from "./rwa.ts";
-import { DETECT_BODY_BYTES, detectBrand, handleDetect, ownerOf, type Detection } from "./detect.ts";
+import { DETECT_BODY_BYTES, detectBrand, handleDetect, ownerOf, type DetectedBrand, type Detection } from "./detect.ts";
 import { POST } from "../../apps/api/routes/detect.ts";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d", "hex").toString("base64");
@@ -16,12 +16,37 @@ const KO_ANSWER = {
   brand: "Coca-Cola",
   parentCompany: "The Coca-Cola Company",
   ticker: "KO",
+  product: "Coca-Cola can",
+  via: "logo" as const,
   item: "330 ml can of Coca-Cola",
   itemPriceUsd: 1.5,
   confidence: 0.9,
+  box: { x: 0.1, y: 0.2, width: 0.3, height: 0.5 },
 };
-const EMPTY: Detection = { brand: null, parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0 };
+const AAPL_ANSWER = {
+  brand: "Apple",
+  parentCompany: "Apple Inc.",
+  ticker: "AAPL",
+  product: "iPhone",
+  via: "product" as const,
+  item: "iPhone",
+  itemPriceUsd: null,
+  confidence: 0.6,
+  box: { x: 0.6, y: 0.1, width: 0.25, height: 0.25 },
+};
+const EMPTY: Detection = {
+  brand: null,
+  parentCompany: null,
+  ticker: null,
+  product: null,
+  via: null,
+  item: null,
+  itemPriceUsd: null,
+  confidence: 0,
+  box: null,
+};
 const KO: Detection = KO_ANSWER;
+const AAPL: Detection = AAPL_ANSWER;
 const rwaList = readFileSync(new URL("./__fixtures__/rwas-list.json", import.meta.url), "utf8");
 const saved = {
   COINGECKO_API_KEY: process.env.COINGECKO_API_KEY,
@@ -69,10 +94,15 @@ function report(input: unknown, name = "report_detection") {
 }
 
 /**
- * A forced tool answer: a text block, then the `report_detection` call with `value` as its input.
+ * A forced tool answer: a text block, then the `report_detection` call with `{ brands: items }` as its input.
  */
+function answerList(items: unknown[]) {
+  return message("tool_use", [{ type: "text", text: "The photo shows a can." }, report({ brands: items })]);
+}
+
+/** A forced tool answer with one item in its `brands` list. */
 function answer(value: unknown) {
-  return message("tool_use", [{ type: "text", text: "The photo shows a can." }, report(value)]);
+  return answerList([value]);
 }
 
 function fakeClient(reply: unknown | (() => Promise<unknown>)) {
@@ -90,9 +120,9 @@ function fakeClient(reply: unknown | (() => Promise<unknown>)) {
 
 const PNG_IMAGE = { base64: PNG, mediaType: "image/png" } as const;
 
-test("detectBrand forces the report_detection tool and returns its input", async () => {
-  const { client, calls } = fakeClient(answer(KO_ANSWER));
-  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO);
+test("detectBrand forces the report_detection tool and returns its list", async () => {
+  const { client, calls } = fakeClient(answerList([KO_ANSWER, AAPL_ANSWER]));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [KO, AAPL]);
   assert.equal(calls.length, 1);
   const params = calls[0];
   assert.equal(params.model, "deepseek-flash");
@@ -107,12 +137,23 @@ test("detectBrand forces the report_detection tool and returns its input", async
   assert.deepEqual(Object.keys(tool).sort(), ["description", "input_schema", "name"]);
   assert.equal(tool.name, "report_detection");
   assert.equal(tool.input_schema.type, "object");
-  assert.deepEqual(tool.input_schema.required, ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
-  assert.deepEqual(Object.keys(tool.input_schema.properties), ["brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence"]);
+  assert.deepEqual(tool.input_schema.required, ["brands"]);
+  assert.deepEqual(Object.keys(tool.input_schema.properties), ["brands"]);
   assert.equal(tool.input_schema.additionalProperties, false);
-  assert.match(params.system, /^You identify the brand of a consumer product in a photo/);
+  const { brands } = tool.input_schema.properties;
+  assert.equal(brands.type, "array");
+  assert.equal(brands.maxItems, 3);
+  const fields = ["product", "via", "brand", "parentCompany", "ticker", "item", "itemPriceUsd", "confidence", "box"];
+  assert.deepEqual(brands.items.required, fields);
+  assert.deepEqual(Object.keys(brands.items.properties), fields);
+  assert.equal(brands.items.additionalProperties, false);
+  assert.deepEqual(brands.items.properties.box.anyOf[0].required, ["x", "y", "width", "height"]);
+  assert.deepEqual(brands.items.properties.via.anyOf[0].enum, ["logo", "product", "text"]);
+  assert.match(params.system, /^You identify the brands of consumer products in a photo/);
+  assert.match(params.system, /When no logo shows, name the brand from the product\. For example an iPhone or AirPods mean Apple/);
+  assert.match(params.system, /when only the product shape gives the brand, give a lower confidence/);
   assert.deepEqual(params.messages[0].content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: PNG } });
-  assert.deepEqual(params.messages[0].content[1], { type: "text", text: "Which brand does this photo show?" });
+  assert.deepEqual(params.messages[0].content[1], { type: "text", text: "Which brands does this photo show?" });
 });
 
 test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async () => {
@@ -123,29 +164,30 @@ test("detectBrand uses DETECT_MODEL, and a model in deps wins over it", async ()
   assert.deepEqual(calls.map((c) => c.model), ["test-vision-model", "deepseek-flash"]);
 });
 
-test("detectBrand returns nulls on a refusal", async (t) => {
+test("detectBrand returns an empty list on a refusal", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const { client } = fakeClient(message("refusal", []));
-  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY);
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), []);
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: no usable answer, stop_reason refusal"]]);
 });
 
-test("detectBrand returns nulls and logs only the stop reason for an answer it cannot use", async (t) => {
+test("detectBrand returns an empty list and logs only the stop reason for an answer it cannot use", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
+  const brands = [{ ...KO_ANSWER, brand: secret }];
   const replies = [
     message("end_turn", [{ type: "text", text: `not json ${secret}` }]),
     message("end_turn", []),
-    message("max_tokens", [report({ ...KO_ANSWER, brand: secret })]),
-    message("refusal", [report({ ...KO_ANSWER, brand: secret })]),
-    message("end_turn", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
-    message("tool_use", [{ type: "text", text: JSON.stringify({ ...KO_ANSWER, brand: secret }) }]),
+    message("max_tokens", [report({ brands })]),
+    message("refusal", [report({ brands })]),
+    message("end_turn", [{ type: "text", text: JSON.stringify({ brands }) }]),
+    message("tool_use", [{ type: "text", text: JSON.stringify({ brands }) }]),
     message("tool_use", []),
-    message("tool_use", [report({ ...KO_ANSWER, brand: secret }, "other_tool")]),
+    message("tool_use", [report({ brands }, "other_tool")]),
   ];
   for (const reply of replies) {
     const { client } = fakeClient(reply);
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(reply));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], JSON.stringify(reply));
   }
   assert.equal(log.mock.calls[2].arguments[0], "detect: no usable answer, stop_reason max_tokens");
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), replies.map((r) => [`detect: no usable answer, stop_reason ${r.stop_reason}`]));
@@ -155,13 +197,13 @@ test("detectBrand returns nulls and logs only the stop reason for an answer it c
 test("detectBrand reads a report_detection block whatever the stop reason, except refusal and max_tokens", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   for (const stop of ["tool_use", "end_turn", "stop_sequence", "pause_turn"]) {
-    const { client } = fakeClient(message(stop, [{ type: "text", text: "A can." }, report(KO_ANSWER)]));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), KO, stop);
+    const { client } = fakeClient(message(stop, [{ type: "text", text: "A can." }, report({ brands: [KO_ANSWER] })]));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [KO], stop);
   }
   assert.equal(log.mock.callCount(), 0);
 });
 
-test("detectBrand refuses an input that is not an object or has no finite confidence, and logs the reason only", async (t) => {
+test("detectBrand refuses an item that is not an object or has no finite confidence, and logs the reason only", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const secret = "SECRET-PHOTO-TEXT";
   const cases: Array<[unknown, string]> = [
@@ -170,17 +212,130 @@ test("detectBrand refuses an input that is not an object or has no finite confid
     [{ ...KO_ANSWER, confidence: " ", brand: secret }, "confidence is not a finite number"],
     [{ ...KO_ANSWER, confidence: Infinity, brand: secret }, "confidence is not a finite number"],
     [{ ...KO_ANSWER, confidence: [0.9], brand: secret }, "confidence is not a finite number"],
-    [[secret], "input is not an object"],
-    [null, "input is not an object"],
-    [secret, "input is not an object"],
-    [JSON.stringify({ ...KO_ANSWER, brand: secret }), "input is not an object"],
+    [[secret], "item is not an object"],
+    [null, "item is not an object"],
+    [secret, "item is not an object"],
+    [JSON.stringify({ ...KO_ANSWER, brand: secret }), "item is not an object"],
   ];
   for (const [input] of cases) {
     const { client } = fakeClient(answer(input));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], JSON.stringify(input));
   }
   assert.deepEqual(log.mock.calls.map((c) => c.arguments), cases.map(([, reason]) => [`detect: answer refused, ${reason}`]));
   for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("detectBrand refuses an input that is not an object or has no brands list, and logs the reason only", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const secret = "SECRET-PHOTO-TEXT";
+  const cases: Array<[unknown, string]> = [
+    [secret, "input is not an object"],
+    [null, "input is not an object"],
+    [[{ ...KO_ANSWER, brand: secret }], "input is not an object"],
+    [{ ...KO_ANSWER, brand: secret }, "brands is not a list"],
+    [{ brands: { ...KO_ANSWER, brand: secret } }, "brands is not a list"],
+    [{ brands: JSON.stringify([{ ...KO_ANSWER, brand: secret }]) }, "brands is not a list"],
+  ];
+  for (const [input] of cases) {
+    const { client } = fakeClient(message("tool_use", [report(input)]));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], JSON.stringify(input));
+  }
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), cases.map(([, reason]) => [`detect: answer refused, ${reason}`]));
+  for (const call of log.mock.calls) assert.doesNotMatch(JSON.stringify(call.arguments), new RegExp(secret));
+});
+
+test("detectBrand keeps an item without a box, with box null", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { box: _box, ...noBox } = KO_ANSWER;
+  for (const item of [noBox, { ...KO_ANSWER, box: null }]) {
+    const { client } = fakeClient(answer(item));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, box: null }], JSON.stringify(item));
+  }
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("detectBrand reads product and via field by field: bad text and an unknown via become null", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const { product: _product, ...noProduct } = AAPL_ANSWER;
+  const { via: _via, ...noVia } = AAPL_ANSWER;
+  const cases: Array<[unknown, Partial<Detection>]> = [
+    [noProduct, { product: null }],
+    [{ ...AAPL_ANSWER, product: 5 }, { product: null }],
+    [{ ...AAPL_ANSWER, product: ["iPhone"] }, { product: null }],
+    [{ ...AAPL_ANSWER, product: " ​ " }, { product: null }],
+    [{ ...AAPL_ANSWER, product: `  i​Phone\n${"x".repeat(120)}` }, { product: `iPhone ${"x".repeat(93)}` }],
+    [noVia, { via: null }],
+    [{ ...AAPL_ANSWER, via: null }, { via: null }],
+    [{ ...AAPL_ANSWER, via: "shape" }, { via: null }],
+    [{ ...AAPL_ANSWER, via: "logo or product" }, { via: null }],
+    [{ ...AAPL_ANSWER, via: 1 }, { via: null }],
+    [{ ...AAPL_ANSWER, via: ["product"] }, { via: null }],
+    [{ ...AAPL_ANSWER, via: " Product " }, { via: "product" }],
+    [{ ...AAPL_ANSWER, via: "TEXT" }, { via: "text" }],
+    [{ ...AAPL_ANSWER, via: "logo" }, { via: "logo" }],
+  ];
+  for (const [input, change] of cases) {
+    const { client } = fakeClient(answer(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...AAPL, ...change }], JSON.stringify(input));
+  }
+  const productOnly = { ...EMPTY, product: "iPhone", via: "product", confidence: 0.4 };
+  const { client } = fakeClient(answer(productOnly));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], "a product without a brand names no brand");
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("detectBrand turns a box that does not parse or lies outside 0..1 into null, and keeps the item", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const bad: unknown[] = [
+    "0.1,0.2,0.3,0.5",
+    [0.1, 0.2, 0.3, 0.5],
+    { x: 0.1, y: 0.2, width: 0.3 },
+    { x: "0.1", y: 0.2, width: 0.3, height: 0.5 },
+    { x: NaN, y: 0.2, width: 0.3, height: 0.5 },
+    { x: 0.1, y: Infinity, width: 0.3, height: 0.5 },
+    { x: -0.01, y: 0.2, width: 0.3, height: 0.5 },
+    { x: 0.1, y: -0.2, width: 0.3, height: 0.5 },
+    { x: 0.1, y: 0.2, width: 0, height: 0.5 },
+    { x: 0.1, y: 0.2, width: 0.3, height: -0.5 },
+    { x: 0.8, y: 0.2, width: 0.3, height: 0.5 },
+    { x: 0.1, y: 0.6, width: 0.3, height: 0.5 },
+    { x: 120, y: 200, width: 300, height: 500 },
+  ];
+  for (const box of bad) {
+    const { client } = fakeClient(answer({ ...KO_ANSWER, box }));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, box: null }], JSON.stringify(box));
+  }
+  const edge = { x: 0, y: 0, width: 1, height: 1 };
+  const { client } = fakeClient(answer({ ...KO_ANSWER, box: { ...edge, extra: "ignored" } }));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, box: edge }]);
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test("detectBrand keeps the first 3 brands in the order of the model", async () => {
+  const items = ["Coca-Cola", "Apple", "Nike", "Starbucks", "Tesla"].map((brand) => ({ ...KO_ANSWER, brand }));
+  const { client } = fakeClient(answerList(items));
+  assert.deepEqual((await detectBrand(PNG_IMAGE, { client })).map((d) => d.brand), ["Coca-Cola", "Apple", "Nike"]);
+});
+
+test("detectBrand keeps one item per brand, the first one, before it counts to 3", async () => {
+  const items = [
+    { ...KO_ANSWER, box: null },
+    { ...KO_ANSWER, brand: "coca cola", confidence: 1 },
+    AAPL_ANSWER,
+    { ...KO_ANSWER, brand: " COCA-COLA​ " },
+    { ...AAPL_ANSWER, brand: null, parentCompany: "Apple" },
+    { ...KO_ANSWER, brand: "Nike", ticker: "NKE" },
+  ];
+  const { client } = fakeClient(answerList(items));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, box: null }, AAPL, { ...KO, brand: "Nike", ticker: "NKE" }]);
+});
+
+test("detectBrand skips refused items and items without a brand, and keeps the rest", async (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const items = [null, { ...KO_ANSWER, brand: null, parentCompany: null, ticker: null }, { ...KO_ANSWER, confidence: "high" }, AAPL_ANSWER];
+  const { client } = fakeClient(answerList(items));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [AAPL]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments), [["detect: answer refused, item is not an object"], ["detect: answer refused, confidence is not a finite number"]]);
 });
 
 test("detectBrand turns a missing or wrongly typed field into null, field by field, and reads a numeric confidence string", async (t) => {
@@ -202,7 +357,7 @@ test("detectBrand turns a missing or wrongly typed field into null, field by fie
   ];
   for (const [input, change] of cases) {
     const { client } = fakeClient(answer(input));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), { ...KO, ...change }, JSON.stringify(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, ...change }], JSON.stringify(input));
   }
   assert.equal(log.mock.callCount(), 0);
 });
@@ -219,7 +374,7 @@ test("detectBrand clamps the confidence, cuts long text and drops a bad price", 
   ];
   for (const [reply, change] of cases) {
     const { client } = fakeClient(answer(reply));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), { ...KO, ...change }, JSON.stringify(change));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [{ ...KO, ...change }], JSON.stringify(change));
   }
 });
 
@@ -228,7 +383,7 @@ test("detectBrand removes invisible and line break characters and cuts text by c
   const { client } = fakeClient(
     answer({ ...KO_ANSWER, brand: "\u202eCoca\u200b-Cola\u2028", parentCompany: "\u200e\u2029\u0000", item: `${cut}tail`, ticker: "K\u2066O\u00ad" }),
   );
-  const detection = await detectBrand(PNG_IMAGE, { client });
+  const [detection] = await detectBrand(PNG_IMAGE, { client });
   assert.deepEqual(detection, { ...KO, brand: "Coca-Cola", parentCompany: null, item: cut, ticker: "KO" });
   assert.ok(detection.item?.isWellFormed());
 });
@@ -255,10 +410,6 @@ test("detectBrand without AI_API_KEY throws CONFIG_MISSING before any request", 
   await assert.rejects(detectBrand(PNG_IMAGE), { code: "CONFIG_MISSING" });
 });
 
-/**
- * Fakes for handleDetect. It also sets a placeholder AI_API_KEY, because handleDetect checks the key before the
- * budget; the fake `detect` never sends a request, and beforeEach removes the key again.
- */
 /**
  * Starts a local HTTP server in place of the DeepSeek API and points the real SDK client at it through AI_BASE_URL.
  * Every request gets a 500 that allows a fast retry (`retry-after-ms: 1`), so a client that retries shows it in `requests`.
@@ -306,6 +457,7 @@ test("detectBrand sends the forced tool without a type field through the real SD
   assert.deepEqual(body.output_config, { effort: "low" });
   assert.deepEqual(body.tool_choice, { type: "tool", name: "report_detection" });
   assert.deepEqual(Object.keys(body.tools[0]).sort(), ["description", "input_schema", "name"]);
+  assert.equal(body.tools[0].input_schema.properties.brands.items.properties.box.anyOf.length, 2);
 });
 
 test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is debug", async (t) => {
@@ -318,9 +470,14 @@ test("detectBrand keeps the SDK at log level warn even when ANTHROPIC_LOG is deb
   assert.deepEqual(lines, ['["detect: request failed, status 500"]']);
 });
 
+/**
+ * Fakes for handleDetect. `detections` is what the fake `detect` gives: one detection stands for a list of one.
+ * It also sets a placeholder AI_API_KEY, because handleDetect checks the key before the budget; the fake `detect`
+ * never sends a request, and beforeEach removes the key again.
+ */
 function handleDeps(
-  detection: Detection,
-  brand: () => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
+  detections: Detection | Detection[],
+  brand: (id: string) => Promise<{ tradable: boolean; usd: number | null }> = async () => ({ tradable: true, usd: 61.25 }),
   list: () => Promise<RwaEntry[]> = () => loadRwaList({ fetch: async () => new Response(rwaList) }),
 ) {
   process.env.AI_API_KEY = "test-ai-key";
@@ -328,7 +485,7 @@ function handleDeps(
   const deps = {
     detect: async () => {
       calls.detect++;
-      return detection;
+      return Array.isArray(detections) ? detections : [detections];
     },
     loadRwaList: async () => {
       calls.list++;
@@ -336,7 +493,7 @@ function handleDeps(
     },
     getBrand: async (id: string) => {
       calls.brand.push(id);
-      const { tradable, usd } = await brand();
+      const { tradable, usd } = await brand(id);
       return { tradable, price: { usd, change24hPct: null, change7dPct: null, change1yPct: null } };
     },
   };
@@ -345,6 +502,11 @@ function handleDeps(
 
 function body(base64: string, mediaType = "image/png"): unknown {
   return { image: { base64, mediaType } };
+}
+
+/** The detect body for one brand: the brand at the top level and as the only item of `brands`. */
+function oneBrand(brand: DetectedBrand) {
+  return { ...brand, brands: [brand], attribution: "Data by CoinGecko API" };
 }
 
 test("handleDetect rejects an oversized image", async () => {
@@ -402,13 +564,15 @@ test("handleDetect spends the ai budget after validation and before the model ca
   assert.equal(calls.detect, 1);
 });
 
-test("detectBrand gives the empty detection and logs nothing for an answer without a brand, parent company or ticker", async (t) => {
+test("detectBrand gives an empty list and logs nothing for an answer without a brand, parent company or ticker", async (t) => {
   const log = t.mock.method(console, "error", () => {});
   const inputs = [EMPTY, { ...KO_ANSWER, brand: null, parentCompany: " \n", ticker: 5, item: "Cup" }, { item: "Cup", itemPriceUsd: 2, confidence: 0.9 }];
   for (const input of inputs) {
     const { client } = fakeClient(answer(input));
-    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), EMPTY, JSON.stringify(input));
+    assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), [], JSON.stringify(input));
   }
+  const { client } = fakeClient(answerList([]));
+  assert.deepEqual(await detectBrand(PNG_IMAGE, { client }), []);
   assert.equal(log.mock.callCount(), 0);
 });
 
@@ -447,15 +611,17 @@ test("handleDetect keeps a paid detection when the brand match fails", async (t)
   ];
   for (const list of failures) {
     const { calls, deps } = handleDeps(KO, undefined, list);
-    assert.deepEqual(await handleDetect(body(PNG), deps), {
-      ...KO,
-      match: null,
-      tradable: null,
-      priceUsd: null,
-      kind: "no-stock",
-      ownedBy: null,
-      attribution: "Data by CoinGecko API",
-    });
+    assert.deepEqual(
+      await handleDetect(body(PNG), deps),
+      oneBrand({
+        ...KO,
+        match: null,
+        tradable: null,
+        priceUsd: null,
+        kind: "no-stock",
+        ownedBy: null,
+      }),
+    );
     assert.equal(calls.detect, 1);
     assert.deepEqual(calls.brand, []);
   }
@@ -467,33 +633,76 @@ test("handleDetect keeps a paid detection when the brand match fails", async (t)
 
 test("handleDetect gives no match under confidence 0.5", async () => {
   const { calls, deps } = handleDeps({ ...KO, confidence: 0.49 });
-  assert.deepEqual(await handleDetect(body(PNG), deps), {
-    ...KO,
-    confidence: 0.49,
-    match: null,
-    tradable: null,
-    priceUsd: null,
-    kind: "no-stock",
-    ownedBy: null,
-    attribution: "Data by CoinGecko API",
-  });
+  assert.deepEqual(
+    await handleDetect(body(PNG), deps),
+    oneBrand({
+      ...KO,
+      confidence: 0.49,
+      match: null,
+      tradable: null,
+      priceUsd: null,
+      kind: "no-stock",
+      ownedBy: null,
+    }),
+  );
   assert.equal(calls.list, 0);
   assert.deepEqual(calls.brand, []);
 });
 
 test("handleDetect matches Coca-Cola with price and tradable", async () => {
   const { calls, deps } = handleDeps({ ...KO, confidence: 0.5 });
+  assert.deepEqual(
+    await handleDetect(body(PNG), deps),
+    oneBrand({
+      ...KO,
+      confidence: 0.5,
+      match: { id: "coca-cola", name: "Coca-Cola", symbol: "KO" },
+      tradable: true,
+      priceUsd: 61.25,
+      kind: "buyable",
+      ownedBy: null,
+    }),
+  );
+  assert.deepEqual(calls.brand, ["coca-cola"]);
+});
+
+test("handleDetect matches each brand of the list and repeats the first one at the top level", async () => {
+  const fizzo = { ...KO, ticker: null, parentCompany: "Unknown Soda Works", brand: "Fizzo", box: null };
+  const { calls, deps } = handleDeps([KO, AAPL, fizzo], async (id) => ({ tradable: id === "coca-cola", usd: id === "coca-cola" ? 61.25 : 190 }));
+  const res = await handleDetect(body(PNG), deps);
+  const ko: DetectedBrand = { ...KO, match: { id: "coca-cola", name: "Coca-Cola", symbol: "KO" }, tradable: true, priceUsd: 61.25, kind: "buyable", ownedBy: null };
+  assert.deepEqual(res.brands, [
+    ko,
+    { ...AAPL, match: { id: "apple", name: "Apple", symbol: "AAPL" }, tradable: false, priceUsd: 190, kind: "not-buyable", ownedBy: null },
+    { ...fizzo, match: null, tradable: null, priceUsd: null, kind: "no-stock", ownedBy: "Unknown Soda Works" },
+  ]);
+  assert.deepEqual(res, { ...ko, brands: res.brands, attribution: "Data by CoinGecko API" });
+  assert.equal(calls.detect, 1);
+  assert.deepEqual(calls.brand.sort(), ["apple", "coca-cola"]);
+});
+
+test("handleDetect answers an empty list with the empty detection, kind unknown and no lookup", async () => {
+  const { calls, deps } = handleDeps([]);
   assert.deepEqual(await handleDetect(body(PNG), deps), {
-    ...KO,
-    confidence: 0.5,
-    match: { id: "coca-cola", name: "Coca-Cola", symbol: "KO" },
-    tradable: true,
-    priceUsd: 61.25,
-    kind: "buyable",
+    ...EMPTY,
+    match: null,
+    tradable: null,
+    priceUsd: null,
+    kind: "unknown",
     ownedBy: null,
+    brands: [],
     attribution: "Data by CoinGecko API",
   });
-  assert.deepEqual(calls.brand, ["coca-cola"]);
+  assert.equal(calls.list, 0);
+  assert.deepEqual(calls.brand, []);
+});
+
+test("handleDetect spends one ai budget unit per request, whatever the number of brands", async () => {
+  process.env.AI_DAILY_CAP = "1";
+  const { calls, deps } = handleDeps([KO, AAPL, { ...KO, brand: "Nike", ticker: "NKE", parentCompany: "Nike, Inc." }]);
+  assert.equal((await handleDetect(body(PNG), deps)).brands.length, 3);
+  await assert.rejects(handleDetect(body(PNG), deps), { code: "BUSY" });
+  assert.equal(calls.detect, 1);
 });
 
 test("handleDetect matches by parent company or brand when the ticker is unknown", async () => {
@@ -523,19 +732,19 @@ test("handleDetect keeps the match with unknown price and tradable when getBrand
 });
 
 test("handleDetect picks the four result kinds", async () => {
-  const kindOf = async (detection: Detection, tradable: boolean | Error = true) => {
+  const kindOf = async (detections: Detection | Detection[], tradable: boolean | Error = true) => {
     const brand = async () => {
       if (tradable instanceof Error) throw tradable;
       return { tradable, usd: 61.25 };
     };
-    return (await handleDetect(body(PNG), handleDeps(detection, brand).deps)).kind;
+    return (await handleDetect(body(PNG), handleDeps(detections, brand).deps)).kind;
   };
   assert.equal(await kindOf({ ...KO, brand: "Coke" }), "buyable");
   assert.equal(await kindOf({ ...KO, brand: "Coke" }, false), "not-buyable");
   assert.equal(await kindOf({ ...KO, brand: "Coke" }, new Error("lookup down")), "not-buyable");
   assert.equal(await kindOf({ ...KO, brand: null }), "buyable");
   assert.equal(await kindOf({ ...EMPTY, brand: "Local Bakery", confidence: 0.9 }), "no-stock");
-  assert.equal(await kindOf(EMPTY), "unknown");
+  assert.equal(await kindOf([]), "unknown");
 });
 
 test("ownerOf names the parent company only when it differs from the brand", () => {

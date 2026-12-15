@@ -24,7 +24,7 @@ async function measure(t: { after(fn: () => void): void }, model: string | undef
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       models.push(JSON.parse(Buffer.concat(chunks).toString("utf8")).model);
-      const input = { brand: "Acme", parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0.2 };
+      const input = { brands: [{ product: null, via: null, brand: "Acme", parentCompany: null, ticker: null, item: null, itemPriceUsd: null, confidence: 0.2, box: null }] };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "msg_test", type: "message", role: "assistant", model: "x", content: [{ type: "tool_use", id: "toolu_1", name: "report_detection", input }], stop_reason: "tool_use", usage: { input_tokens: 1, output_tokens: 1 } }));
     });
@@ -47,7 +47,7 @@ async function measure(t: { after(fn: () => void): void }, model: string | undef
 test("measure-detect measures the model of DETECT_MODEL", async (t) => {
   const { stdout, models } = await measure(t, "test-vision-model");
   assert.deepEqual(models, ["test-vision-model"]);
-  assert.match(stdout, /^photo\.png test-vision-model \d+ ms ticker=null match=null confidence=0\.2\n$/);
+  assert.match(stdout, /^photo\.png test-vision-model \d+ ms ticker=null match=null confidence=0\.2 brands=1\n$/);
 });
 
 test("measure-detect measures deepseek-flash when DETECT_MODEL is unset", async (t) => {

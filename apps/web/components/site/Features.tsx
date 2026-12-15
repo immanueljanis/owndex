@@ -103,10 +103,10 @@ function AnswersCard({ ko }: { ko: Live["ko"] }) {
         </div>
         {ko?.level === "easy" ? <div className="mc mc-chip">Easy to sell</div> : null}
       </div>
-      <h3>Five answers, no jargon.</h3>
-      <p>How it&apos;s doing, what a year ago looks like, and if it&apos;s easy to sell. In plain words.</p>
+      <h3>Know the company, no jargon.</h3>
+      <p>What it does, how its stock is doing, and if it&apos;s easy to sell. In plain words.</p>
       <a className="ft-link" href={brandHref(BRAND.ko)}>
-        See the 5 answers
+        Open Coca-Cola
       </a>
     </article>
   );
