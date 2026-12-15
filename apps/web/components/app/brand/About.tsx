@@ -1,13 +1,45 @@
 "use client";
 
+import { useLayoutEffect, useRef, useState } from "react";
 import type { BrandResponse } from "@owndex/core/brand.ts";
 import { bestOf, factsOf, type Fact } from "../../../lib/brand-view.ts";
 import { usd } from "../../../lib/format.ts";
 import type { BestState, ProfileState } from "./hooks.ts";
 
 /**
+ * What the company does, cut to 3 lines. A "Read more" button shows only when the text is longer than that, and opens the
+ * rest in place. Screen readers get the whole text in both states.
+ */
+function Lead({ text }: { text: string }) {
+  const lead = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = lead.current;
+    if (!el || open) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    measure();
+    return () => watch.disconnect();
+  }, [open, text]);
+  return (
+    <>
+      <p id="ab-lead" ref={lead} className={open ? "ab-lead" : "ab-lead clamp"}>
+        {text}
+      </p>
+      {long && (
+        <button type="button" className="bp-more" aria-expanded={open} aria-controls="ab-lead" onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Read more"}
+        </button>
+      )}
+    </>
+  );
+}
+
+/**
  * The profile of the company from `/api/profile/{id}`: a skeleton while it loads, and nothing when it fails. The sector
- * shows in the page head, so it is not repeated here.
+ * shows in the page head, so it is not repeated here. The "Known for" names sit on one line, which scrolls sideways on a phone.
  */
 function Profile({ state }: { state: ProfileState }) {
   if (state.status === "none") return null;
@@ -23,7 +55,7 @@ function Profile({ state }: { state: ProfileState }) {
   const { whatItDoes, knownFor, howItMakesMoney } = state.profile;
   return (
     <div className="ab-profile">
-      <p className="ab-lead">{whatItDoes}</p>
+      <Lead text={whatItDoes} />
       {knownFor.length > 0 && (
         <div className="ab-known">
           <h3 className="ab-k">Known for</h3>
