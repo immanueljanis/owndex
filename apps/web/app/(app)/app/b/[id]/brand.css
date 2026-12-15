@@ -107,8 +107,8 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .tip.below{transform:translate(-50%,-4px)}
 .tip.below.on{transform:translate(-50%,0)}
 
-.bp-sec{margin-top:32px}
-.bp-main>.bp-sec:first-child{margin-top:20px}
+.bp-sec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.bp-main>.bp-sec:first-child{margin-top:20px;border-top:0;padding-top:0}
 .bp-sec-head h2{font:500 21px/1.2 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
 .bp-sec-head p{margin:4px 0 0;font-size:13.5px;line-height:1.5;color:var(--ink-2);max-width:60ch}
 
@@ -161,17 +161,6 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .bp-rail{display:contents}
 .bp-side{scroll-margin-top:76px;margin-top:16px}
 .bp-bar.off .bp-bar-in{transform:translateY(30%);opacity:0;pointer-events:none}
-/* Phone: buying comes right after what you own, before the reading parts */
-@media (max-width:959px){
-  .bp{grid-template-columns:minmax(0,1fr)}
-  .bp-main{display:contents}
-  .bp-main>*{min-width:0}
-  .bp-side{order:1}
-  .bp-sec.ab,.bp-sec.nw{order:2}
-  .bp-sec.ask{order:3}
-  /* Right above the panel: past it, the bar scrolls away with the page even if the script misreads the position */
-  .bp-bar{order:1}
-}
 @media (prefers-reduced-motion:reduce){.bp-bar-in{transition:none}}
 /* Under 400px the raised Scan button of the dock reaches into the bar, so its row sits higher */
 @media (max-width:399px){.bp-bar-in{padding-bottom:34px}}
@@ -238,7 +227,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .ow-card{padding:20px}
   .ow-top{grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:24px}
   .bp-main>.bp-sec:first-child{margin-top:28px}
-  .bp-sec{margin-top:44px}
+  .bp-sec{margin-top:24px;padding-top:22px}
   .bp-sec-head h2{font-size:24px}
   .ab-lead{font-size:19px}
   .bp-sk-order{grid-column:2;grid-row:2/span 2;margin-top:-96px}
