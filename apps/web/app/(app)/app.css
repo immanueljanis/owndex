@@ -7,7 +7,7 @@
 :root{
   --sky-2:var(--blue);--dn:var(--down);
   --sky-img:clamp(640px,calc(100vh - 24px),880px);
-  --sky-shade:linear-gradient(180deg,#0A3FA800 15%,#0A3FA873 50%,#0A3FA873 100%);
+  --sky-shade:linear-gradient(180deg,#0A3FA81F 0%,#0A3FA873 35%,#0A3FA87A 100%);
   --sky:linear-gradient(#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#FFFFFF14 1px,transparent 1px) 0 0/64px 64px,var(--sky-shade),#0A5FE0 url("/sky.webp") center top/max(100%,calc(var(--sky-img) * 1.7768)) auto no-repeat;
   --sky-h:var(--bar);
 }
@@ -250,7 +250,7 @@ a.tile.scan:hover{border-color:var(--ink-3)}
   .dnav .ic{display:none}
   .dock,.m-only{display:none}
   .d-only{display:block}
-  :root{--sky-shade:radial-gradient(55% 80% at 42% 60%,#0A3FA880 0%,#0A3FA870 50%,#0A3FA800 100%)}
+  :root{--sky-shade:radial-gradient(55% 80% at 42% 60%,#0A3FA88C 0%,#0A3FA87A 50%,#0A3FA800 100%)}
   .main{--pt:40px;--lap:104px;--bx:0px;padding:var(--pt) 40px 32px}
   .band{padding-bottom:calc(var(--lap) + 40px)}
   h1{font-size:44px;margin:0 0 8px}
