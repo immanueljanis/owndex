@@ -15,9 +15,11 @@ import {
   labelParts,
   liveView,
   mergeLabels,
+  notSure,
   pauseFor,
   sceneDiff,
   shouldSend,
+  tapAction,
   underCap,
   type LiveView,
 } from "./live-scan.ts";
@@ -215,6 +217,17 @@ const SAMSUNG: DetectedBrand = {
   kind: "no-stock",
   ownedBy: "Samsung Electronics",
 };
+
+test("tapAction opens the brand page of a match, tradable or not, and the result card of any other label", () => {
+  assert.deepEqual(tapAction(KO), { kind: "page", href: "/app/b/coca-cola" });
+  assert.deepEqual(tapAction({ ...KO, kind: "not-buyable", tradable: false }), { kind: "page", href: "/app/b/coca-cola" }, "Not on Solana yet");
+  assert.deepEqual(tapAction({ ...KO, match: { id: "a b/c", name: "AB", symbol: "AB" } }), { kind: "page", href: "/app/b/a%20b%2Fc" });
+  assert.deepEqual(tapAction(SAMSUNG), { kind: "card" }, "no stock");
+  assert.deepEqual(tapAction({ ...SAMSUNG, confidence: 0.4 }), { kind: "card" }, "not sure");
+  assert.deepEqual(tapAction({ ...SAMSUNG, brand: null, kind: "unknown" }), { kind: "card" }, "unknown");
+  assert.equal(notSure({ confidence: 0.49 }), true);
+  assert.equal(notSure({ confidence: 0.5 }), false);
+});
 
 test("mergeLabels keeps the key of a brand when the order, the spelling or the match changes", () => {
   const first = mergeLabels([], [KO, AAPL]);

@@ -91,13 +91,18 @@ export function labelName(d: DetectedBrand): string {
   return product ? `${product} · ${name}` : name;
 }
 
+/** True for a guess under confidence 0.5. The server matches no stock for such a guess. */
+export function notSure(d: Pick<DetectedBrand, "confidence">): boolean {
+  return d.confidence < MIN_FLOAT_CONFIDENCE;
+}
+
 /**
  * The second line of a label. "Not sure yet" under confidence 0.5. A tradable match gives its ticker and price, "AAPL $190.12".
  * A match that cannot be traded gives "KO · Not on Solana yet". A brand with no stock gives "No stock", after its
  * parent company when another company owns it.
  */
 export function labelLine(d: DetectedBrand): string {
-  if (d.confidence < MIN_FLOAT_CONFIDENCE) return "Not sure yet";
+  if (notSure(d)) return "Not sure yet";
   if (d.match && d.kind === "buyable") return d.priceUsd == null ? d.match.symbol : `${d.match.symbol} ${usd(d.priceUsd)}`;
   if (d.match) return `${d.match.symbol} · Not on Solana yet`;
   return d.ownedBy ? `${d.ownedBy} · No stock` : "No stock";
@@ -105,7 +110,18 @@ export function labelLine(d: DetectedBrand): string {
 
 /** True when a brand gets a floating label on its box: it has a box and a confidence of at least 0.5. Else it goes to the tray. */
 export function floats(d: DetectedBrand): boolean {
-  return d.box !== null && d.confidence >= MIN_FLOAT_CONFIDENCE;
+  return d.box !== null && !notSure(d);
+}
+
+export type TapAction = { kind: "page"; href: string } | { kind: "card" };
+
+/**
+ * What a tap on a label opens. A brand with a stock match opens its brand page, also when it cannot be traded on Solana:
+ * the page shows the data without a buy. Every other label opens its result card: a brand with no stock, or a guess that
+ * is not sure (the server matches no stock under confidence 0.5).
+ */
+export function tapAction(d: DetectedBrand): TapAction {
+  return d.match ? { kind: "page", href: `/app/b/${encodeURIComponent(d.match.id)}` } : { kind: "card" };
 }
 
 export type Rect = { left: number; top: number; width: number; height: number };

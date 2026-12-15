@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import type { ApiError } from "../../../lib/api.ts";
+import { labelParts, notSure } from "../../../lib/live-scan.ts";
 import { guessLine, parentLine, searchFirst } from "../../../lib/scan.ts";
 import { usd } from "../../../lib/format.ts";
-import type { DetectResponse } from "@owndex/core/detect.ts";
+import type { DetectedBrand } from "@owndex/core/detect.ts";
 import { BrandLogo } from "../BrandLogo.tsx";
 import { NameLink, PhotoButton } from "./Ways.tsx";
 
@@ -26,11 +27,13 @@ function Retry({ onAgain, againLabel, onFile, findHref }: Actions) {
 }
 
 /**
- * The answer to one photo. The server picks the screen through `kind`. `buyable` and `not-buyable` show the brand card with a
- * link to the brand page, `not-buyable` with a "Not buyable on Solana yet" line. `no-stock` and `unknown` show how to try again.
- * The heading takes focus so a screen reader reads the answer.
+ * The answer for one brand, from a photo or a tapped label. The server picks the screen through `kind`. `buyable` and
+ * `not-buyable` show the brand card with a link to the brand page, `not-buyable` with a "Not buyable on Solana yet" line.
+ * `no-stock` shows the brand with "No tokenized stock for this brand yet" and how to try again; under confidence 0.5 it
+ * shows the guess with a "Not sure" note instead, because the server looks for no stock then. `unknown` shows how to try
+ * again. The heading takes focus so a screen reader reads the answer.
  */
-export function DetectResult({ result: d, ...actions }: { result: DetectResponse } & Actions) {
+export function DetectResult({ result: d, ...actions }: { result: DetectedBrand } & Actions) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
@@ -75,6 +78,8 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
   }
 
   const parent = parentLine(d);
+  const named = d.kind === "no-stock";
+  const unsure = named && notSure(d);
   return (
     <div className="fade narrow res-none">
       <div className="band hero-res">
@@ -82,12 +87,15 @@ export function DetectResult({ result: d, ...actions }: { result: DetectResponse
           <span className="res-q">?</span>
         </div>
         <h2 className="res-h" ref={heading} tabIndex={-1}>
-          {d.kind === "no-stock" ? `No stock for ${d.brand} yet` : "Not sure what that is"}
+          {named ? labelParts(d).name : "Not sure what that is"}
         </h2>
+        {unsure && <div className="guess">Not sure: this is our best guess</div>}
         <p className="sub">
-          {d.kind === "no-stock"
-            ? `${parent ? `${parent}. ` : ""}We found no stock token for it on Solana, so there is nothing to own here.`
-            : "Try a clearer photo of the logo or the pack, type the name, or use a photo."}
+          {unsure
+            ? "Hold the camera closer to the logo and scan again, or search the name."
+            : named
+              ? `No tokenized stock for this brand yet.${parent ? ` ${parent}.` : ""}`
+              : "Try a clearer photo of the logo or the pack, type the name, or use a photo."}
         </p>
       </div>
       <div className="card">
