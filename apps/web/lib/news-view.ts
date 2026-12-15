@@ -1,7 +1,6 @@
 import type { NewsAnswer, NewsItem } from "@owndex/core/news.ts";
+import { DAY_MS } from "@owndex/core/parse.ts";
 import type { ApiResult } from "./api.ts";
-
-const DAY_MS = 86_400_000;
 
 /**
  * The date of a news row: `text` is the relative day that the row shows ("Today", "Yesterday", "3 days ago"), `full` is
