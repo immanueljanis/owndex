@@ -74,6 +74,13 @@ test("a headline repeated after its source keeps its first part only", () => {
   assert.equal(cleanTitle("Apple shares rise By Reuters - a note on iPhone sales"), "Apple shares rise By Reuters - a note on iPhone sales");
   assert.equal(cleanTitle("Nike beats estimates"), "Nike beats estimates");
 });
+
+test("a site name at the end of a headline goes when it is after a bar or names the source", () => {
+  assert.equal(cleanTitle("This Will Be Apple's Stock Price by 2027 | The Motley Fool", "fool.com"), "This Will Be Apple's Stock Price by 2027");
+  assert.equal(cleanTitle("Citi Raises Apple Target Price to $400 - Yonhap Infomax", "en.infomaxai.com"), "Citi Raises Apple Target Price to $400");
+  assert.equal(cleanTitle("Coca-Cola beats forecasts - and raises its outlook", "reuters.com"), "Coca-Cola beats forecasts - and raises its outlook");
+  assert.equal(cleanTitle("Apple plans a split iPhone lineup - analysts", "gurufocus.com"), "Apple plans a split iPhone lineup - analysts");
+});
 test("an item without a date keeps its row and has no date", () => {
   const view = newsView(ok({ items: [{ ...WEB, publishedAt: "" }, { ...CG_NEWS, publishedAt: "" }], attribution: "Data by CoinGecko API" }));
   assert.deepEqual(view.kind === "items" && view.rows.map((r) => [r.title, r.date]), [
