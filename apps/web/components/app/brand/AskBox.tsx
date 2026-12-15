@@ -151,7 +151,7 @@ export function AskBox({ id, name }: { id: string; name: string }) {
     <section className="bp-sec ask" aria-labelledby="ask-title">
       <div className="bp-sec-head">
         <h2 id="ask-title">Ask about {name}</h2>
-        <p>Ask in your own words, by text or voice. The answer uses the data on this page.</p>
+        <p>By text or voice. Answers come from the data on this page.</p>
       </div>
       <form
         className="ask-form"
@@ -220,7 +220,6 @@ export function AskBox({ id, name }: { id: string; name: string }) {
         )}
         {view && <Result view={view} />}
       </div>
-      <p className="ask-legal">Answers explain the data only. They are not investment advice.</p>
     </section>
   );
 }

@@ -126,7 +126,7 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       )}
       {(view.credit || view.rows.some((row) => row.web)) && (
         <div className="nw-credit">
-          {view.rows.some((row) => row.web) && <p>Web items are found by web search, and their summaries are written with AI.</p>}
+          {view.rows.some((row) => row.web) && <p>Web summaries are written with AI.</p>}
           {view.credit && (
             <p>
               <CoinGeckoCredit link />
