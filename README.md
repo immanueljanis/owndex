@@ -92,7 +92,7 @@ In each of the four transactions:
 
 NVDAx is the NVIDIA xStock token, a Token-2022 mint. The figures come from `getSignaturesForAddress` and `getTransaction` on the public Solana mainnet RPC.
 
-**Tests and CI.** Each pull request and each push to `main` runs the tests with a real PostgreSQL, then builds and starts both Docker images. The last run on `main` passed 1124 of 1124 tests ([run 49551318034](https://github.com/Monk-Factory/owndex/actions/runs/49551318034)). Every swap order, cap and limit lives in PostgreSQL.
+**Tests and CI.** Each pull request and each push to `main` runs the tests with a real PostgreSQL, then builds and starts both Docker images. The last run on `main` passed 1124 of 1124 tests ([run 49551318034](https://github.com/immanueljanis/owndex/actions/runs/49551318034)). Every swap order, cap and limit lives in PostgreSQL.
 
 **Scan.** The live scan in the first screenshot named the Coca-Cola can and the iPhone in one detect call. Before that, DeepSeek brand detection read 4 of 4 test images in 0.7 to 1.1 s: a Coca-Cola can, a Starbucks cup, a plain wall and one product photo.
 
