@@ -45,9 +45,9 @@ input::placeholder{color:var(--ink-3)}
 .dock a[aria-current]{color:var(--ink);font-weight:600}
 .dock a[aria-current] svg{stroke:var(--blue)}
 .dock .go{padding:0 18px}
-.dock .go .ic{width:60px;height:60px;margin-top:-28px;border-radius:var(--r-card);background:var(--action);box-shadow:0 0 0 5px var(--surface),var(--sh-cta);transition:transform .15s var(--ease),background .2s var(--ease)}
+.dock .go .ic{width:60px;height:60px;margin-top:-28px;border-radius:var(--r-card);background:var(--sky);box-shadow:0 0 0 5px var(--surface),var(--sh-cta);transition:transform .15s var(--ease),filter .2s var(--ease)}
 .dock .go svg,.dock .go[aria-current] svg{width:26px;height:26px;stroke:#fff}
-.dock .go:hover .ic{background:var(--action-hover)}
+.dock .go:hover .ic{filter:brightness(1.08)}
 .dock .go:active .ic{transform:scale(.95)}
 .banner{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));z-index:30;transform:translateX(-50%);width:calc(100% - 36px);max-width:524px;border-radius:var(--r-btn);padding:10px 12px;font:500 13px var(--font);display:flex;gap:8px;align-items:center;box-shadow:var(--sh-cta)}
 .banner.off{background:var(--ink);color:#fff}
