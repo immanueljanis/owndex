@@ -266,7 +266,7 @@ a.tile.scan:hover{border-color:var(--ink-3)}
   .side{padding:24px}
   .side h2{font-size:24px}
   .tiles{grid-template-columns:repeat(4,1fr);gap:14px}
-  .legal{padding:18px 40px 20px}
+  .legal{width:100%;margin:0 auto;padding:18px 40px 20px}
   .sheet{max-width:440px}
   .banner{bottom:24px}
 }

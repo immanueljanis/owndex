@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NewsAnswer, NewsItem } from "@owndex/core/news.ts";
 import { MESSAGES, type ApiError, type ApiResult } from "./api.ts";
-import { NEWS_PROBLEMS, newsView, relativeDay } from "./news-view.ts";
+import { NEWS_PROBLEMS, cleanTitle, newsView, relativeDay } from "./news-view.ts";
 
 const ok = (data: NewsAnswer): ApiResult<NewsAnswer> => ({ ok: true, data });
 const fail = (code: ApiError["code"], status = 500): ApiResult<NewsAnswer> => ({ ok: false, error: { code, message: MESSAGES[code], status } });
@@ -35,7 +35,6 @@ test("news items become rows with a relative date and its full date, an image pa
         web: false,
         insight: true,
         image: null,
-        mark: "C",
       },
       {
         title: CG_NEWS.title,
@@ -46,7 +45,6 @@ test("news items become rows with a relative date and its full date, an image pa
         web: false,
         insight: false,
         image: "/api/news-image?url=https%3A%2F%2Fassets.coingecko.com%2Farticles%2Fimages%2F1%2Flarge%2Fko.jpg%3F1",
-        mark: "E",
       },
       {
         title: WEB.title,
@@ -57,7 +55,6 @@ test("news items become rows with a relative date and its full date, an image pa
         web: true,
         insight: false,
         image: null,
-        mark: "W",
       },
     ],
   });
@@ -71,14 +68,12 @@ test("relative days: today, a time up to 1 day ahead, yesterday, up to 30 days a
   );
 });
 
-test("a source mark is the first letter or digit of the source, in capitals", () => {
-  const mark = (source: string) => {
-    const view = newsView(ok({ items: [{ ...WEB, source }] }), NOW);
-    return view.kind === "items" ? view.rows[0].mark : null;
-  };
-  assert.deepEqual([mark("reuters.com"), mark("9to5mac.com"), mark("  «Élan» "), mark("---")], ["R", "9", "É", "N"]);
+test("a headline repeated after its source keeps its first part only", () => {
+  const repeat = "The Coca-Cola Company at Morgan Stanley Conference: balancing growth By Investing.com - The Coca-Cola Company at Morgan Stanley Conference: balancing";
+  assert.equal(cleanTitle(repeat), "The Coca-Cola Company at Morgan Stanley Conference: balancing growth");
+  assert.equal(cleanTitle("Apple shares rise By Reuters - a note on iPhone sales"), "Apple shares rise By Reuters - a note on iPhone sales");
+  assert.equal(cleanTitle("Nike beats estimates"), "Nike beats estimates");
 });
-
 test("an item without a date keeps its row and has no date", () => {
   const view = newsView(ok({ items: [{ ...WEB, publishedAt: "" }, { ...CG_NEWS, publishedAt: "" }], attribution: "Data by CoinGecko API" }));
   assert.deepEqual(view.kind === "items" && view.rows.map((r) => [r.title, r.date]), [

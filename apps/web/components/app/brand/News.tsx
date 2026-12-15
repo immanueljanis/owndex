@@ -14,8 +14,8 @@ const OUT_ICON = (
 );
 
 /**
- * The picture of a row: the CoinGecko image through `/api/news-image` when the item has one, else a clean source mark,
- * the CoinGecko symbol for an insight or the first letter of the source. An image that fails to load falls back to the mark.
+ * The picture of a row: the CoinGecko image through `/api/news-image` when the item has one, else the CoinGecko symbol
+ * for an insight or a news icon. An image that fails to load falls back to the icon.
  */
 function Thumb({ row }: { row: NewsRow }) {
   const [failed, setFailed] = useState(false);
@@ -28,7 +28,14 @@ function Thumb({ row }: { row: NewsRow }) {
   }
   return (
     <span className={`nw-pic nw-mark${row.insight ? " cg" : ""}`} aria-hidden="true">
-      {row.insight ? <img src="/coingecko.svg" alt="" width={28} height={28} /> : row.mark}
+      {row.insight ? (
+        <img src="/coingecko.svg" alt="" width={28} height={28} />
+      ) : (
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 5h13v14H6a2 2 0 0 1-2-2z" />
+          <path d="M17 9h3v8a2 2 0 0 1-2 2h-1M8 9h5M8 13h5M8 16h3" />
+        </svg>
+      )}
     </span>
   );
 }
@@ -126,7 +133,7 @@ function Body({ view, name, onRetry }: { view: NewsView | null; name: string; on
       )}
       {(view.credit || view.rows.some((row) => row.web)) && (
         <div className="nw-credit">
-          {view.rows.some((row) => row.web) && <p>Web summaries are written with AI.</p>}
+          {view.rows.some((row) => row.web) && <p>Summaries by Owndex.</p>}
           {view.credit && (
             <p>
               <CoinGeckoCredit link />

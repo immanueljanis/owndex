@@ -102,7 +102,7 @@ function Profile({ state }: { state: ProfileState }) {
           </ul>
         </div>
       )}
-      <p className="ab-ai">Summary made with AI. Not investment advice.</p>
+      <p className="ab-ai">Summary by Owndex.</p>
     </div>
   );
 }

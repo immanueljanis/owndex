@@ -11,8 +11,8 @@ export type NewsDate = { text: string; full: string; iso: string };
 /**
  * One news row of the brand page. `url` is null for a CoinGecko insight, which has no link, and for any link that is not
  * http or https. `date` is null when the date does not parse, and the row then shows no date. `image` is the same-origin
- * `/api/news-image` path of a CoinGecko image, or null; a row without an image shows its source mark: the CoinGecko symbol
- * for an insight (`insight`), else `mark`, the first letter or digit of the source.
+ * `/api/news-image` path of a CoinGecko image, or null; a row without an image shows the CoinGecko symbol for an insight
+ * (`insight`), else a news icon.
  */
 export type NewsRow = {
   title: string;
@@ -23,7 +23,6 @@ export type NewsRow = {
   web: boolean;
   insight: boolean;
   image: string | null;
-  mark: string;
 };
 
 /**
@@ -61,10 +60,21 @@ function dateOf(item: NewsItem, now: number): NewsDate | null {
   return { text: relativeDay(ms, now), full, iso: new Date(ms).toISOString() };
 }
 
+/**
+ * Some feeds repeat the headline after the source, as in "Title By Investing.com - Title". The repeat is dropped only when
+ * the part after the dash starts like the part before the source.
+ */
+export function cleanTitle(title: string): string {
+  const m = /^(.+?)\s+By\s+[^-]{1,40}?\s+-\s+(.+)$/.exec(title.trim());
+  if (!m) return title;
+  const head = m[1].trim();
+  return m[2].toLowerCase().startsWith(head.slice(0, 24).toLowerCase()) ? head : title;
+}
+
 function rowOf(item: NewsItem, now: number): NewsRow {
   const url = item.url && /^https?:\/\//i.test(item.url) ? item.url : null;
   return {
-    title: item.title,
+    title: cleanTitle(item.title),
     url,
     source: item.source,
     date: dateOf(item, now),
@@ -72,7 +82,6 @@ function rowOf(item: NewsItem, now: number): NewsRow {
     web: item.from === "web",
     insight: item.from === "coingecko" && item.url === null,
     image: item.image ? `/api/news-image?url=${encodeURIComponent(item.image)}` : null,
-    mark: (/[\p{L}\p{N}]/u.exec(item.source)?.[0] ?? "N").toUpperCase(),
   };
 }
 

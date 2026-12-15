@@ -4,7 +4,7 @@ import { sourceLine, topNews } from "./landing-news.ts";
 import type { NewsRow } from "./news-view.ts";
 
 function row(title: string, why: string | null): NewsRow {
-  return { title, url: null, source: "CoinGecko", date: null, why, web: false, insight: false, image: null, mark: "C" };
+  return { title, url: null, source: "CoinGecko", date: null, why, web: false, insight: false, image: null };
 }
 
 test("rows with a reason come first, in their own order", () => {
