@@ -83,7 +83,8 @@ function BuyBar({ brand }: { brand: BrandResponse }) {
   useEffect(() => {
     const panel = document.getElementById("own");
     if (!panel) return;
-    const watch = new IntersectionObserver(([entry]) => setPanelShown(entry.isIntersecting));
+    // The panel counts as shown only once it clears the tab dock and the bar itself, not when its top edge peeks under them
+    const watch = new IntersectionObserver(([entry]) => setPanelShown(entry.isIntersecting), { rootMargin: "0px 0px -220px 0px" });
     watch.observe(panel);
     return () => watch.disconnect();
   }, []);
