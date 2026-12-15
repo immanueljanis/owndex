@@ -273,10 +273,11 @@ test("getMarket after a brand read sends only the 4 new reads, then none while t
   assert.ok(calls.some((call) => call.startsWith("/onchain/networks/solana/tokens/multi/") && call.includes("include=top_pools")));
   await getMarket("coca-cola", { fetch: impl, loadRwaList: async () => knownList });
   assert.equal(calls.length, brandCalls + 4);
-  assert.equal(market.holding?.symbol, "KOx");
-  assert.equal(market.holding?.backed, true);
-  assert.equal(market.impact?.costUp2PctUsd, 358);
-  assert.equal(market.issuer?.name, "xStocks");
+  assert.deepEqual(market.versions.map((v) => v.mint), [KOX]);
+  assert.equal(market.versions[0].holding.symbol, "KOx");
+  assert.equal(market.versions[0].holding.backed, true);
+  assert.equal(market.versions[0].impact?.costUp2PctUsd, 358);
+  assert.equal(market.versions[0].issuer?.name, "xStocks");
   assert.deepEqual(market.activity, { buys: 300, sells: 291, traders: 91 });
   assert.equal(market.adoption.holders?.values.at(-1), 7291);
   assert.ok(market.adoption.marketCap && market.adoption.marketCap.toTs - market.adoption.marketCap.fromTs > 300 * DAY);
@@ -294,10 +295,10 @@ test("getMarket gives null parts when the secondary reads fail, and keeps the re
     }),
   );
   const market = await getMarket("coca-cola", { fetch: impl, loadRwaList: async () => knownList });
-  assert.equal(market.impact, null);
-  assert.equal(market.issuer, null);
+  assert.equal(market.versions[0].impact, null);
+  assert.equal(market.versions[0].issuer, null);
   assert.equal(market.adoption.holders, null);
-  assert.deepEqual(market.holding, { symbol: null, issuer: "xStocks", backed: false, dividends: false, quote: null, website: null });
+  assert.deepEqual(market.versions[0].holding, { symbol: null, issuer: "xStocks", backed: false, dividends: false, quote: null, website: null });
   assert.ok(market.price.range1y);
   assert.ok(market.adoption.marketCap);
 });
@@ -307,4 +308,52 @@ test("getMarket refuses a bad id and an unknown id before any CoinGecko call", a
   await assert.rejects(getMarket("BAD", { fetch: impl, loadRwaList: async () => knownList }), (err) => err instanceof AppError && err.code === "INVALID_INPUT");
   await assert.rejects(getMarket("pepsico", { fetch: impl, loadRwaList: async () => knownList }), (err) => err instanceof AppError && err.code === "NOT_FOUND");
   assert.equal(calls.length, 0);
+});
+
+function withReserves(koxUsd: string, koonUsd: string) {
+  const body = readFixture("sol-tokens-coca-cola.json");
+  for (const entry of body.data) entry.attributes.total_reserve_in_usd = entry.attributes.address === KOX ? koxUsd : koonUsd;
+  return () => Response.json(body);
+}
+
+test("getMarket gives each version with a pool its own note, issuer and impact, most liquid first, and reads holders of the first only", async () => {
+  const { impl, calls } = fakeFetch(
+    koRoutes({
+      "/onchain/networks/solana/tokens/multi/": withReserves("100", "200000"),
+      [`/onchain/networks/solana/tokens/${KOON}/info`]: () => Response.json(readFixture("info-koon.json")),
+      [`/onchain/networks/solana/tokens/${KOON}/holders_chart`]: () => Response.json(readFixture("holders-max-kox.json")),
+      "/rwas/issuers/ondo-tokenized-assets": () => Response.json({ name: "Ondo Finance", tokens: [1, 2] }),
+    }),
+  );
+  const market = await getMarket("coca-cola", { fetch: impl, loadRwaList: async () => knownList });
+  assert.deepEqual(market.versions.map((v) => [v.mint, v.holding.issuer, v.issuer?.name, v.holding.dividends]), [
+    [KOON, "Ondo Finance", "Ondo Finance", true],
+    [KOX, "xStocks", "xStocks", false],
+  ]);
+  assert.equal(market.versions[0].impact?.costUp2PctUsd, null);
+  assert.equal(market.versions[1].impact?.costUp2PctUsd, 358);
+  assert.deepEqual(calls.filter((call) => call.includes("holders_chart")), [`/onchain/networks/solana/tokens/${KOON}/holders_chart?days=max`]);
+});
+
+test("getMarket notes only the first version and reads no holders when no version has a pool", async () => {
+  const { impl, calls } = fakeFetch(koRoutes({ "/onchain/networks/solana/tokens/multi/": withReserves("0", "0.0") }));
+  const market = await getMarket("coca-cola", { fetch: impl, loadRwaList: async () => knownList });
+  assert.deepEqual(market.versions.map((v) => v.mint), [KOX]);
+  assert.equal(market.adoption.holders, null);
+  assert.equal(calls.filter((call) => call.includes("holders_chart")).length, 0);
+});
+
+test("getMarket notes at most 3 versions with a pool, so a brand with many versions costs at most 3 token info reads", async () => {
+  const extra = ["Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"];
+  const rwa = readFixture("rwa-coca-cola.json");
+  rwa.tokens.push(...extra.map((mint, i) => ({ id: `extra-${i}`, issuer_details: { id: "xstocks-ecosystem", name: "xStocks" }, platforms: { solana: mint } })));
+  const multi = readFixture("sol-tokens-coca-cola.json");
+  multi.data.push(...extra.map((address) => ({ attributes: { address, total_reserve_in_usd: "500" } })));
+  for (const entry of multi.data) entry.attributes.total_reserve_in_usd ??= "500";
+  multi.data[1].attributes.total_reserve_in_usd = "400";
+  const { impl, calls } = fakeFetch(koRoutes({ "/rwas/coca-cola": () => Response.json(rwa), "/onchain/networks/solana/tokens/multi/": () => Response.json(multi) }));
+  const market = await getMarket("coca-cola", { fetch: impl, loadRwaList: async () => knownList });
+  assert.equal(market.versions.length, 3);
+  assert.equal(market.versions.some((v) => v.mint === KOON), false);
+  assert.equal(calls.filter((call) => call.endsWith("/info")).length, 3);
 });

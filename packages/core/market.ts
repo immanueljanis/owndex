@@ -11,7 +11,7 @@ import { loadRwaList as loadRwaEntries } from "./rwa.ts";
 export type Series = { fromTs: number; toTs: number; values: number[] };
 
 /**
- * What the token of the version that Owndex buys is, from the description of its issuer. `backed` is true when the issuer
+ * What the token of one version is, from the description of its issuer. `backed` is true when the issuer
  * text claims a 1:1 backing, and `dividends` when it says that dividends are reinvested. `quote` is the issuer sentence that
  * says what the token gives, cut to 240 characters. The text is read only when GeckoTerminal marks the token as verified,
  * else both flags are false and `quote` is null. `website` is the first https site of the issuer, or null.
@@ -30,7 +30,7 @@ export type PriceContext = {
 };
 
 /**
- * How much money moves the price of the version that Owndex buys by 2 % on Solana: the sum of `cost_to_move_up_usd` over
+ * How much money moves the price of one version by 2 % on Solana: the sum of `cost_to_move_up_usd` over
  * its Solana pools, the bid and ask spread of its deepest pool in percent, and the names of those pools' venues, deepest
  * first. `venueCount` counts every venue that trades any version of the stock, on any chain.
  */
@@ -39,18 +39,23 @@ export type Impact = { costUp2PctUsd: number | null; spreadPct: number | null; s
 /** Trades of the last 24 hours in the main Solana pool of each version: buys, sells and the unique traders of each pool, added up. */
 export type Activity = { buys: number; sells: number; traders: number };
 
-/** The issuer of the version that Owndex buys: its name, its logo (a CoinGecko image url), its market cap and 24 hour volume in USD, and its token count. */
+/** The issuer of one version: its name, its logo (a CoinGecko image url), its market cap and 24 hour volume in USD, and its token count. */
 export type IssuerCard = { name: string; logo: string | null; marketCapUsd: number | null; volume24hUsd: number | null; tokens: number };
 
-/** The body of `GET /api/market/{id}`. Each part is null, or an empty series, when its data is missing or its read failed. */
+/** What one Solana version is, who issues it and how much money moves its price. The client shows the version that Owndex buys. */
+export type VersionMarket = { mint: string; holding: HoldingNote; issuer: IssuerCard | null; impact: Impact | null };
+
+/**
+ * The body of `GET /api/market/{id}`. `versions` holds the Solana versions with a pool, most liquid first, at most 3, or the
+ * first version when none has a pool. `adoption.holders` is about the most liquid version, as the holder count of
+ * `/api/brand/{id}`. Each part is null when its data is missing or its read failed.
+ */
 export type MarketView = {
   id: string;
-  holding: HoldingNote | null;
+  versions: VersionMarket[];
   price: PriceContext;
-  impact: Impact | null;
   adoption: { marketCap: Series | null; holders: Series | null };
   activity: Activity | null;
-  issuer: IssuerCard | null;
   attribution: typeof ATTRIBUTION;
 };
 
@@ -63,6 +68,7 @@ const INFO_TTL_MS = DAY_MS;
 const TICKERS_TTL_MS = 5 * 60 * 1000;
 const HOLDERS_TTL_MS = 6 * 60 * 60 * 1000;
 const ISSUER_TTL_MS = DAY_MS;
+const MAX_VERSIONS = 3;
 const BACKED = /backed (?:1:1|one[- ]to[- ]one)|1:1[- ]backed/i;
 const DIVIDENDS = /reinvest\w* (?:any |all )?dividends/i;
 const SAYS_WHAT = /backed|1:1|exposure|legal claim|represents|tracks/i;
@@ -203,39 +209,40 @@ function issuerIdOf(rwa: Raw, coinId: string): string | null {
 }
 
 /**
- * The market data of one brand for the brand page, beyond `/api/brand/{id}`. Owndex buys the most liquid Solana version, so
- * the holding note, the price impact, the holder history and the issuer are about that version.
+ * The market data of one brand for the brand page, beyond `/api/brand/{id}`. Owndex buys the version that gives the most for
+ * the amount, so the page needs the note, the issuer and the price impact of each version that can trade.
  * An id that is not a lower-case slug throws INVALID_INPUT and an unknown id NOT_FOUND, before any request for it.
  * CoinGecko reads per page view:
  * - `/rwas/{id}` with the 7 day sparkline, the 1 year `market_chart` and `tokens/multi` with its top pools: the same URLs as
  *   `/api/brand/{id}`, so they cost no new request within their 60 seconds;
- * - `/rwas/{id}/tickers?depth=true`, cached 5 minutes per brand;
- * - `/onchain/networks/solana/tokens/{mint}/info`, cached 24 hours per mint;
- * - `/onchain/networks/solana/tokens/{mint}/holders_chart?days=max`, cached 6 hours per mint (the points are weekly), and only
- *   for a version with a pool;
- * - `/rwas/issuers/{id}`, cached 24 hours: the same URL that the mint index reads, so it is often already cached.
- * Thus a page view costs at most 4 new requests, and none once each is cached. A failed secondary read gives null for its
+ * - `/rwas/{id}/tickers?depth=true`, 1 request cached 5 minutes per brand;
+ * - `/onchain/networks/solana/tokens/{mint}/info`, 1 request per listed version (at most 3), cached 24 hours per mint;
+ * - `/onchain/networks/solana/tokens/{mint}/holders_chart?days=max`, 1 request for the most liquid version with a pool,
+ *   cached 6 hours per mint, because the points are weekly;
+ * - `/rwas/issuers/{id}`, 1 request per issuer of a listed version (at most 3), cached 24 hours: the same URL that the mint
+ *   index reads, so it is often cached already.
+ * Thus a page view costs at most 8 new requests, and none once each is cached. A failed secondary read gives null for its
  * part. A BUSY answer of the CoinGecko budget fails the call.
  */
 export async function getMarket(id: string, deps: { fetch?: Fetch; loadRwaList?: typeof loadRwaEntries } = {}): Promise<MarketView> {
   if (!SLUG_ID.test(id)) throw new AppError("INVALID_INPUT", "id must be 1 to 100 characters: a-z, 0-9 and -");
   const { rwa, chartBody, onchain, versions } = await loadBrandSources(id, { fetch: deps.fetch, loadRwaList: deps.loadRwaList ?? loadRwaEntries });
-  const top = versions[0] ?? null;
-  const issuerId = top ? issuerIdOf(rwa, top.coinId) : null;
-  const [info, tickers, holders, issuer] = await Promise.all([
-    top ? secondary(`/onchain/networks/solana/tokens/${top.mint}/info`, {}, INFO_TTL_MS, deps.fetch) : null,
-    secondary(`/rwas/${id}/tickers`, { depth: true }, TICKERS_TTL_MS, deps.fetch),
-    top && top.reserveUsd > 0 ? secondary(`/onchain/networks/solana/tokens/${top.mint}/holders_chart`, { days: "max" }, HOLDERS_TTL_MS, deps.fetch) : null,
-    issuerId ? secondary(`/rwas/issuers/${issuerId}`, {}, ISSUER_TTL_MS, deps.fetch) : null,
+  const pooled = versions.filter((v) => v.reserveUsd > 0);
+  const listed = pooled.length > 0 ? pooled.slice(0, MAX_VERSIONS) : versions.slice(0, 1);
+  const top = pooled[0] ?? null;
+  const read = (path: string, params: Record<string, string | number | boolean>, ttlMs: number) => secondary(path, params, ttlMs, deps.fetch);
+  const [tickers, holders, infos, issuers] = await Promise.all([
+    read(`/rwas/${id}/tickers`, { depth: true }, TICKERS_TTL_MS),
+    top ? read(`/onchain/networks/solana/tokens/${top.mint}/holders_chart`, { days: "max" }, HOLDERS_TTL_MS) : null,
+    Promise.all(listed.map((v) => read(`/onchain/networks/solana/tokens/${v.mint}/info`, {}, INFO_TTL_MS))),
+    Promise.all(listed.map((v) => issuerIdOf(rwa, v.coinId)).map((issuerId) => (issuerId ? read(`/rwas/issuers/${issuerId}`, {}, ISSUER_TTL_MS) : null))),
   ]);
   return {
     id,
-    holding: top ? holdingOf(info, top) : null,
+    versions: listed.map((v, i) => ({ mint: v.mint, holding: holdingOf(infos[i], v), issuer: issuerOf(issuers[i]), impact: impactOf(tickers, v.mint) })),
     price: priceContext(rwa, toChart(chartBody)),
-    impact: impactOf(tickers, top?.mint ?? null),
     adoption: { marketCap: seriesOf(toChart(chartBody, "tokenized_market_caps")), holders: holdersSeries(holders) },
     activity: activityOf(onchain, versions.map((v) => v.mint)),
-    issuer: issuerOf(issuer),
     attribution: ATTRIBUTION,
   };
 }
