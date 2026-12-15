@@ -7,7 +7,7 @@
  * The sky band. The page paints it by default, directly under the top bar. A shell that paints its own band behind the
  * top of the page sets --band-bg to transparent on an ancestor, and the hero then sits on that band.
  */
-.bp-hero{position:relative;margin:-4px -18px 0;padding:16px 18px 80px;color:#fff;background:var(--band-bg,linear-gradient(180deg,#0657DCE6 0%,#0657DCB3 60%,#0A5FE099 100%),#0A5FE0 url("/sky.webp") center 30%/cover no-repeat)}
+.bp-hero{position:relative;margin:-4px -18px 0;padding:16px 44px 80px;color:#fff;background:var(--band-bg,linear-gradient(180deg,#0657DCE6 0%,#0657DCB3 60%,#0A5FE099 100%),#0A5FE0 url("/sky.webp") center 30%/cover no-repeat)}
 .bp-hero-in{position:relative}
 .bp-head{display:flex;align-items:center;gap:14px}
 .bp-head .lg{width:52px;height:52px;border:0;box-shadow:0 6px 18px -8px #041B5C80}
@@ -24,7 +24,7 @@
 .bp-hero .chg{box-shadow:0 1px 2px #041B5C26}
 .bp-when{font:500 13px var(--mono);color:#fff;background:#FFFFFF2E;border:1px solid #FFFFFF59;border-radius:8px;padding:4px 9px}
 
-.bp-chart{position:relative;z-index:1;margin-top:-64px;padding:14px 0 12px;background:#fff;border:1px solid #E8ECF4;border-radius:24px;box-shadow:0 1px 2px #0B12300A,0 18px 40px -22px #0B123052;overflow:hidden}
+.bp-chart{position:relative;z-index:1;margin:-64px -6px 0;padding:14px 0 12px;background:#fff;border:1px solid #E8ECF4;border-radius:24px;box-shadow:0 1px 2px #0B12300A,0 18px 40px -22px #0B123052;overflow:hidden}
 .bp-plot{position:relative;cursor:crosshair;touch-action:pan-y}
 .bp-svg{display:block;width:100%;height:164px;animation:bp-draw 1.1s cubic-bezier(.16,1,.3,1) both}
 @keyframes bp-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
@@ -120,14 +120,12 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .ab-profile{margin-top:10px}
 .ab-lead{margin:0;font:400 17px/1.5 var(--font-sans);color:var(--ink);max-width:62ch;text-wrap:pretty}
 .ab-lead.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
-.ab-known{display:flex;align-items:flex-start;gap:10px;margin-top:10px}
-.ab-k{flex:none;margin:0;font:500 13px/36px var(--font-sans);color:var(--ink-2)}
-.ab-tags{list-style:none;flex:1;min-width:0;display:flex;gap:5px;margin:-2px -18px 0 -4px;padding:4px 18px 4px 4px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
-.ab-tags::-webkit-scrollbar{display:none}
+.ab-known{margin-top:16px}
+.ab-k{margin:0 0 8px;font:500 13px/1.3 var(--font-sans);color:var(--ink-2)}
+.ab-tags{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+
 .ab-tags li{flex:none;display:flex}
-.ab-chip{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:0 12px 0 5px;border-radius:999px;border:1px solid var(--line);background:#fff;font:500 13.5px var(--font-sans);color:var(--ink);white-space:nowrap}
-.ab-mark{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--soft);font:600 11px var(--font-sans);color:var(--ink-2)}
-.ab-mark img{width:14px;height:14px;object-fit:contain}
+.ab-chip{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font:500 13.5px var(--font-sans);color:var(--ink);white-space:nowrap}
 .ab-dl{margin:10px 0 0;display:grid;gap:12px}
 .ab-dl div{display:grid;gap:2px}
 .ab-dl dt{font-size:13px;color:var(--ink-2)}
@@ -148,8 +146,9 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .ab-ver-row.best{background:#EEF3FF;box-shadow:inset 0 0 0 1.5px var(--sky-2)}
 .ab-pick{margin-left:8px;font:500 11.5px var(--font-sans);color:var(--sky-2)}
 
-.bp-bar{position:sticky;bottom:calc(65px + env(safe-area-inset-bottom));z-index:15;margin:18px -18px 0;padding:10px 18px;background:#fff;border-top:1px solid var(--line);box-shadow:0 -10px 24px -18px #0B123040}
-.bp-bar-in{display:flex;align-items:center;justify-content:space-between;gap:12px}
+/* Zero height, so the bar takes no room in the page when it hides; the row inside hangs above its bottom edge */
+.bp-bar{position:sticky;bottom:calc(65px + env(safe-area-inset-bottom));z-index:15;height:0;margin:0 -18px}
+.bp-bar-in{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;background:#fff;border-top:1px solid var(--line);box-shadow:0 -10px 24px -18px #0B123040;transition:transform .25s var(--ease),opacity .25s var(--ease)}
 .bp-bar-px{display:flex;flex-direction:column;line-height:1.2;min-width:0}
 .bp-bar-px b{font:500 17px var(--font-sans);letter-spacing:-.02em}
 .bp-bar-px span{font-size:12px;color:var(--ink-2)}
@@ -158,8 +157,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
 .bp-bar-go:focus-visible{outline:2px solid var(--sky-2);outline-offset:2px}
 .bp-rail{display:contents}
 .bp-side{scroll-margin-top:76px;margin-top:16px}
-.bp-bar{transition:transform .25s var(--ease),opacity .25s var(--ease)}
-.bp-bar.off{transform:translateY(110%);opacity:0;pointer-events:none}
+.bp-bar.off .bp-bar-in{transform:translateY(30%);opacity:0;pointer-events:none}
 /* Phone: buying comes right after what you own, before the reading parts */
 @media (max-width:959px){
   .bp{grid-template-columns:minmax(0,1fr)}
@@ -170,7 +168,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .bp-sec.ask{order:3}
   .bp-bar{order:4}
 }
-@media (prefers-reduced-motion:reduce){.bp-bar{transition:none}}
+@media (prefers-reduced-motion:reduce){.bp-bar-in{transition:none}}
 
 .bp-order{padding:18px}
 .bp-order .tr-seg{margin-bottom:2px}
@@ -215,7 +213,7 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .bp{grid-template-columns:minmax(0,1fr) 380px;column-gap:40px;align-items:start}
   .bp-hero{grid-column:1/-1;grid-row:1;margin:0;padding:40px 40px 132px;border-radius:28px;background:var(--band-bg,linear-gradient(90deg,#0657DCE6 0%,#0657DCA6 40%,#0657DC33 75%),#0A5FE0 url("/sky.webp") center 35%/cover no-repeat)}
   .bp-hero-in{max-width:calc(100% - 420px)}
-  .bp-chart{grid-column:1;grid-row:2;margin-top:-96px;padding:22px 0 16px}
+  .bp-chart{grid-column:1;grid-row:2;margin:-96px 0 0;padding:22px 0 16px}
   .bp-main{grid-column:1;grid-row:3;padding:0 4px}
   .bp-rail{grid-column:2;grid-row:2/span 2;position:sticky;margin-top:-96px;z-index:2;display:flex;flex-direction:column;gap:16px}
   .bp-side{order:-1;margin-top:0}
@@ -237,9 +235,6 @@ button.ab-chip:focus-visible,button.ow-chip:focus-visible{outline:2px solid var(
   .bp-sec{margin-top:44px}
   .bp-sec-head h2{font-size:24px}
   .ab-lead{font-size:19px}
-  .ab-tags{flex-wrap:wrap;margin-right:0;padding-right:0;overflow:visible}
-  .ab-chip{gap:6px;padding:0 10px 0 4px;font-size:13px}
-  .ab-mark{width:20px;height:20px}
   .bp-sk-order{grid-column:2;grid-row:2/span 2;margin-top:-96px}
   .bp-state{margin-top:96px}
 }

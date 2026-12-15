@@ -75,18 +75,24 @@ function Head({ brand, profile }: { brand: BrandResponse; profile: ProfileState 
 }
 
 /**
- * On a phone, the buy action stays one tap away: a bar above the tabs that jumps to the order panel. It hides while the
- * panel is on screen, so the two never stack. It shows only for a brand that a version can trade.
+ * On a phone, the buy action stays one tap away until the page reaches the order panel: a bar above the tabs that scrolls
+ * down to it. It hides once the panel is on screen or above it, so the two never stack and the bar never sends a person back
+ * up. It shows only for a brand that a version can trade.
  */
 function BuyBar({ brand }: { brand: BrandResponse }) {
   const [panelShown, setPanelShown] = useState(false);
   useEffect(() => {
     const panel = document.getElementById("own");
     if (!panel) return;
-    // The panel counts as shown only once it clears the tab dock and the bar itself, not when its top edge peeks under them
-    const watch = new IntersectionObserver(([entry]) => setPanelShown(entry.isIntersecting), { rootMargin: "0px 0px -220px 0px" });
-    watch.observe(panel);
-    return () => watch.disconnect();
+    // Reached once its top clears the dock and the bar (about 220px), and still reached after the page passes it
+    const check = () => setPanelShown(panel.getBoundingClientRect().top < window.innerHeight - 220);
+    check();
+    window.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("resize", check);
+    return () => {
+      window.removeEventListener("scroll", check);
+      window.removeEventListener("resize", check);
+    };
   }, []);
   if (!brand.tradable) return null;
   return (
@@ -96,7 +102,15 @@ function BuyBar({ brand }: { brand: BrandResponse }) {
           <b>From ${brand.order.minUsd}</b>
           <span>We pay the network fee</span>
         </span>
-        <a className="bp-bar-go" href="#own">
+        <a
+          className="bp-bar-go"
+          href="#own"
+          onClick={(event) => {
+            event.preventDefault();
+            const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            document.getElementById("own")?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+          }}
+        >
           Own a piece
         </a>
       </div>

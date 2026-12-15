@@ -47,34 +47,14 @@ function Lead({ text, money }: { text: string; money: string | null }) {
   );
 }
 
-/** The logo of a product through `/api/logo/{slug}`, or its first letter when it has no slug or the logo does not load. */
-function Mark({ product }: { product: ProfileProduct }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <span className="ab-mark" aria-hidden="true">
-      {product.slug && !failed ? (
-        <img src={`/api/logo/${product.slug}`} alt="" width={16} height={16} onError={() => setFailed(true)} />
-      ) : (
-        product.name.charAt(0).toUpperCase()
-      )}
-    </span>
-  );
-}
-
-/** One "Known for" chip: the logo and the name. A product with a line shows it on hover, focus or tap. */
+/** One "Known for" chip with the product name. A product with a line shows it on hover, focus or tap. */
 function Product({ product }: { product: ProfileProduct }) {
-  const content = (
-    <>
-      <Mark product={product} />
-      {product.name}
-    </>
-  );
-  return <li>{product.about ? <Tip tip={product.about} className="ab-chip">{content}</Tip> : <span className="ab-chip">{content}</span>}</li>;
+  return <li>{product.about ? <Tip tip={product.about} className="ab-chip">{product.name}</Tip> : <span className="ab-chip">{product.name}</span>}</li>;
 }
 
 /**
  * The profile of the company from `/api/profile/{id}`: a skeleton while it loads, and nothing when it fails. The sector
- * shows in the page head, so it is not repeated here. The "Known for" chips sit on one line, which scrolls sideways on a phone.
+ * shows in the page head, so it is not repeated here. The "Known for" chips wrap, so every product shows on a phone.
  */
 function Profile({ state }: { state: ProfileState }) {
   if (state.status === "none") return null;
