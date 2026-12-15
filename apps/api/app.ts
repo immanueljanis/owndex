@@ -34,8 +34,8 @@ function checkRequest(req: Request, path: string): void {
 }
 
 /**
- * The one route table of the API. The API service serves it with `apps/api/main.ts`, and Next serves it through
- * `apps/web/app/api/[...path]/route.ts`, so both runtimes answer the same paths in the same way.
+ * The one route table of the API. The API service serves it with `apps/api/main.ts`. The web app has no route of its own
+ * under `/api`: its proxy sends each `/api` call here.
  * Each route gets the raw `Request`, and a route with a path parameter also gets `{ params }` in the shape that the
  * Next route files had, so the handlers in `apps/api/routes` keep their signatures.
  * Every `/api` request passes `checkRequest` before its route runs. A path with or without a trailing slash is the same route.

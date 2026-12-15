@@ -1,6 +1,4 @@
-import { app } from "../../../api/app.ts";
-
-/** Answers `/health` from the Hono app, so the web service and a single service have the same liveness check as the API service. */
-export function GET(req: Request): Response | Promise<Response> {
-  return app.fetch(req);
+/** A liveness check of the web service: 200 `{ ok: true }` with `Cache-Control: no-store`. It calls nothing else, not even the API service. */
+export function GET(): Response {
+  return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
 }

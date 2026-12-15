@@ -6,9 +6,9 @@ import { BRAND } from "@owndex/core/landing-brands.ts";
 const LOAD_TIMEOUT_MS = 5000;
 const NO_NUMBERS = Object.fromEntries(Object.keys(BRAND).map((key) => [key, null])) as Live;
 
-/** The API service named by `API_ORIGIN`, or this app itself when it serves its own API. */
+/** The API service named by `API_ORIGIN`, else the local API of `npm run dev` on port 3001. */
 function apiBase(): string {
-  return optionalEnv("API_ORIGIN") ?? `http://127.0.0.1:${optionalEnv("PORT") ?? "3000"}`;
+  return optionalEnv("API_ORIGIN") ?? "http://127.0.0.1:3001";
 }
 
 /**

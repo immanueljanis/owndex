@@ -1,11 +1,8 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { app } from "./app.ts";
-import { GET as catchAllGet, POST as catchAllPost } from "../web/app/api/[...path]/route.ts";
-import { GET as healthGet } from "../web/app/health/route.ts";
 import { clearCache } from "@owndex/core/cache.ts";
 import { clearRateLimits, rateWindows } from "@owndex/core/rate-limit.ts";
 import { loadRwaList } from "@owndex/core/rwa.ts";
@@ -110,12 +107,8 @@ test("the logo route answers its SVG and its 404 through the app with its own he
   assert.equal(missing.headers.get("cache-control"), "public, max-age=600");
 });
 
-test("app/api holds only the catch-all route", () => {
-  const root = fileURLToPath(new URL("../web/app/api/", import.meta.url));
-  const files = readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)).replaceAll("\\", "/"));
-  assert.deepEqual(files, ["[...path]/route.ts"]);
+test("the web app has no /api route, so every API call reaches this app through the web proxy", () => {
+  assert.equal(existsSync(fileURLToPath(new URL("../web/app/api/", import.meta.url))), false);
 });
 
 test("an unknown path and a known path with another method answer 404 NOT_FOUND in the error body, with no-store", async () => {
@@ -190,17 +183,3 @@ test("/api/detect takes a body over 64 KB into the route, which reads it under i
   assert.equal(await rateWindows().take("detect:198.51.100.252", 1, 60000, Date.now()), false);
 });
 
-test("the Next /health route answers from the Hono app", async () => {
-  assert.deepEqual(await answer(await healthGet(new Request("http://localhost/health"))), { status: 200, cacheControl: "no-store", body: { ok: true } });
-});
-
-test("the Next catch-all passes a GET and a POST through to the Hono app", async () => {
-  const search = await answer(await catchAllGet(call("GET", "/api/search?q=")));
-  assert.equal(search.status, 400);
-  assert.deepEqual(search.body, { error: { code: "INVALID_INPUT", message: "q must be 1 to 60 characters" } });
-  const order = await answer(await catchAllPost(call("POST", "/api/swap/order")));
-  assert.equal(order.status, 400);
-  assert.equal((order.body as { error: { code: string } }).error.code, "INVALID_INPUT");
-  const unknown = await answer(await catchAllGet(call("GET", "/api/nope")));
-  assert.equal(unknown.status, 404);
-});
