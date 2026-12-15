@@ -9,10 +9,10 @@ import { Change } from "./Change.tsx";
 const HEADLINE = ["Own", "the", "Brands"];
 
 const STEPS: ReadonlyArray<readonly [string, string, string]> = [
-  ["01", "Point at any brand", "Open the camera and aim it at a can, a logo or an app on your screen."],
-  ["02", "We scan it", "Owndex spots the brand and matches it to the company that owns it."],
+  ["01", "Point any camera", "Open Owndex in the browser and aim the camera at a can, a logo or an app on your screen."],
+  ["02", "We scan it", "One frame is enough. Owndex reads the brand and finds the company that owns it."],
   ["03", "Read the five answers", "Who owns it, how it's doing, and what a year looks like. In plain words, no jargon."],
-  ["04", "Own a piece", "Pick an amount from $1 and pay with USDC. The brand lands on your wall."],
+  ["04", "Own a piece", "Start with $1 and pay with USDC. The brand lands on your wall."],
   ["05", "It's yours", "You get a plain receipt, and Coca-Cola now sits on your brand wall as a brand you own."],
 ];
 
@@ -24,6 +24,24 @@ function money(n: number): string {
 
 function wordDelay(i: number): CSSProperties {
   return { transitionDelay: `${(0.25 + 0.09 * i).toFixed(2)}s` };
+}
+
+function PhoneIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+      <path d="M11 18.5h2" />
+    </svg>
+  );
+}
+
+function LaptopIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4" y="4.5" width="16" height="11" rx="1.5" />
+      <path d="M2 19.5h20" />
+    </svg>
+  );
 }
 
 function Arrow() {
@@ -147,7 +165,8 @@ function DonePane({ ko, own }: { ko: BrandCard | null; own: string | null }) {
 
 /**
  * The blue hero. The words and the actions sit on top, then the scroll story takes over:
- * the phone comes up, scans a Coca-Cola can, shows five answers and an example purchase.
+ * a camera view comes up (no device frame, because any phone or laptop camera works), scans a Coca-Cola can,
+ * shows five answers and an example purchase.
  * The numbers on the floating cards and in the first sheet are live. The purchase sheets are labeled as examples.
  */
 export function Hero({ live }: { live: Live }) {
@@ -211,32 +230,39 @@ export function Hero({ live }: { live: Live }) {
               ))}
             </div>
           </div>
-          <div className="st-phone">
-            <img src="/phone-scan-3.webp" alt="Owndex camera pointed at a Coca-Cola can" width={953} height={1651} />
-            <div className="st-stat" aria-hidden="true">
-              <i />
-              Scanning
-            </div>
-            <div className="st-hint">Point at a brand</div>
-            <div className="scx st-scan" aria-hidden="true">
-              <div className="scx-box">
+          <figure className="st-cam">
+            <div className="st-view">
+              <img src="/scan-can.webp" alt="A camera pointed at a Coca-Cola can" width={1280} height={960} />
+              <div className="st-stat" aria-hidden="true">
                 <i />
-                <i />
-                <i />
-                <i />
-                <span className="scx-line" />
+                Camera on
               </div>
-              <div className="scx-tag">
-                Coca-Cola <b>Found</b>
+              <div className="st-hint">Point at a brand</div>
+              <div className="scx st-scan" aria-hidden="true">
+                <div className="scx-box">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <span className="scx-line" />
+                </div>
+                <div className="scx-tag">
+                  Coca-Cola <b>Found</b>
+                </div>
               </div>
             </div>
+            <figcaption className="st-src">
+              <PhoneIcon />
+              <LaptopIcon />
+              Any phone or laptop camera. No app to install.
+            </figcaption>
             <div className="st-sheet">
               <div className="st-grab" />
               <ReceiptPane ko={live.ko} />
               <BuyPane own={own} />
               <DonePane ko={live.ko} own={own} />
             </div>
-          </div>
+          </figure>
           <div className="st-prog" role="group" aria-label="Story steps">
             {STEPS.map(([n, title], k) => (
               <button type="button" key={n} aria-label={`Step ${k + 1}: ${title}`}>

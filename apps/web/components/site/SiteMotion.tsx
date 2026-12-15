@@ -122,16 +122,16 @@ function storyTop(story: HTMLElement, k: number): number {
 }
 
 /**
- * Drives the hero story from the scroll: the words fade out, the phone comes up, and five steps follow.
- * The sheet on the phone changes its height to fit the pane of the current step.
+ * Drives the hero story from the scroll: the words fade out, the camera view comes up, and five steps follow.
+ * The sheet on the camera view changes its height to fit the pane of the current step.
  * A click on a step bar scrolls to that step. The bars are hidden, so they take no click or focus, until the caption shows.
  */
 function setupStory(reduce: boolean): Feature {
   const story = document.querySelector<HTMLElement>(".hero-pin");
-  const phone = story?.querySelector<HTMLElement>(".st-phone");
+  const cam = story?.querySelector<HTMLElement>(".st-cam");
   const caption = story?.querySelector<HTMLElement>(".st-cap");
   const progress = story?.querySelector<HTMLElement>(".st-prog");
-  if (!story || !phone || !caption || !progress) return NONE;
+  if (!story || !cam || !caption || !progress) return NONE;
   const copy = story.querySelector<HTMLElement>(".sky-copy");
   const hint = story.querySelector<HTMLElement>(".sky-scroll");
   const floats = story.querySelector<HTMLElement>(".floats");
@@ -182,8 +182,8 @@ function setupStory(reduce: boolean): Feature {
       floats.style.visibility = out >= 1 ? "hidden" : "";
       floats.style.transform = reduce ? "" : `scale(${(1 + out * 0.15).toFixed(3)})`;
     }
-    phone.style.transform = reduce ? "" : `translateY(${((1 - eased) * 80).toFixed(2)}vh) scale(${(0.9 + 0.1 * eased).toFixed(3)})`;
-    phone.style.opacity = reduce ? (rise > 0 ? "1" : "0") : "1";
+    cam.style.transform = reduce ? "" : `translateY(${((1 - eased) * 80).toFixed(2)}vh) scale(${(0.9 + 0.1 * eased).toFixed(3)})`;
+    cam.style.opacity = reduce ? (rise > 0 ? "1" : "0") : "1";
     const shown = clamp01((p - 0.1) / 0.08);
     caption.style.opacity = shown.toFixed(3);
     progress.style.opacity = shown.toFixed(3);
